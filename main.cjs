@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, protocol, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const { basename, dirname, isAbsolute, join, resolve } = require('node:path');
 const { homedir } = require('node:os');
@@ -89,6 +89,26 @@ handle('pickFiles', async () => {
   if (canceled) return [];
   return Promise.all(filePaths.map(path => attachment(path, client.workspace)));
 });
+// Files pasted into the message box from a file manager: attached the same way as files picked with +.
+handle('attachPaths', paths => {
+  if (!Array.isArray(paths) || paths.length > 100 || !paths.every(p => typeof p === 'string' && isAbsolute(p))) throw Error('Invalid paths');
+  return Promise.all(paths.map(path => attachment(path, client.workspace)));
+});
+// Right-click in a window: the usual edit menu (Electron shows none by default), with spelling fixes in fields.
+function editMenu(contents) {
+  contents.on('context-menu', (_event, params) => {
+    const { editFlags: can, isEditable, selectionText, misspelledWord, dictionarySuggestions } = params;
+    const items = [];
+    if (isEditable && misspelledWord) {
+      for (const word of dictionarySuggestions.slice(0, 5)) items.push({ label: word, click: () => contents.replaceMisspelling(word) });
+      items.push({ label: 'Add to dictionary', click: () => contents.session.addWordToSpellCheckerDictionary(misspelledWord) }, { type: 'separator' });
+    }
+    if (isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { type: 'separator' }, { role: 'selectAll', enabled: can.canSelectAll });
+    else if (selectionText.trim()) items.push({ role: 'copy', enabled: can.canCopy });
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) ?? undefined });
+  });
+}
+app.on('web-contents-created', (_event, contents) => { if (contents.getType() === 'window') editMenu(contents); });
 handle('showPackagePath', path => {
   if (typeof path !== 'string' || !isAbsolute(path)) throw Error('Invalid path');
   if (!smoke) shell.showItemInFolder(path);

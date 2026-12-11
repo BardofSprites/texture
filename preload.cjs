@@ -1,6 +1,13 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 let listener;
+// The sandboxed preload has no Buffer: base64 through a data: URL instead.
+const base64 = file => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+});
 contextBridge.exposeInMainWorld('pi', {
   folder: () => ipcRenderer.invoke('pi:folder'),
   openChat: chatId => ipcRenderer.invoke('pi:openChat', chatId),
@@ -27,6 +34,19 @@ contextBridge.exposeInMainWorld('pi', {
   openSessionFile: path => ipcRenderer.invoke('pi:openSessionFile', path),
   copyText: text => ipcRenderer.invoke('pi:copyText', text),
   readTranscript: path => ipcRenderer.invoke('pi:readTranscript', path),
+  // Pasted files: the ones copied in a file manager have a path and are attached like picked files; others (a
+  // screenshot) are attached if they are images.
+  pasteFiles: async files => {
+    const paths = [], images = [];
+    for (const file of files) {
+      const path = webUtils.getPathForFile(file);
+      if (path) paths.push(path);
+      else if (/^image\/(?:png|jpeg|gif|webp)$/.test(file.type) && file.size <= 10 * 1024 * 1024)
+        images.push({ kind: 'image', name: file.name || 'Pasted image.' + file.type.split('/')[1], mimeType: file.type, data: await base64(file) });
+    }
+    return [...(paths.length ? await ipcRenderer.invoke('pi:attachPaths', paths) : []), ...images];
+  },
+  hasPaths: files => [...files].some(file => !!webUtils.getPathForFile(file)),
   serverSettings: () => ipcRenderer.invoke('pi:serverSettings'),
   setServer: (url, key) => ipcRenderer.invoke('pi:setServer', url, key),
   forgetServer: () => ipcRenderer.invoke('pi:forgetServer'),

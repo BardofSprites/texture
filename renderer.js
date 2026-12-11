@@ -1077,15 +1077,25 @@ function insertAtCaret(text) {
   const insert = (before && !/\s$/.test(before) ? ' ' : '') + text;
   prompt.setRangeText(insert, start, end, 'end');
 }
-$('attach').onclick = async () => {
+async function attach(files) {
   try {
-    for (const file of await pi.pickFiles()) {
+    for (const file of await files) {
       if (file.kind === 'image') attachments.push(file);
       else insertAtCaret('@' + (/\s/.test(file.path) ? '"' + file.path + '"' : file.path) + ' ');
     }
   } catch (err) { error(err.message ?? String(err)); }
   renderAttachments(); prompt.focus();
-};
+}
+$('attach').onclick = () => attach(pi.pickFiles());
+// Pasting files (copied in a file manager) or an image (a screenshot) attaches them. When the clipboard also has text
+// and the files are only a picture of it (copying from some apps does that), the text is pasted instead.
+prompt.addEventListener('paste', event => {
+  const files = [...(event.clipboardData?.files ?? [])];
+  if (!files.length || prompt.disabled || !pi.pasteFiles) return;
+  if (event.clipboardData.getData('text/plain').trim() && !pi.hasPaths?.(files)) return;
+  event.preventDefault();
+  attach(pi.pasteFiles(files));
+});
 
 $('composer').addEventListener('submit', async event => {
   event.preventDefault();

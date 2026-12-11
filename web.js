@@ -201,19 +201,22 @@
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
+  // Picked or pasted files: images travel with the prompt, other files are uploaded to the server.
+  async function sendFiles(files) {
+    const out = [];
+    for (const file of files) {
+      if (file.size > 25 * 1024 * 1024) { alert(file.name + ' is over 25 MB.'); continue; }
+      const data = await base64(file);
+      const name = file.name || 'Pasted file' + (file.type.startsWith('image/') ? '.' + file.type.split('/')[1] : '');
+      if (imageTypes.includes(file.type) && file.size <= 10 * 1024 * 1024) out.push({ kind: 'image', name, mimeType: file.type, data });
+      else out.push(await call('upload', name, data));
+    }
+    return out;
+  }
   function pickFiles() {
     return new Promise(resolve => {
       const input = el('input', { type: 'file', multiple: true });
-      input.addEventListener('change', async () => {
-        const out = [];
-        for (const file of input.files) {
-          if (file.size > 25 * 1024 * 1024) { alert(file.name + ' is over 25 MB.'); continue; }
-          const data = await base64(file);
-          if (imageTypes.includes(file.type) && file.size <= 10 * 1024 * 1024) out.push({ kind: 'image', name: file.name, mimeType: file.type, data });
-          else out.push(await call('upload', file.name, data));
-        }
-        resolve(out);
-      });
+      input.addEventListener('change', () => resolve(sendFiles(input.files)));
       input.addEventListener('cancel', () => resolve([]));
       input.click();
     });
@@ -244,6 +247,7 @@
     pageURL: artifactURL,
     folder: pickFolder,
     pickFiles,
+    pasteFiles: sendFiles,
     openPath,
     openExternal: async url => {
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) throw Error('Unsupported link');
