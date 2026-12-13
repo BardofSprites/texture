@@ -54,13 +54,34 @@ function sanitizePage(source) {
   const sizer = document.createElement('script');
   // Also on load: Chromium holds back resize events in frames scrolled out of view.
   sizer.textContent = "{const report = () => parent.postMessage({ textureHeight: Math.ceil(document.documentElement.getBoundingClientRect().height) }, '*'); new ResizeObserver(report).observe(document.documentElement); addEventListener('DOMContentLoaded', report); addEventListener('load', report);}";
+  // Passes touches up to the chat, so the phone's sidebar swipe works over a preview; see the swiping code.
+  const swipe = document.createElement('script');
+  swipe.textContent = swipeScript;
   // Texture's thin scrollbars, in a grey that suits light and dark pages; first in <head>, so the page's own styles win.
   const scrollbars = document.createElement('style');
   scrollbars.textContent = '::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:transparent}::-webkit-scrollbar-button{display:none;width:0;height:0}::-webkit-scrollbar-thumb{background:rgba(128,128,128,.45);background-clip:padding-box;border:3px solid transparent;border-radius:10px;min-height:36px}::-webkit-scrollbar-thumb:hover{background-color:rgba(128,128,128,.7)}';
   page.head.prepend(policy, scrollbars);
-  page.head.append(sizer);
+  page.head.append(sizer, swipe);
   return '<!doctype html>' + page.documentElement.outerHTML;
 }
+// Inside an HTML preview: tells the chat about each one-finger touch. Once a swipe right has clearly started, and
+// nothing under the finger can still scroll left, it keeps the page from scrolling, since the chat's drawer follows it.
+const swipeScript = `{let s = null;
+const scrolled = t => { for (let e = t; e; e = e.parentElement) if (e.scrollLeft > 0) return true; return false; };
+const send = (kind, p) => parent.postMessage({ textureTouch: kind, x: p?.clientX, y: p?.clientY, scrolled: s?.scrolled }, '*');
+addEventListener('touchstart', e => {
+  s = e.touches.length === 1 && !e.target.closest?.('input, textarea, select, [contenteditable]') ? { x: e.touches[0].clientX, y: e.touches[0].clientY, scrolled: scrolled(e.target), sideways: false } : null;
+  if (s) send('start', e.touches[0]);
+}, { passive: true });
+addEventListener('touchmove', e => {
+  if (!s) return;
+  const p = e.touches[0], dx = p.clientX - s.x, dy = p.clientY - s.y;
+  if (!s.sideways && dx >= 6 && dx >= Math.abs(dy) * 0.9 && !s.scrolled) s.sideways = true;
+  if (s.sideways && e.cancelable) e.preventDefault();
+  send('move', p);
+}, { passive: false });
+addEventListener('touchend', () => { if (s) send('end'); s = null; });
+addEventListener('touchcancel', () => { if (s) send('cancel'); s = null; });}`;
 const pageURL = name => window.pi.pageURL ? pi.pageURL(name) : 'texture-artifact://preview/' + encodeURIComponent(name);
 
 function artifactCard(embed) {
@@ -1773,50 +1794,56 @@ $('expand').onclick = () => { if (narrow.matches) return setDrawer(true); setSid
 $('side-backdrop').onclick = () => setDrawer(false);
 // Swiping: a sideways swipe to the right over the chat pulls the drawer out, following your finger, and one to the left
 // pushes it back. Let go a fifth of the way, or with a light flick, and it opens (or closes); otherwise it springs
-// back. Swipes that start where you scroll or select sideways (code, tables, the message box, menus) are left alone.
+// back. Over something scrolled sideways (a wide table, code, math), a swipe right scrolls it back first, and opens
+// the drawer once it is at its start. Swipes in the message box, menus and dialogs are left alone. HTML previews
+// pass their touches up (see swipeScript), so a swipe over one works too.
 // A swipe up at the bottom of the chat brings up the keyboard, as pulling the message box into view.
 {
   const side = $('sidebar');
   let drag = null;
-  const ignore = target => target.closest('textarea, input, pre, table, .katex-display, .picker, .device-menu, #command-menu, dialog');
-  addEventListener('touchstart', event => {
+  const ignore = target => target.closest('textarea, input, select, .picker, .device-menu, #command-menu, dialog');
+  // Whether the touch is on something that can still scroll left (so a swipe right should scroll it, not the drawer).
+  const scrolledSideways = target => { for (let el = target; el && el !== document.body; el = el.parentElement) if (el.scrollLeft > 0) return true; return false; };
+  // target: the element touched (an embed's frame for its touches). scrolled: whether that can still scroll left.
+  const start = (x, y, t, target, scrolled) => {
     drag = null;
-    if (!narrow.matches || event.touches.length !== 1 || ignore(event.target) || document.querySelector('dialog[open]')) return;
-    const { clientX: x, clientY: y } = event.touches[0];
-    drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: event.timeStamp, speed: 0,
+    if (!narrow.matches || ignore(target) || document.querySelector('dialog[open]')) return;
+    drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: t, speed: 0, scrolled,
       // Up only counts at the bottom of the chat; anywhere else a swipe up scrolls the chat.
-      up: !document.body.classList.contains('side-open') && !!event.target.closest('#scroll') && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
-  }, { passive: true });
-  addEventListener('touchmove', event => {
-    if (!drag) return;
-    const { clientX: x, clientY: y } = event.touches[0], dx = x - drag.x, dy = y - drag.y;
+      up: !document.body.classList.contains('side-open') && !!target.closest('#scroll') && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
+  };
+  // Returns true when the drawer took the move, so the page should not scroll.
+  const move = (x, y, t) => {
+    if (!drag) return false;
+    const dx = x - drag.x, dy = y - drag.y;
     // The keyboard comes up when the finger lifts: Android shows it only for a focus made then. A light tap of the
     // vibration motor says the swipe has gone far enough; moving back down before lifting the finger calls it off.
     if (drag.vertical) {
       const keyboard = dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5;
       if (keyboard && !drag.keyboard) buzz();
       drag.keyboard = keyboard;
-      return;
+      return false;
     }
     if (!drag.moving) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      // More sideways than up or down, and towards the other state: the drawer follows. Anything else is a scroll.
-      if (Math.abs(dx) < Math.abs(dy) * 0.9 || (dx > 0) === drag.open) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return false;
+      // More sideways than up or down, towards the other state, and not scrolling something back: the drawer
+      // follows. Anything else is a scroll.
+      if (Math.abs(dx) < Math.abs(dy) * 0.9 || (dx > 0) === drag.open || (dx > 0 && drag.scrolled)) {
         if (drag.up && dy < 0 && Math.abs(dy) > Math.abs(dx)) drag.vertical = true; else drag = null;
-        return;
+        return false;
       }
       drag.moving = true;
       side.style.transition = 'none'; side.style.visibility = 'visible';
     }
-    event.preventDefault();
     drag.offset = Math.min(0, drag.open ? dx : dx - drag.width);
     side.style.transform = 'translateX(' + drag.offset + 'px)';
-    const dt = event.timeStamp - drag.lastT;
+    const dt = t - drag.lastT;
     if (dt > 0) drag.speed = (x - drag.lastX) / dt; // px per ms, + is towards open
-    drag.lastX = x; drag.lastT = event.timeStamp;
-  }, { passive: false });
-  const release = event => {
-    if (drag?.keyboard && event.type === 'touchend') prompt.focus();
+    drag.lastX = x; drag.lastT = t;
+    return true;
+  };
+  const release = lifted => {
+    if (drag?.keyboard && lifted) prompt.focus();
     if (!drag?.moving) { drag = null; return; }
     const flick = Math.abs(drag.speed) > 0.15 ? drag.speed > 0 : null;
     const pulled = drag.open ? -drag.offset : drag.width + drag.offset; // how far the finger moved the drawer
@@ -1825,8 +1852,28 @@ $('side-backdrop').onclick = () => setDrawer(false);
     setDrawer(open);
     drag = null;
   };
-  addEventListener('touchend', release);
-  addEventListener('touchcancel', release);
+  addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) { drag = null; return; }
+    const { clientX: x, clientY: y } = event.touches[0];
+    start(x, y, performance.now(), event.target, scrolledSideways(event.target));
+  }, { passive: true });
+  addEventListener('touchmove', event => {
+    const { clientX: x, clientY: y } = event.touches[0];
+    if (move(x, y, performance.now()) && event.cancelable) event.preventDefault();
+  }, { passive: false });
+  addEventListener('touchend', () => release(true));
+  addEventListener('touchcancel', () => release(false));
+  // Touches inside an HTML preview, in the frame's coordinates.
+  addEventListener('message', event => {
+    const touch = event.data?.textureTouch;
+    if (!touch) return;
+    const iframe = [...document.querySelectorAll('.artifact iframe')].find(f => f.contentWindow === event.source);
+    if (!iframe) return;
+    const box = iframe.getBoundingClientRect(), x = box.left + Number(event.data.x), y = box.top + Number(event.data.y);
+    if (touch === 'start') start(x, y, performance.now(), iframe, !!event.data.scrolled);
+    else if (touch === 'move' && Number.isFinite(x) && Number.isFinite(y)) move(x, y, performance.now());
+    else if (touch === 'end' || touch === 'cancel') release(touch === 'end');
+  });
 }
 // Android's back button puts the keyboard away but leaves the message box focused, with its text still selected. When
 // the view grows back to its height without the keyboard while the message box has focus, it lets go of it.
