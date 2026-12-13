@@ -1,5 +1,5 @@
 // The desktop app's side of handing chats to the Texture server and back: moves the project (sync.cjs) and the chat's
-// session file. The server's address and key are kept by main.cjs.
+// session file. The servers' addresses and keys are kept by devices.cjs.
 const { randomUUID } = require('node:crypto');
 const { basename, join } = require('node:path');
 const { mkdir, readFile, writeFile } = require('node:fs/promises');
@@ -40,7 +40,7 @@ function connect(url, key) {
 //   server:     { url, key }
 //   link:       { local, remote, base } for this project (base from the last handoff, or null)
 //   direction:  'up' (laptop → server) or 'down'
-//   session:    up: the local session file; down: the server's session file
+//   session:    up: the local session file; down: the server's session file; null to move only the files
 //   decide(conflicts): resolves 'from' (take the moving side's version), 'to' (keep the other side's) or null (cancel)
 //   localSessions(dir): the laptop's session folder for a project folder
 //   backups:    where the laptop keeps what a handoff down replaces
@@ -74,9 +74,10 @@ async function handoff({ server, link, direction, session, decide, localSessions
     if (remove.length) await write({ remove });
 
     // The chat goes along, its folder paths rewritten for the other side.
-    progress('Moving the chat…');
-    let moved;
-    if (up) {
+    let moved = null;
+    if (session) progress('Moving the chat…');
+    if (!session) {} // a new chat: only the files move
+    else if (up) {
       const text = sync.moveSessionText(await readFile(session, 'utf8'), link.local, link.remote);
       moved = await conn.call('putSession', link.remote, basename(session), text);
     } else {

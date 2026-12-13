@@ -303,7 +303,7 @@ function textOf(content) {
   return typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n\n');
 }
 
-let serverConfigured = false, handoffText = null; // see Home server below
+let handoffText = null; // a chat moving between devices: see Devices below
 function controls() {
   const chat = active ?? {};
   prompt.disabled = !chat.ready || chat.opening;
@@ -324,80 +324,151 @@ function controls() {
   const state = chat.opening ? 'opening' : !chat.ready ? 'connecting' : chat.busy ? 'working' : 'ready';
   $('status').dataset.state = state;
   $('status').textContent = handoffText ?? { opening: 'Opening…', connecting: 'Connecting…', working: 'Working…' }[state] ?? money(chat.stats?.cost);
-  // Handing a saved, idle chat between the laptop and the home server.
-  const movable = !!(chat.ready && !chat.busy && !chat.opening && chat.sessionFile && !view && !handoffText);
-  $('to-server').hidden = !serverConfigured || pi.remote;
-  $('to-server').disabled = !movable;
-  $('bring-back').hidden = !window.textureDesktop;
-  $('bring-back').disabled = !movable;
+  renderDevice();
 }
 
-// Home server (desktop app): set it up, send chats to it, and bring them back from its window.
+// Devices (desktop app): the top bar shows where the chat in front runs, this computer or one of your Texture servers.
+// Picking another device moves the chat there, with this folder's files (see moveChat in main.cjs); its gear changes
+// a device's name, address or key, and Add device adds a server. Each server is one more device: add as many as you like.
+let deviceList = [];
+const deviceIcons = {
+  local: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/></svg>',
+  server: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>',
+  gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+};
+const cleanError = err => (err?.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+const deviceOf = id => deviceList.find(d => d.id === id) ?? { id, kind: 'server', name: 'a removed device', status: 'offline' };
+const statusText = { online: 'Online', connecting: 'Connecting…', offline: 'Offline', denied: 'Key refused' };
 function setHandoff(text) { handoffText = text; controls(); }
-if (pi.serverSettings) {
-  $('server-nav').hidden = false;
-  pi.serverSettings().then(s => { serverConfigured = !!s; controls(); });
-  const note = (text, bad) => { $('server-note').textContent = text; $('server-note').style.color = bad ? '#e5806b' : ''; };
-  $('server-nav').onclick = async () => {
-    const s = await pi.serverSettings();
-    $('server-url').value = s?.url ?? '';
-    $('server-key').value = '';
-    $('server-key').placeholder = s ? 'Saved (enter a new one to change it)' : 'Shown in the server\'s log when it starts';
-    $('server-forget').hidden = $('server-open').hidden = !s;
-    note(s ? 'Connected to ' + s.url + '.' : '');
-    $('server-dialog').showModal();
-  };
-  $('server-form').addEventListener('submit', async event => {
-    event.preventDefault();
-    const key = $('server-key').value.trim();
-    if (!key) return note('Enter the access key.', true);
-    note('Checking…');
-    try {
-      const saved = await pi.setServer($('server-url').value, key);
-      serverConfigured = true; controls();
-      $('server-key').value = '';
-      $('server-forget').hidden = $('server-open').hidden = false;
-      note('Saved. ' + (saved.encrypted ? 'The key is kept in your system keyring.' : 'Your system has no keyring, so the key is saved unencrypted in Texture\'s settings.'));
-    } catch (err) { note(err.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''), true); }
+async function loadDevices() {
+  if (!pi.devices) return;
+  deviceList = await pi.devices().catch(() => deviceList);
+  // Chats on a server you removed can no longer be reached.
+  for (const chat of [...chats.values()]) if (chat.device !== 'local' && !deviceList.some(d => d.id === chat.device)) {
+    closeChat(chat);
+    if (chat === active) { active = undefined; activate(createChat()); }
+  }
+  controls();
+  if (!$('device-menu').hidden) renderDeviceMenu();
+}
+function renderDevice() {
+  const button = $('device');
+  if (!pi.devices || !deviceList.length || view) { button.hidden = true; return; }
+  const device = deviceOf(active?.device ?? 'local');
+  button.hidden = false;
+  button.disabled = !!handoffText;
+  $('device-icon').innerHTML = deviceIcons[device.kind];
+  $('device-name').textContent = device.name;
+  $('device-dot').dataset.status = device.status;
+  button.title = (device.kind === 'local' ? 'This chat runs on this computer' : 'This chat runs on ' + device.name + ' · ' + statusText[device.status]) + '. Click to move it or manage devices.';
+}
+function closeDeviceMenu() { $('device-menu').hidden = true; $('device').setAttribute('aria-expanded', 'false'); }
+function renderDeviceMenu() {
+  const chat = active, here = chat?.device ?? 'local';
+  const movable = !!(chat && chat.ready && !chat.busy && !chat.opening && !handoffText);
+  const rows = deviceList.map(device => {
+    const row = document.createElement('div');
+    row.className = 'device-row' + (device.id === here ? ' current' : '');
+    const pick = document.createElement('button');
+    pick.type = 'button'; pick.className = 'device-option'; pick.setAttribute('role', 'menuitemradio');
+    pick.setAttribute('aria-checked', String(device.id === here));
+    pick.innerHTML = deviceIcons[device.kind];
+    const name = document.createElement('span'); name.className = 'device-option-name'; name.textContent = device.name;
+    const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = device.status;
+    pick.append(name, dot);
+    if (device.id === here) { pick.title = 'This chat runs here'; pick.onclick = closeDeviceMenu; }
+    else {
+      pick.disabled = !movable || device.status !== 'online';
+      pick.title = device.status !== 'online' ? device.problem || device.name + ' is ' + statusText[device.status].toLowerCase()
+        : !movable ? 'Wait until Pi finishes, then move the chat.' : 'Move this chat and this folder’s files to ' + device.name;
+      pick.onclick = () => { closeDeviceMenu(); moveChat(device.id); };
+    }
+    const gear = document.createElement('button');
+    gear.type = 'button'; gear.className = 'device-gear'; gear.innerHTML = deviceIcons.gear;
+    gear.title = 'Settings for ' + device.name; gear.setAttribute('aria-label', gear.title);
+    gear.onclick = () => { closeDeviceMenu(); editDevice(device); };
+    row.append(pick, gear);
+    return row;
   });
-  $('server-close').onclick = () => $('server-dialog').close();
-  $('server-open').onclick = () => { $('server-dialog').close(); pi.openServerWindow().catch(err => error(err.message)); };
-  $('server-forget').onclick = async () => {
-    if (!confirm('Forget this server? Chats already on it stay there.')) return;
-    await pi.forgetServer(); serverConfigured = false; controls(); $('server-dialog').close();
-  };
-  $('to-server').onclick = async () => {
-    const chat = active;
-    if (!chat?.sessionFile) return;
-    setHandoff('Sending to server…');
-    try {
-      const result = await pi.sendToServer(chat.sessionFile);
-      if (result) {
-        closeChat(chat);
-        activate(createChat());
-        notice('Sent to your home server (' + result.remote + ', ' + result.copied + ' files copied' + (result.removed ? ', ' + result.removed + ' removed' : '') + '). It carries on in the server window; bring it back from there.');
-      }
-    } catch (err) { error(err.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')); }
-    setHandoff(null); refreshHistory();
-  };
+  const add = document.createElement('button');
+  add.type = 'button'; add.className = 'device-add'; add.innerHTML = deviceIcons.plus;
+  add.append('Add device');
+  add.onclick = () => { closeDeviceMenu(); editDevice(null); };
+  $('device-menu').replaceChildren(...rows, Object.assign(document.createElement('hr'), { className: 'device-sep' }), add);
 }
-if (window.textureDesktop) {
-  textureDesktop.onProgress(text => setHandoff(text));
-  $('bring-back').onclick = async () => {
-    const chat = active;
-    if (!chat?.sessionFile) return;
-    setHandoff('Bringing back…');
-    try {
-      const result = await textureDesktop.bringBack($('cwd').textContent, chat.sessionFile);
-      if (result) {
-        closeChat(chat);
-        activate(createChat());
-        notice('Brought back to the laptop (' + result.local + ', ' + result.copied + ' files copied' + (result.removed ? ', ' + result.removed + ' removed' : '') + '). It is open in the main window.');
-      }
-    } catch (err) { error(err.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')); }
-    setHandoff(null); refreshHistory();
-  };
+$('device').onclick = async () => {
+  if (!$('device-menu').hidden) return closeDeviceMenu();
+  await loadDevices();
+  renderDeviceMenu();
+  $('device-menu').hidden = false;
+  $('device').setAttribute('aria-expanded', 'true');
+};
+document.addEventListener('pointerdown', event => { if (!$('device-menu').hidden && !event.target.closest('#device-menu, #device')) closeDeviceMenu(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('device-menu').hidden) { closeDeviceMenu(); $('device').focus(); } });
+
+// Moves the chat in front, with this folder's files, to another device, and opens it there.
+async function moveChat(target) {
+  const chat = active;
+  if (!chat || chat.device === target) return;
+  const sent = !!chat.el.querySelector('.message.user');
+  const draft = prompt.value;
+  setHandoff('Moving to ' + deviceOf(target).name + '…');
+  try {
+    if (sent && !chat.sessionFile) throw Error('Pi has not saved this chat yet. Try again in a moment.');
+    const result = await pi.moveChat({ sessionFile: sent ? chat.sessionFile : null, from: chat.device, to: target });
+    if (!result) return;
+    handoffText = null;
+    if (result.session) { await refreshHistory(); await openSaved(result.session, target); }
+    else activate(createChat({ device: target }));
+    if (draft && !prompt.value) prompt.value = draft;
+    notice((sent ? 'Moved this chat to ' : 'This chat will run on ') + deviceOf(target).name + '. Its folder’s files went along.');
+  } catch (err) { error(cleanError(err), chat); }
+  finally { setHandoff(null); refreshHistory(); }
 }
+
+// A device's settings, or a new server (device null). This computer only has a name.
+function editDevice(device) {
+  const server = device?.kind !== 'local';
+  const note = (text, bad) => { $('device-note').textContent = text; $('device-note').classList.toggle('error', !!bad); };
+  $('device-dialog-title').textContent = device ? device.name : 'Add device';
+  $('device-intro').textContent = !device ? 'Add a Texture server. Chats you move there keep running while this computer sleeps.'
+    : server ? statusText[device.status] + (device.problem ? ' · ' + device.problem : '') : 'This computer.';
+  $('device-name-input').value = device?.name ?? '';
+  $('device-name-input').placeholder = server ? 'Home server' : '';
+  $('device-url').value = device?.url ?? '';
+  $('device-key').value = '';
+  $('device-key').placeholder = device ? 'Saved (enter a new one to change it)' : 'Shown in the server’s log when it starts';
+  for (const field of document.querySelectorAll('#device-form .server-only')) field.hidden = !server;
+  $('device-url').required = server;
+  $('device-remove').hidden = !device || !server;
+  note('');
+  $('device-form').onsubmit = async event => {
+    event.preventDefault();
+    note(server ? 'Checking the connection…' : 'Saving…');
+    $('device-save').disabled = true;
+    try {
+      await pi.putDevice(device?.id ?? null, { name: $('device-name-input').value, url: $('device-url').value, key: $('device-key').value });
+      $('device-dialog').close();
+      await loadDevices();
+    } catch (err) { note(cleanError(err), true); }
+    $('device-save').disabled = false;
+  };
+  $('device-remove').onclick = async () => {
+    if (!confirm('Remove ' + device.name + '? Its chats and files stay on it; add it again to reach them.')) return;
+    try { await pi.removeDevice(device.id); $('device-dialog').close(); await loadDevices(); refreshHistory(); }
+    catch (err) { note(cleanError(err), true); }
+  };
+  $('device-dialog').showModal();
+  $('device-name-input').focus();
+}
+$('device-cancel').onclick = () => $('device-dialog').close();
+// A pasted pairing link (https://server/#key=…) fills in the address and the key.
+for (const input of [$('device-url'), $('device-key')]) input.addEventListener('input', () => {
+  const match = /^(https?:\/\/[^#\s]+?)\/?#key=([\w-]{24,})$/.exec(input.value.trim());
+  if (match) { $('device-url').value = match[1]; $('device-key').value = match[2]; }
+});
+loadDevices();
 
 function clear(chat = active) {
   chat.el.replaceChildren();
@@ -610,21 +681,33 @@ const chats = new Map();
 let active;
 // The chat you are leaving hands its Pi to the new one when it is idle, so opening a chat does not wait for Pi to
 // start. A new chat then starts a fresh session on it; a saved one switches to its session.
-const canHandOver = chat => chat && chat.ready && !chat.busy && !chat.opening && !chat.handedOver;
-function createChat({ from, fresh, attach } = {}) {
-  const chat = { id: attach?.chatId ?? crypto.randomUUID(), el: document.createElement('section'), ready: false, busy: false, opening: false,
+// A Pi on another device cannot be handed over: only chats on the same device share one.
+const canHandOver = (chat, device) => chat && chat.device === device && chat.ready && !chat.busy && !chat.opening && !chat.handedOver;
+// Chats run on a device: this computer ('local') or one of your Texture servers, reached through main (devices.cjs).
+// api(device) has the chat calls for one; on the web and phone, pi itself is the server and every chat is 'local'.
+const deviceApis = new Map();
+function api(device) {
+  if (!device || device === 'local') return pi;
+  if (!deviceApis.has(device)) {
+    const call = method => (...args) => pi.deviceCall(device, method, args);
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript'].map(m => [m, call(m)])));
+  }
+  return deviceApis.get(device);
+}
+function createChat({ from, fresh, attach, device = attach?.device ?? from?.device ?? 'local' } = {}) {
+  const chat = { id: attach?.chatId ?? crypto.randomUUID(), device, el: document.createElement('section'), ready: false, busy: false, opening: false,
     partial: null, tools: new Map(), title: '', draft: '', attachments: [], scrollTop: 0, pinned: true };
   chat.whenReady = new Promise(resolve => { chat.resolveReady = resolve; });
   chat.el.className = 'chat';
   chat.el.hidden = true;
   transcripts.append(chat.el);
   chats.set(chat.id, chat);
-  const start = () => pi.openChat(chat.id).catch(err => { chat.resolveReady(false); error(err.message ?? String(err), chat); });
+  const start = () => api(device).openChat(chat.id).catch(err => { chat.resolveReady(false); error(err.message ?? String(err), chat); });
   if (attach) { rejoin(chat, attach); return chat; }
-  if (!canHandOver(from)) { start(); return chat; }
+  if (!canHandOver(from, device)) { start(); return chat; }
   from.handedOver = true;
   Object.assign(chat, { opening: true, model: from.model, thinking: from.thinking });
-  pi.adoptChat(from.id, chat.id).then(async adopted => {
+  api(device).adoptChat(from.id, chat.id).then(async adopted => {
     if (!adopted) return start();
     if (!fresh) return;
     try {
@@ -642,7 +725,7 @@ function createChat({ from, fresh, attach } = {}) {
 async function rejoin(chat, info) {
   Object.assign(chat, { opening: true, busy: !!info.busy, sessionFile: info.sessionFile ?? chat.sessionFile });
   try {
-    const joined = await pi.attachChat(chat.id);
+    const joined = await api(chat.device).attachChat(chat.id);
     if (!joined) throw Error('This chat stopped on the server.');
     chat.busy = !!joined.busy;
     if (!await chat.whenReady) return;
@@ -655,9 +738,6 @@ async function rejoin(chat, info) {
   if (chat === active) controls();
 }
 async function startFolder() {
-  // The server window opens on the chat just handed to the server.
-  const initial = pi.takeInitialSession?.();
-  if (initial) { await refreshHistory(); return openSaved(initial); }
   const running = pi.running ? await pi.running().catch(() => []) : [];
   if (!running.length) return activate(createChat());
   let show;
@@ -669,21 +749,20 @@ async function startFolder() {
 }
 // After the connection was down too long to catch up on what happened: rejoin the chats still running, and reopen
 // (from its saved session) the one in front if the server stopped it meanwhile.
-async function resync() {
-  for (const request of pending.values()) request.reject(Error('Lost the connection to the server'));
-  pending.clear();
-  const running = await pi.running().catch(() => null);
+async function resync(device = 'local') {
+  for (const [id, request] of pending) if (request.chat.device === device) { pending.delete(id); request.reject(Error('Lost the connection to the server')); }
+  const running = await api(device).running().catch(() => null);
   if (!running) return;
-  const byId = new Map(running.map(r => [r.chatId, r]));
-  const front = active;
-  for (const chat of [...chats.values()]) {
+  const byId = new Map(running.map(r => [r.chatId, { ...r, device }]));
+  const front = active?.device === device ? active : null;
+  for (const chat of [...chats.values()].filter(c => c.device === device)) {
     const info = byId.get(chat.id);
     if (info) { chat.ready = false; chat.whenReady = new Promise(resolve => { chat.resolveReady = resolve; }); rejoin(chat, info); continue; }
     if (chat !== front) { closeChat(chat); continue; }
   }
   if (front && !byId.has(front.id)) {
     chats.delete(front.id);
-    if (front.sessionFile) await openSaved(front.sessionFile); else activate(createChat());
+    if (front.sessionFile) await openSaved(front.sessionFile, device); else activate(createChat({ device }));
     front.el.remove();
   }
   controls(); refreshHistory();
@@ -711,7 +790,7 @@ function activate(chat) {
 function closeChat(chat) {
   chats.delete(chat.id);
   chat.el.remove();
-  if (!chat.handedOver) pi.closeChat(chat.id).catch(() => {});
+  if (!chat.handedOver) api(chat.device).closeChat(chat.id).catch(() => {});
   for (const [id, request] of pending) if (request.chat === chat) { pending.delete(id); request.reject(Error('Chat closed')); }
 }
 
@@ -720,7 +799,7 @@ function rpc(type, params, chat = active) {
   const id = crypto.randomUUID();
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, chat });
-    pi.rpc(chat.id, id, type, params).catch(err => { pending.delete(id); reject(err); });
+    api(chat.device).rpc(chat.id, id, type, params).catch(err => { pending.delete(id); reject(err); });
   });
 }
 function choose(title, options) {
@@ -774,8 +853,26 @@ const ago = ms => {
   return s < 60 ? 'just now' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago'
     : s < 7 * 86400 ? Math.floor(s / 86400) + 'd ago' : new Date(ms).toLocaleDateString();
 };
+// With servers, the folder's chats on them are listed too (each where it is now: a moved chat has a copy on both).
+// Refreshes overlap; one that started earlier but finished later must not put back an older list.
+let historyRound = 0, historyShown = 0;
 async function refreshHistory() {
-  try { sessions = await pi.sessions(); } catch { sessions = []; }
+  const round = ++historyRound;
+  let all;
+  try { all = await pi.sessions(); } catch { all = []; }
+  for (const s of all) s.device = 'local';
+  const remote = deviceList.some(d => d.kind === 'server') ? await pi.deviceSessions().catch(() => null) : null;
+  if (remote?.lists.length) {
+    for (const { device, sessions: list, running } of remote.lists) {
+      for (const s of list) all.push({ ...s, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
+    }
+    const fileName = path => path.split(/[\\/]/).pop();
+    all = all.filter(s => (remote.placed[fileName(s.path)] ?? 'local') === s.device || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
+    all.sort((a, b) => b.modified - a.modified);
+  }
+  if (round < historyShown) return;
+  historyShown = round;
+  sessions = all;
   renderHistory();
 }
 function renderHistory() {
@@ -795,6 +892,7 @@ function renderHistory() {
     button.type = 'button';
     button.className = 'side-item' + (current ? ' active' : '');
     button.title = row.title ?? row.label;
+    if (row.path) button.dataset.path = row.path;
     if (current) button.setAttribute('aria-current', 'true');
     const label = document.createElement('span'); label.className = 'history-title'; label.textContent = row.label;
     if (row.parent) {
@@ -802,8 +900,13 @@ function renderHistory() {
       label.textContent = '↳ ' + (row.branch || row.label);
       button.title = 'Fork of ' + (from ? from.name || from.title || 'Untitled chat' : 'another chat');
     }
+    if (row.device && row.device !== 'local') {
+      const tag = document.createElement('span');
+      tag.className = 'history-device'; tag.innerHTML = deviceIcons.server; tag.title = 'On ' + deviceOf(row.device).name;
+      label.prepend(tag);
+    }
     const state = document.createElement('span');
-    if (row.chat?.busy) { state.className = 'history-working'; state.textContent = 'Working'; }
+    if (row.chat?.busy || (!row.chat && row.working)) { state.className = 'history-working'; state.textContent = 'Working'; }
     else if (unread.has(row.path)) { state.className = 'history-unread'; state.textContent = 'Done'; }
     else { state.className = 'history-when'; state.textContent = row.modified ? ago(row.modified) : ''; }
     button.append(label, state);
@@ -861,17 +964,18 @@ function renderForks() {
     if (users[shared]) users[shared].before(row); else chat.el.append(row);
   }
 }
-async function openSaved(path) {
+async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local') {
   unread.delete(path);
-  if (pi.remote) {
-    const running = (await pi.running().catch(() => [])).find(r => r.sessionFile === path);
-    if (running) return activate(chats.get(running.chatId) ?? createChat({ attach: running }));
+  if (pi.remote || device !== 'local') {
+    // On a server it may still be running (from your phone, or overnight): join it rather than open a second one.
+    const running = (await api(device).running().catch(() => [])).find(r => r.sessionFile === path);
+    if (running) return activate(chats.get(running.chatId) ?? createChat({ attach: { ...running, device } }));
   }
-  const chat = createChat({ from: active });
+  const chat = createChat({ from: active, device });
   Object.assign(chat, { sessionFile: path, opening: true });
   activate(chat);
   // Show the conversation from its file straight away; Pi takes a moment to open it.
-  pi.readTranscript(path).then(messages => {
+  api(device).readTranscript(path).then(messages => {
     if (!messages || !chat.opening || chat.el.querySelector('.message.user, .message.assistant')) return;
     renderMessages(chat, messages);
     chat.preview = transcriptKey(messages);
@@ -911,7 +1015,7 @@ async function forkAt(source, target, after = false) {
   if (source.sessionFile && !sessions.some(s => s.path === source.sessionFile)) await refreshHistory();
   const saved = source.sessionFile && sessions.some(s => s.path === source.sessionFile);
   if (!saved && source.busy) return error('This chat is still working and not saved yet. Fork it once it finishes.', source);
-  const chat = saved ? createChat() : source;
+  const chat = saved ? createChat({ device: source.device }) : source;
   if (saved) {
     Object.assign(chat, { opening: true, title: source.title, parentSession: source.sessionFile });
     activate(chat);
@@ -1078,8 +1182,11 @@ function insertAtCaret(text) {
   prompt.setRangeText(insert, start, end, 'end');
 }
 async function attach(files) {
+  const device = active?.device ?? 'local';
   try {
-    for (const file of await files) {
+    for (let file of await files) {
+      // A chat on a server reads files there: the project is there too, but a file from elsewhere is sent along.
+      if (file.kind === 'path' && device !== 'local' && /^(?:\/|[A-Za-z]:[\\/])/.test(file.path)) file = await pi.deviceUpload(device, file.path);
       if (file.kind === 'image') attachments.push(file);
       else insertAtCaret('@' + (/\s/.test(file.path) ? '"' + file.path + '"' : file.path) + ' ');
     }
@@ -1127,7 +1234,7 @@ $('composer').addEventListener('submit', async event => {
   controls();
   prompt.value = '';
   attachments = []; renderAttachments();
-  try { await pi.prompt(chat.id, message, sent.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))); } catch (err) {
+  try { await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))); } catch (err) {
     if (chat === active) {
       if (!prompt.value) prompt.value = message;
       if (!attachments.length) { attachments = sent; renderAttachments(); }
@@ -1238,7 +1345,7 @@ $('send').onclick = async () => {
   if (!$('send').classList.contains('stop')) return; // a submit button: the form sends
   $('send').disabled = true;
   const chat = active;
-  try { await pi.abort(chat.id); } catch (err) { controls(); error(err.message, chat); }
+  try { await api(chat.device).abort(chat.id); } catch (err) { controls(); error(err.message, chat); }
 };
 $('folder').onclick = async () => {
   try { await pi.folder(); } catch (err) { error(err.message); }
@@ -1693,14 +1800,14 @@ dialog.addEventListener('close', () => {
   activeDialog = null;
   const value = dialog.returnValue === 'ok' ? field ? field.value : true : null;
   if (request.resolve) request.resolve(value);
-  else if (dialog.returnValue !== 'expired') pi.reply(request.chatId, request.id, value).catch(err => error(err.message));
+  else if (dialog.returnValue !== 'expired') api(chats.get(request.chatId)?.device).reply(request.chatId, request.id, value).catch(err => error(err.message));
   showDialog();
 });
 function closeDialogs() { for (const d of dialogs.splice(0)) d.resolve?.(null); if (dialog.open) dialog.close('expired'); }
 
 pi.onEvent(onEvent);
 function onEvent(event) {
-  if (event.type === 'texture_workspace') {
+  if (event.type === 'texture_workspace' && !event.device) {
     // Main has stopped every chat's Pi; start over with one chat in the new folder.
     closeDialogs();
     for (const chat of chats.values()) chat.el.remove();
@@ -1715,9 +1822,10 @@ function onEvent(event) {
     refreshHistory();
     return;
   }
-  if (event.type === 'texture_resync') return void resync();
+  if (event.type === 'texture_resync') return void resync(event.device);
   if (event.type === 'texture_handoff') return setHandoff(event.text);
-  if (event.type === 'texture_open_session') return void refreshHistory().then(() => openSaved(event.path));
+  if (event.type === 'texture_devices') return void loadDevices();
+  if (event.device && !event.chatId) return; // a server's own notices (its folder changing) are main's business
   // Events carry the chat they belong to; the smoke test's synthetic events go to the chat in front.
   const chat = event.chatId ? chats.get(event.chatId) : active;
   if (!chat) return;

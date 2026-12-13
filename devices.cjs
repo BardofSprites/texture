@@ -1,0 +1,205 @@
+// Devices the desktop app runs chats on: this computer, and any number of Texture servers (server.cjs). Each server
+// has a name, an address and an access key (encrypted by the system keyring), and one connection the app keeps open,
+// reconnecting when it drops, so that chats running there show in the main window like local ones.
+//
+// Links: a project folder on this computer that was moved to a server remembers its folder there and the files both
+// sides had after the last move (see sync.cjs), and which device each of its chats is on now.
+const { randomUUID } = require('node:crypto');
+const { hostname } = require('node:os');
+const { readFile, writeFile } = require('node:fs/promises');
+const WebSocket = require('ws');
+
+const wsURL = url => url.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
+async function readJSON(path, fallback) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return fallback; } }
+
+// One server connection. Calls made while it reconnects wait for it (up to 20 s); events it missed while away are
+// replayed by the server, or, when too much was missed, onEvent gets texture_resync.
+function connection(device, { onEvent, onStatus }) {
+  let ws, seq = 0, clientId = randomUUID(), welcomed = false, everConnected = false, retry = 0, timer, closed = false, nextId = 1;
+  let status = 'connecting', problem = '', workspace;
+  const pending = new Map(), waiting = new Set();
+  const setStatus = (next, why = '') => { if (next !== status || why !== problem) { status = next; problem = why; onStatus(); } };
+  function connect() {
+    clearTimeout(timer);
+    if (closed) return;
+    const socket = ws = new WebSocket(wsURL(device.url), { maxPayload: 64 * 1024 * 1024, handshakeTimeout: 10_000 });
+    let denied = false;
+    socket.on('open', () => socket.send(JSON.stringify({ type: 'hello', key: device.key, clientId, since: everConnected ? seq : undefined, workspace })));
+    socket.on('message', data => {
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (message.type === 'denied') { denied = true; return; }
+      if (message.type === 'welcome') {
+        welcomed = true; retry = 0; clientId = message.clientId;
+        const was = everConnected;
+        everConnected = true;
+        setStatus('online');
+        if (message.resumed) for (const event of message.events) deliver(event);
+        else { seq = message.seq; if (was) onEvent({ type: 'texture_resync' }); }
+        for (const send of [...waiting]) send();
+        return;
+      }
+      if (message.type === 'event') return deliver(message.record);
+      if (message.type === 'result') {
+        const call = pending.get(message.id);
+        if (!call) return;
+        pending.delete(message.id);
+        message.error != null ? call.reject(Error(message.error)) : call.resolve(message.result);
+      }
+    });
+    socket.on('error', () => {});
+    socket.on('close', code => {
+      if (ws !== socket) return;
+      welcomed = false;
+      for (const call of pending.values()) call.reject(Error('Lost the connection to ' + device.name));
+      pending.clear();
+      if (closed) return;
+      if (denied || code === 4003) return setStatus('denied', device.name + ' refused the access key. Change it in the device settings.');
+      setStatus('offline', 'Can’t reach ' + device.name + '.');
+      timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry++));
+    });
+  }
+  function deliver(record) {
+    if (record.seq) seq = Math.max(seq, record.seq);
+    if (record.type === 'texture_workspace') workspace = record.cwd;
+    onEvent(record);
+  }
+  function call(method, ...args) {
+    return new Promise((resolve, reject) => {
+      if (closed) return reject(Error(device.name + ' was removed.'));
+      if (status === 'denied') return reject(Error(problem));
+      const send = () => {
+        waiting.delete(send); clearTimeout(send.timer);
+        const id = nextId++;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, args }));
+      };
+      if (welcomed && ws?.readyState === 1) return send();
+      send.timer = setTimeout(() => { waiting.delete(send); reject(Error('Can’t reach ' + device.name + '.')); }, 20_000);
+      waiting.add(send);
+    });
+  }
+  connect();
+  return {
+    call,
+    get status() { return status; },
+    get problem() { return problem; },
+    get workspace() { return workspace; },
+    // After the computer wakes up or comes back online: try now rather than when the backoff says.
+    wake() { if (!closed && status !== 'online' && status !== 'denied') { retry = 0; connect(); } },
+    close() { closed = true; clearTimeout(timer); ws?.close(); for (const send of waiting) send.timer && clearTimeout(send.timer); },
+  };
+}
+
+// file: devices.json; legacy: the single server.json from before; safeStorage: Electron's keyring.
+function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange }) {
+  let data, links;
+  const open = new Map(); // server id -> connection
+  const changed = () => onChange?.();
+
+  async function encrypt(key) {
+    return await safeStorage.isAsyncEncryptionAvailable()
+      ? { key: (await safeStorage.encryptStringAsync(key)).toString('base64') } : { plain: key };
+  }
+  async function keyOf(server) {
+    return server.plain ?? (await safeStorage.decryptStringAsync(Buffer.from(server.key, 'base64'))).result;
+  }
+  const save = () => writeFile(file, JSON.stringify(data, null, 2), { mode: 0o600 });
+  const saveLinks = () => writeFile(linksFile, JSON.stringify(links), { mode: 0o600 });
+
+  async function start(server) {
+    open.get(server.id)?.close();
+    let key;
+    try { key = await keyOf(server); } catch { return; }
+    open.set(server.id, connection({ name: server.name, url: server.url, key }, {
+      onEvent: record => onEvent(server.id, record),
+      onStatus: changed,
+    }));
+  }
+
+  async function load() {
+    data = await readJSON(file, null);
+    if (!data) {
+      data = { local: { name: hostname() }, servers: [] };
+      const old = legacy && await readJSON(legacy, null);
+      if (old?.url) data.servers.push({ id: randomUUID(), name: new URL(old.url).hostname, url: old.url, ...(old.plain ? { plain: old.plain } : { key: old.key }) });
+      await save();
+    }
+    links = await readJSON(linksFile, {});
+    // Links from before several servers: { remote, base } for the one server.
+    for (const [local, link] of Object.entries(links)) {
+      if (link.remote) links[local] = data.servers[0] ? { devices: { [data.servers[0].id]: { remote: link.remote, base: link.base } }, chats: {} } : { devices: {}, chats: {} };
+    }
+    for (const server of data.servers) start(server);
+  }
+
+  const find = id => data.servers.find(s => s.id === id);
+  function list() {
+    return [
+      { id: 'local', kind: 'local', name: data.local.name, status: 'online' },
+      ...data.servers.map(s => ({ id: s.id, kind: 'server', name: s.name, url: s.url, status: open.get(s.id)?.status ?? 'offline', problem: open.get(s.id)?.problem ?? '' })),
+    ];
+  }
+
+  // Adds (id null) or changes a device. A server's address and key are checked by connecting before they are kept.
+  async function put(id, { name, url, key } = {}, check) {
+    name = typeof name === 'string' ? name.trim() : '';
+    if (!name || name.length > 60) throw Error('Give the device a name (up to 60 characters).');
+    if (id === 'local') { data.local.name = name; await save(); changed(); return list()[0]; }
+    const existing = id ? find(id) : null;
+    if (id && !existing) throw Error('Unknown device');
+    if (data.servers.some(s => s.id !== id && s.name.toLowerCase() === name.toLowerCase()) || name.toLowerCase() === data.local.name.toLowerCase()) throw Error('Another device already has that name.');
+    let origin = existing?.url;
+    if (typeof url === 'string' && url.trim()) {
+      try { origin = new URL(url.trim()).origin; } catch { throw Error('That is not a web address.'); }
+      if (!/^https?:/.test(origin)) throw Error('The address should start with https://');
+    }
+    if (!origin) throw Error('Enter the server’s address.');
+    key = typeof key === 'string' ? key.trim() : '';
+    if (key && (key.length < 24 || key.length > 500)) throw Error('That access key is too short. Copy it from the server’s log.');
+    if (!existing && !key) throw Error('Enter the server’s access key.');
+    const usedKey = key || await keyOf(existing);
+    if (!existing || origin !== existing.url || key) await check(origin, usedKey);
+    const server = { id: existing?.id ?? randomUUID(), name, url: origin, ...(key ? await encrypt(key) : existing.plain ? { plain: existing.plain } : { key: existing.key }) };
+    data.servers = existing ? data.servers.map(s => s.id === id ? server : s) : [...data.servers, server];
+    await save();
+    await start(server);
+    changed();
+    return list().find(d => d.id === server.id);
+  }
+  async function remove(id) {
+    if (!find(id)) throw Error('Unknown device');
+    open.get(id)?.close(); open.delete(id);
+    data.servers = data.servers.filter(s => s.id !== id);
+    for (const link of Object.values(links)) {
+      delete link.devices[id];
+      for (const [name, at] of Object.entries(link.chats)) if (at === id) delete link.chats[name];
+    }
+    await save(); await saveLinks();
+    changed();
+  }
+  function conn(id) {
+    const c = open.get(id);
+    if (!c) throw Error('Unknown device');
+    return c;
+  }
+  async function credentials(id) {
+    const server = find(id);
+    if (!server) throw Error('Unknown device');
+    return { name: server.name, url: server.url, key: await keyOf(server) };
+  }
+  const linkOf = local => links[local] ??= { devices: {}, chats: {} };
+
+  return {
+    load, list, put, remove, conn, credentials,
+    ids: () => data.servers.map(s => s.id),
+    name: id => id === 'local' ? data.local.name : find(id)?.name ?? 'the server',
+    link: local => links[local] ?? { devices: {}, chats: {} },
+    setLink: async (local, id, value) => { linkOf(local).devices[id] = value; await saveLinks(); },
+    placeChat: async (local, name, id) => { linkOf(local).chats[name] = id; await saveLinks(); },
+    wakeAll: () => { for (const c of open.values()) c.wake(); },
+    closeAll: () => { for (const c of open.values()) c.close(); },
+  };
+}
+
+module.exports = { createDevices };

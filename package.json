@@ -45,7 +45,7 @@
       "backend.cjs",
       "handoff.cjs",
       "sync.cjs",
-      "server-preload.cjs",
+      "devices.cjs",
       "packages.mjs",
       "preload.cjs",
       "renderer.js",

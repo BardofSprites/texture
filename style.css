@@ -306,12 +306,44 @@ dialog .actions { display: flex; gap: 8px; }
 .file-text { margin: 0; overflow: auto; max-height: 70dvh; font-size: 13px; white-space: pre; }
 .file-image { max-width: 100%; max-height: 70dvh; object-fit: contain; align-self: center; }
 
-/* Home server: handing chats between the laptop and the server. */
-.bar-action { margin-left: auto; flex: none; padding: 4px 10px; font-size: 12px; color: var(--muted); background: none; }
-.bar-action:hover:not(:disabled) { color: var(--text); background: var(--panel); }
-.bar-action + .bar-action { margin-left: 6px; }
-.server-form { display: flex; flex-direction: column; gap: 12px; }
-.server-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
-.server-form input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
-.server-form p { margin: 0; font-size: 14px; }
-.server-form .actions { flex-wrap: wrap; }
+/* Devices: where the chat in front runs (this computer or a Texture server), in the top bar. */
+.device-wrap { position: relative; margin-left: auto; flex: none; }
+.device-button { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 9px; border-radius: 10px; background: var(--panel); color: var(--text); font-size: 13px; }
+.device-button:hover:not(:disabled) { background: color-mix(in srgb, var(--panel) 80%, var(--text) 8%); }
+.device-button svg, .device-menu svg, .history-device svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.device-icon { display: flex; }
+.device-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-chevron { width: 15px !important; height: 15px !important; color: var(--muted); }
+.device-dot { width: 7px; height: 7px; border-radius: 50%; background: #8a8780; flex: none; }
+.device-dot[data-status="online"] { background: #4caf6a; }
+.device-dot[data-status="connecting"] { background: #d4a64a; }
+.device-dot[data-status="denied"] { background: #e5806b; }
+.device-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 230px; max-width: 320px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 10px 30px rgb(0 0 0 / 35%); }
+.device-row { display: flex; align-items: center; border-radius: 8px; }
+.device-button, .device-option, .device-gear, .device-add { border: 0; }
+.device-row.current { background: var(--panel); }
+.device-option, .device-add { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 10px; background: none; color: var(--text); font-size: 14px; text-align: left; border-radius: 8px; }
+.device-option:hover:not(:disabled), .device-add:hover, .device-gear:hover { background: var(--panel); }
+.device-row.current .device-option:hover { background: none; }
+.device-option:disabled { opacity: .5; }
+.device-option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.device-gear { flex: none; display: flex; padding: 7px; margin-right: 2px; background: none; color: var(--muted); border-radius: 8px; }
+.device-gear svg { width: 16px; height: 16px; }
+.device-gear:hover { color: var(--text); }
+.device-sep { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; }
+.device-add { width: 100%; color: var(--muted); }
+.device-add:hover { color: var(--text); }
+.history-device { display: inline-flex; vertical-align: -3px; margin-right: 5px; color: var(--muted); }
+.history-device svg { width: 14px; height: 14px; }
+.device-form { display: flex; flex-direction: column; gap: 12px; min-width: min(380px, 80vw); }
+.device-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.device-form label[hidden] { display: none; }
+.device-form input { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font-size: 14px; }
+.device-form p { margin: 0; font-size: 14px; }
+.device-note:empty { display: none; }
+.device-note.error { color: #e5806b; }
+.device-form .actions { display: flex; align-items: center; gap: 8px; }
+.device-form .spacer { flex: 1; }
+.device-form .danger { color: #e5806b; }
+.device-form .danger[hidden] { display: none; }
+@media (max-width: 700px) { .device-name { max-width: 90px; } }

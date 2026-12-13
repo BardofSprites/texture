@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, powerMonitor, protocol, safeStorage, session, shell } = require('electron');
 const { execFile } = require('node:child_process');
 const { basename, dirname, isAbsolute, join, resolve } = require('node:path');
 const { homedir } = require('node:os');
@@ -7,6 +7,7 @@ const { randomUUID } = require('node:crypto');
 const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { createBackend, attachment } = require('./backend.cjs');
 const handoffs = require('./handoff.cjs');
+const { createDevices } = require('./devices.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'texture-artifact', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }]);
 
@@ -34,7 +35,16 @@ function handle(channel, fn) {
     return fn(...args);
   });
 }
-for (const [name, fn] of Object.entries(client.handlers)) handle(name, fn);
+for (const [name, fn] of Object.entries(client.handlers)) if (name !== 'resolvePaths') handle(name, fn);
+// Paths in a chat on a server name its copy of this folder there: they link to the same files here.
+handle('resolvePaths', async tokens => {
+  if (!Array.isArray(tokens)) throw Error('Invalid paths');
+  const remotes = Object.values(devices.link(client.workspace).devices).map(l => l.remote);
+  const here = token => { const r = remotes.find(r => token === r || token.startsWith(r + '/')); return r ? client.workspace + token.slice(r.length) : token; };
+  const mapped = tokens.map(t => typeof t === 'string' ? here(t) : t);
+  const found = await client.handlers.resolvePaths(mapped);
+  return Object.fromEntries(tokens.map((t, i) => [t, found[mapped[i]]]).filter(([, path]) => path));
+});
 
 handle('openArtifact', async (name, title) => {
   artifactPath(name);
@@ -134,132 +144,138 @@ function loginPath() {
   });
 }
 
-// Home server: a Texture server (server.cjs) that chats can be handed to, to keep working while the laptop sleeps.
-// Its address and key are kept here, the key encrypted by the system keyring. Each project handed over remembers
-// its folder on the server and the files both sides had after the last handoff (see sync.cjs).
-const serverFile = () => join(app.getPath('userData'), 'server.json');
-const linksFile = () => join(app.getPath('userData'), 'handoffs.json');
-async function readJSON(path, fallback) { try { return JSON.parse(await readFile(path, 'utf8')); } catch { return fallback; } }
-async function serverSettings() {
-  const saved = await readJSON(serverFile(), null);
-  if (!saved?.url) return null;
-  try { return { url: saved.url, key: saved.plain ?? (await safeStorage.decryptStringAsync(Buffer.from(saved.key, 'base64'))).result }; } catch { return null; }
-}
-handle('serverSettings', async () => { const s = await serverSettings(); return s ? { url: s.url } : null; });
-handle('setServer', async (url, key) => {
-  if (typeof url !== 'string' || typeof key !== 'string' || key.length < 24 || key.length > 500) throw Error('Enter the server address and its access key.');
-  let origin;
-  try { origin = new URL(url.trim()).origin; } catch { throw Error('That is not a web address.'); }
-  if (!/^https?:/.test(origin)) throw Error('The address should start with https://');
-  const conn = await handoffs.connect(origin, key.trim()); // checks the address and key
-  conn.close();
-  const encrypted = await safeStorage.isAsyncEncryptionAvailable();
-  await writeFile(serverFile(), JSON.stringify(encrypted ? { url: origin, key: (await safeStorage.encryptStringAsync(key.trim())).toString('base64') } : { url: origin, plain: key.trim() }), { mode: 0o600 });
-  return { url: origin, encrypted };
+// Devices: this computer and your Texture servers (devices.cjs). Chats on a server show in this window like local
+// ones: calls for them go over that server's connection, and its events come back tagged with the device.
+const devices = createDevices({
+  file: join(app.getPath('userData'), 'devices.json'),
+  linksFile: join(app.getPath('userData'), 'handoffs.json'),
+  legacy: join(app.getPath('userData'), 'server.json'),
+  safeStorage,
+  onEvent: (device, record) => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { ...record, device }); },
+  onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_devices' }); },
 });
-handle('forgetServer', () => rm(serverFile(), { force: true }));
-
-// The server's own page, in a window of its own: its own browser storage, and nothing but the server reachable.
-let serverWin;
-async function openServerWindow({ folder, open: sessionPath } = {}) {
-  const server = await serverSettings();
-  if (!server) throw Error('Set up your home server first.');
-  const part = session.fromPartition('persist:texture-server');
-  const origin = server.url;
-  part.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
-    let ok = false;
-    try { const u = new URL(details.url); ok = u.origin === origin || u.origin === origin.replace(/^http/, 'ws') || u.protocol === 'devtools:'; } catch {}
-    callback({ cancel: !ok });
-  });
-  const hash = '#key=' + encodeURIComponent(server.key) + (folder ? '&folder=' + encodeURIComponent(folder) : '') + (sessionPath ? '&open=' + encodeURIComponent(sessionPath) : '');
-  if (serverWin && !serverWin.isDestroyed()) { await serverWin.loadURL(origin + '/' + hash); serverWin.focus(); return; }
-  serverWin = new BrowserWindow({
-    width: 1080, height: 800, minWidth: 380, minHeight: 500, title: 'Texture · Server', backgroundColor: '#191816', icon: join(__dirname, 'icon.png'),
-    webPreferences: { partition: 'persist:texture-server', preload: join(__dirname, 'server-preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false },
-  });
-  serverWin.setMenuBarVisibility(false);
-  serverWin.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(origin + '/artifact/')) return { action: 'allow', overrideBrowserWindowOptions: { width: 1000, height: 760, webPreferences: { partition: 'persist:texture-server', sandbox: true, contextIsolation: true } } };
-    if (/^https?:\/\//.test(url)) shell.openExternal(url).catch(() => {});
-    return { action: 'deny' };
-  });
-  serverWin.webContents.on('will-navigate', event => { if (!event.url.startsWith(origin + '/')) event.preventDefault(); });
-  serverWin.on('closed', () => { serverWin = undefined; });
-  await serverWin.loadURL(origin + '/' + hash);
+const devicesReady = devices.load().catch(error => console.error(error));
+handle('devices', async () => { await devicesReady; return devices.list(); });
+handle('putDevice', async (id, fields) => {
+  await devicesReady;
+  return devices.put(id, fields, async (url, key) => (await handoffs.connect(url, key)).close());
+});
+handle('removeDevice', async id => { await devicesReady; return devices.remove(id); });
+// What the window may ask a server for: the chat calls, and reading its chats for this folder.
+const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript']);
+handle('deviceCall', async (id, method, args) => {
+  await devicesReady;
+  if (!deviceMethods.has(method) || !Array.isArray(args)) throw Error('Unknown request');
+  if (method === 'openChat') await serverFolder(id); // its Pi starts in the server's copy of this folder
+  return devices.conn(id).call(method, ...args);
+});
+// The server's folder for this one, which its connection is switched to before listing or opening its chats there.
+async function serverFolder(id) {
+  const link = devices.link(client.workspace).devices[id];
+  if (!link) return null;
+  const conn = devices.conn(id);
+  if (conn.workspace !== link.remote) await conn.call('setFolder', link.remote);
+  return link.remote;
 }
-handle('openServerWindow', () => openServerWindow());
+// The chats of this folder on each server it was moved to, and where each chat moved last. A chat that was moved
+// has a copy on both sides; the history shows the one on the device it is on now.
+handle('deviceSessions', async () => {
+  await devicesReady;
+  const link = devices.link(client.workspace);
+  const lists = await Promise.all(Object.keys(link.devices).filter(id => devices.ids().includes(id)).map(async id => {
+    try {
+      if (!await serverFolder(id)) return null;
+      const conn = devices.conn(id);
+      const [sessions, running] = await Promise.all([conn.call('sessions'), conn.call('running')]);
+      return { device: id, sessions, running };
+    } catch { return null; }
+  }));
+  return { lists: lists.filter(Boolean), placed: link.chats };
+});
+handle('deviceFolder', async id => { await devicesReady; return serverFolder(id); });
+// A file outside the project, attached to a chat on a server: copied there first.
+handle('deviceUpload', async (id, path) => {
+  await devicesReady;
+  if (typeof path !== 'string' || !isAbsolute(path)) throw Error('Invalid path');
+  const info = await stat(path);
+  if (!info.isFile() || info.size > 25 * 1024 * 1024) throw Error(basename(path) + ' is too big to send to ' + devices.name(id) + ' (25 MB at most).');
+  return devices.conn(id).call('upload', basename(path), (await readFile(path)).toString('base64'));
+});
+powerMonitor.on('resume', () => devices.wakeAll());
 
-// Conflicts: files changed on both sides since the last handoff. One choice settles them all; either way, what is
+// Conflicts: files changed on both sides since the last move. One choice settles them all; either way, what is
 // replaced is kept in a backup.
-async function decide(conflicts, movingSide, otherSide, parent) {
+async function decide(conflicts, movingSide, otherSide) {
   const list = conflicts.slice(0, 12).join('\n') + (conflicts.length > 12 ? '\n… and ' + (conflicts.length - 12) + ' more' : '');
-  const { response } = await dialog.showMessageBox(parent, {
+  const { response } = await dialog.showMessageBox(win, {
     type: 'question', title: 'Changed in both places',
-    message: conflicts.length + (conflicts.length === 1 ? ' file was' : ' files were') + ' changed both on the ' + movingSide + ' and on the ' + otherSide + ' since the last handoff.',
+    message: conflicts.length + (conflicts.length === 1 ? ' file was' : ' files were') + ' changed both on ' + movingSide + ' and on ' + otherSide + ' since the chat last moved.',
     detail: list + '\n\nThe version you do not keep is saved in a backup folder.',
-    buttons: ['Use the ' + movingSide + '’s', 'Keep the ' + otherSide + '’s', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
+    buttons: ['Use ' + movingSide + '’s', 'Keep ' + otherSide + '’s', 'Cancel'], defaultId: 0, cancelId: 2, noLink: true,
   });
   return ['from', 'to', null][response];
 }
 const backupsDir = () => join(app.getPath('userData'), 'handoff-backups');
-let handingOff = false;
-async function withHandoff(fn) {
-  if (handingOff) throw Error('A handoff is already running.');
-  handingOff = true;
-  try { return await fn(); } finally { handingOff = false; }
-}
 const progress = text => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_handoff', text }); };
+let moving = false;
 
-// Send to server: the open folder and this chat go to the server, which carries on from there.
-handle('sendToServer', sessionFile => withHandoff(async () => {
-  const server = await serverSettings();
-  if (!server) throw Error('Set up your home server first.');
+// Moves a chat, and this folder's files with it, from one device to another (server to server goes through here).
+// sessionFile is null for a chat with nothing sent yet: then only the files move. Resolves the chat's session file on
+// the device it moved to, or null if you cancelled.
+handle('moveChat', async ({ sessionFile, from, to } = {}) => {
+  await devicesReady;
+  if (moving) throw Error('A chat is already moving.');
+  const ids = ['local', ...devices.ids()];
+  if (!ids.includes(from) || !ids.includes(to) || from === to) throw Error('Unknown device');
+  if (sessionFile != null && typeof sessionFile !== 'string') throw Error('Invalid chat');
   const local = client.workspace;
-  if (typeof sessionFile !== 'string' || dirname(sessionFile) !== await sessionRoot(local)) throw Error('Send a saved chat from this folder.');
-  const links = await readJSON(linksFile(), {});
-  let link = links[local];
-  if (!link) {
-    const conn = await handoffs.connect(server.url, server.key);
-    const { projects } = await conn.call('syncInfo').finally(() => conn.close());
-    link = { remote: projects + '/' + basename(local).replace(/[^\w.-]+/g, '-'), base: null };
-  }
-  const result = await handoffs.handoff({
-    server, link: { local, ...link }, direction: 'up', session: sessionFile, progress,
-    decide: conflicts => decide(conflicts, 'laptop', 'server', win), localSessions: sessionRoot, backups: backupsDir(),
-  });
-  if (!result) return null;
-  links[local] = { remote: link.remote, base: result.base };
-  await writeFile(linksFile(), JSON.stringify(links), { mode: 0o600 });
-  await openServerWindow({ folder: link.remote, open: result.session });
-  return { remote: link.remote, copied: result.copied, removed: result.removed };
-}));
-
-// Bring back (from the server window): the server's folder and chat come back to the laptop.
-ipcMain.handle('texture:bringBack', async (event, { folder, sessionFile } = {}) => {
-  if (!serverWin || event.sender !== serverWin.webContents) throw Error('Unexpected sender');
-  return withHandoff(async () => {
-    const server = await serverSettings();
-    if (typeof folder !== 'string' || typeof sessionFile !== 'string') throw Error('Bring back a saved chat.');
-    const links = await readJSON(linksFile(), {});
-    let local = Object.keys(links).find(path => links[path].remote === folder);
-    if (!local) {
-      const { filePaths, canceled } = await dialog.showOpenDialog(serverWin, { title: 'Where should this project go on the laptop?', properties: ['openDirectory', 'createDirectory'], defaultPath: join(homedir(), basename(folder)) });
-      if (canceled || !filePaths[0]) return null;
-      local = filePaths[0];
+  moving = true;
+  try {
+    let session = sessionFile;
+    if (from !== 'local') {
+      const link = devices.link(local).devices[from];
+      if (!link) throw Error('This folder has no copy on ' + devices.name(from) + '.');
+      progress('Moving to ' + devices.name('local') + '…');
+      const result = await handoffs.handoff({
+        server: await devices.credentials(from), link: { local, ...link }, direction: 'down', session, progress,
+        decide: conflicts => decide(conflicts, devices.name(from), devices.name('local')), localSessions: sessionRoot, backups: backupsDir(),
+      });
+      if (!result) return null;
+      await devices.setLink(local, from, { remote: link.remote, base: result.base });
+      session = result.session;
+      if (session) await devices.placeChat(local, basename(session), 'local');
+    } else if (session && dirname(session) !== await sessionRoot(local)) throw Error('Move a chat of this folder.');
+    if (to !== 'local') {
+      const server = await devices.credentials(to);
+      let link = devices.link(local).devices[to];
+      if (!link) link = { remote: await freeFolder(server, local), base: null };
+      progress('Moving to ' + server.name + '…');
+      const result = await handoffs.handoff({
+        server, link: { local, ...link }, direction: 'up', session, progress,
+        decide: conflicts => decide(conflicts, devices.name('local'), server.name), localSessions: sessionRoot, backups: backupsDir(),
+      });
+      if (!result) return null;
+      await devices.setLink(local, to, { remote: link.remote, base: result.base });
+      session = result.session;
+      if (session) await devices.placeChat(local, basename(session), to);
+      await serverFolder(to);
     }
-    const result = await handoffs.handoff({
-      server, link: { local, remote: folder, base: links[local]?.base ?? null }, direction: 'down', session: sessionFile,
-      decide: conflicts => decide(conflicts, 'server', 'laptop', serverWin), localSessions: sessionRoot, backups: backupsDir(),
-      progress: text => serverWin?.webContents.send('texture:progress', text),
-    });
-    if (!result) return null;
-    links[local] = { remote: folder, base: result.base };
-    await writeFile(linksFile(), JSON.stringify(links), { mode: 0o600 });
-    if (client.workspace !== local) setWorkspace(local);
-    if (win && !win.isDestroyed()) { win.webContents.send('pi:event', { type: 'texture_open_session', path: result.session }); win.show(); win.focus(); }
-    return { local, copied: result.copied, removed: result.removed };
-  });
+    return { session };
+  } finally { moving = false; progress(null); }
 });
+// A folder on the server for a project moved there the first time: its name, or its name with a number if a
+// project of that name is there already.
+async function freeFolder(server, local) {
+  const conn = await handoffs.connect(server.url, server.key);
+  try {
+    const { projects } = await conn.call('syncInfo');
+    const name = basename(local).replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'project';
+    for (let n = 1; ; n++) {
+      const path = projects + '/' + name + (n > 1 ? '-' + n : '');
+      if (await conn.call('syncManifest', path) == null) return path;
+    }
+  } finally { conn.close(); }
+}
 
 async function open() {
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'icon.png'));
@@ -274,7 +290,7 @@ async function open() {
   });
   win.webContents.on('will-navigate', event => event.preventDefault());
   lockFrames(win.webContents);
-  win.on('closed', () => { stopAll(); win = undefined; });
+  win.on('closed', () => { stopAll(); devices.closeAll(); win = undefined; });
   await win.loadFile(page);
   // Started from an app menu, the folder is / and PATH may lack where Pi is installed (~/bin, nvm, ~/.local/bin).
   let cwd = process.env.TEXTURE_CWD || process.env.INIT_CWD || process.cwd();
@@ -339,6 +355,9 @@ async function writeSmokeSession(cwd) {
   // first costed reply (same id and time), which must not count twice.
   lines[4].message.usage = { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, cost: { total: 0.1 } };
   lines[7].message.usage = { input: 200, output: 40, cacheRead: 500, cacheWrite: 0, cost: { total: 0.25 } };
+  // Pi adds up every reply's cost for a chat's stats and fails on a reply with no cost record, so the fixture's
+  // unpriced replies have one with no total (still unpriced for the Usage tab).
+  for (const line of lines) if (line.message?.role === 'assistant' && !line.message.usage.cost) line.message.usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: null } };
   const jsonl = list => list.map(line => JSON.stringify(line)).join('\n') + '\n';
   await writeFile(join(dir, 'fixture.jsonl'), jsonl(lines));
   const later = new Date(Date.now() - 1_800_000).toISOString();

@@ -21,16 +21,17 @@ The health check is `GET /health`.
 
 - **Phone.** Open the app and enter the address and the key, or open `https://texture.example.com/#key=<access key>` once.
 - **Browser.** Open the server's address and enter the key.
-- **Desktop app.** Open **Home server** in the sidebar and enter the address and the key. The key is kept in your system keyring.
+- **Desktop app.** Click the device picker in the top bar (it shows this computer's name), choose **Add device**, and enter a name, the address and the key. Pasting the pairing link fills in both. Keys are kept in your system keyring. Add as many servers as you like; each one's gear changes its name, address or key, or removes it.
 
-## Handing chats between the laptop and the server
+## Moving chats between devices
 
-- **Send to server** (in a chat's top bar, on the laptop):
-  - The chat's folder and the chat go to the server's projects folder (`/home/node/projects/<folder name>`).
-  - A server window opens with the chat, so you can give it the overnight task and close the laptop.
-- **Bring back to laptop** (in the server window):
-  - The folder and the chat come back.
-  - The chat opens in the main window.
+The device picker in the top bar shows where the chat in front runs, with a green dot when that device is online. Pick another device to move the chat there:
+
+- The chat and its folder's files move together. The first time a folder goes to a server, it lands in that server's projects folder (`/home/node/projects/<folder name>`).
+- The chat then carries on in the same window. You can close the laptop while it works on a server.
+- Chats can move from one server to another; they pass through this computer on the way.
+- The sidebar lists the folder's chats on every device, with a server icon on those that are on a server, and "Working" while one runs there.
+- A new chat starts on the same device as the chat you were in.
 
 ### Which files move
 

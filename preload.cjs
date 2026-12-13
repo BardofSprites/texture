@@ -47,11 +47,15 @@ contextBridge.exposeInMainWorld('pi', {
     return [...(paths.length ? await ipcRenderer.invoke('pi:attachPaths', paths) : []), ...images];
   },
   hasPaths: files => [...files].some(file => !!webUtils.getPathForFile(file)),
-  serverSettings: () => ipcRenderer.invoke('pi:serverSettings'),
-  setServer: (url, key) => ipcRenderer.invoke('pi:setServer', url, key),
-  forgetServer: () => ipcRenderer.invoke('pi:forgetServer'),
-  openServerWindow: () => ipcRenderer.invoke('pi:openServerWindow'),
-  sendToServer: sessionFile => ipcRenderer.invoke('pi:sendToServer', sessionFile),
+  // Devices: this computer and your Texture servers (see devices.cjs in main).
+  devices: () => ipcRenderer.invoke('pi:devices'),
+  putDevice: (id, fields) => ipcRenderer.invoke('pi:putDevice', id, fields),
+  removeDevice: id => ipcRenderer.invoke('pi:removeDevice', id),
+  deviceCall: (id, method, args) => ipcRenderer.invoke('pi:deviceCall', id, method, args),
+  deviceSessions: () => ipcRenderer.invoke('pi:deviceSessions'),
+  deviceFolder: id => ipcRenderer.invoke('pi:deviceFolder', id),
+  deviceUpload: (id, path) => ipcRenderer.invoke('pi:deviceUpload', id, path),
+  moveChat: move => ipcRenderer.invoke('pi:moveChat', move),
   reply: (chatId, id, value) => ipcRenderer.invoke('pi:reply', chatId, id, value),
   onEvent: callback => { listener = callback; ipcRenderer.on('pi:event', (_event, record) => callback(record)); },
 });

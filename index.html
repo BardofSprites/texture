@@ -21,7 +21,6 @@
       <button id="folder" class="nav-item"><span class="icon">▤</span>Open folder</button>
       <button id="packages-nav" class="nav-item"><span class="icon">⧉</span>Packages</button>
       <button id="usage-nav" class="nav-item"><span class="icon">$</span>Usage</button>
-      <button id="server-nav" class="nav-item" hidden><span class="icon">⇅</span>Home server</button>
     </nav>
     <div class="side-group">
       <div class="group-label" id="cwd"></div>
@@ -36,8 +35,10 @@
       <button id="expand" class="panel-toggle" type="button" title="Show sidebar (Ctrl+B)" aria-label="Show sidebar" aria-controls="sidebar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
       <button id="rename" class="title-button" type="button" title="Rename chat" disabled><span id="chat-title" class="title">Texture</span><svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
       <input id="title-input" class="title-input" maxlength="200" aria-label="Chat name" hidden>
-      <button id="to-server" class="bar-action" type="button" title="Move this chat and its folder to your home server, which carries on with it" hidden>Send to server</button>
-      <button id="bring-back" class="bar-action" type="button" title="Move this chat and its folder back to the laptop" hidden>Bring back to laptop</button>
+      <div class="device-wrap">
+        <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+        <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
+      </div>
     </header>
     <main id="packages" hidden>
       <div class="column">
@@ -97,14 +98,15 @@
     </footer>
   </div>
   <button id="quote" type="button" title="Quote in your reply (Ctrl+Shift+Q)" hidden>❝ Quote</button>
-  <dialog id="server-dialog">
-    <form id="server-form" class="server-form">
-      <h2>Home server</h2>
-      <p class="muted">A Texture server keeps chats running while this laptop sleeps. Send a chat there with <b>Send to server</b>; bring it back from the server window.</p>
-      <label>Server address<input id="server-url" type="url" placeholder="https://texture.example.com" required></label>
-      <label>Access key<input id="server-key" type="password" placeholder="Shown in the server's log when it starts" autocomplete="off"></label>
-      <p id="server-note" class="muted" role="status"></p>
-      <div class="actions"><button type="button" id="server-forget">Forget</button><button type="button" id="server-close">Close</button><button type="button" id="server-open">Open server window</button><button class="primary">Save</button></div>
+  <dialog id="device-dialog">
+    <form id="device-form" class="device-form">
+      <h2 id="device-dialog-title">Add device</h2>
+      <p id="device-intro" class="muted"></p>
+      <label>Name<input id="device-name-input" maxlength="60" required autocomplete="off"></label>
+      <label class="server-only">Address<input id="device-url" type="url" placeholder="https://texture.example.com" autocomplete="off"></label>
+      <label class="server-only">Access key<input id="device-key" type="password" autocomplete="off"></label>
+      <p id="device-note" class="device-note" role="status"></p>
+      <div class="actions"><button type="button" id="device-remove" class="danger">Remove</button><span class="spacer"></span><button type="button" id="device-cancel">Cancel</button><button id="device-save" class="primary">Save</button></div>
     </form>
   </dialog>
   <dialog id="extension-dialog">

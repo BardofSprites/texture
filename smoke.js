@@ -195,16 +195,19 @@
   const forkRow = [...document.querySelectorAll('#history button')].find(b => b.textContent.startsWith('↳ Fixture chat'));
   if (!forkRow?.title.startsWith('Fork of Fixture chat')) throw Error('Fork is not marked in history: ' + document.querySelector('#history').textContent);
   // Two saved forks: the branch after the first reply, and the clone after the latest. Each reopens with its own messages.
+  // Picked by path: opening a chat touches its file, which can reorder the list.
   const forkContents = [];
-  for (let i = 0; ; i++) {
-    const row = [...document.querySelectorAll('#history button')].filter(b => b.textContent.startsWith('↳ Fixture chat'))[i];
-    if (!row) break;
+  await refreshHistory();
+  await until(() => [...document.querySelectorAll('#history button')].filter(b => b.textContent.startsWith('↳ Fixture chat')).length >= 2, 'Both forks did not show in history');
+  const forkPaths = [...document.querySelectorAll('#history button')].filter(b => b.textContent.startsWith('↳ Fixture chat')).map(b => b.dataset.path);
+  for (const path of forkPaths) {
+    const row = [...document.querySelectorAll('#history button')].find(b => b.dataset.path === path);
     if (row.disabled) { forkContents.push(active.el.textContent); continue; }
     row.click();
     await until(() => active.el.textContent.includes('Fixture reply.') && !active.opening, 'Reopened fork did not show its conversation: ' + active.el.textContent);
     forkContents.push(active.el.textContent);
   }
-  if (!forkContents.some(t => !t.includes('Second question')) || !forkContents.some(t => t.includes('Second answer.'))) throw Error('Reopened forks are wrong: ' + JSON.stringify(forkContents));
+  if (!forkContents.some(t => !t.includes('Second question')) || !forkContents.some(t => t.includes('Second answer.'))) throw Error('Reopened forks are wrong: ' + JSON.stringify(forkContents) + ' · history: ' + [...document.querySelectorAll('#history button')].map(b => b.textContent + ' (' + (b.dataset.path ?? '').split('/').pop() + ')').join(' | '));
   // The original lists its forks where they branched; a fork links back to the original.
   [...document.querySelectorAll('#history button')].find(b => b.textContent.startsWith('Fixture chat')).click();
   await until(() => active.el.textContent.includes('Second answer.') && !active.opening && active.el.querySelectorAll('.fork-links').length === 2, 'The original did not list its forks: ' + active.el.textContent);

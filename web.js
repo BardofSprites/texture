@@ -13,12 +13,8 @@
   const pending = new Map(), waiting = [];
 
   // A pairing link, https://server/#key=..., carries the key: keep it and take it out of the address bar.
-  // The desktop app's server window also says which folder and chat to open (after a handoff).
-  const hashParams = new URLSearchParams(location.hash.slice(1));
-  const fromHash = hashParams.get('key');
-  let initialSession = hashParams.get('open');
+  const fromHash = new URLSearchParams(location.hash.slice(1)).get('key');
   if (fromHash && /^[\w-]{24,}$/.test(fromHash)) { key = fromHash; store.setItem('textureKey', key); }
-  if (hashParams.get('folder')) store.setItem('textureFolder:' + server, hashParams.get('folder'));
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 
   const wsURL = base => base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
@@ -243,7 +239,6 @@
   window.pi = {
     ...Object.fromEntries(passthrough.map(name => [name, (...args) => call(name, ...args)])),
     remote: true,
-    takeInitialSession: () => { const path = initialSession; initialSession = null; return path; },
     pageURL: artifactURL,
     folder: pickFolder,
     pickFiles,
