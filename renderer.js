@@ -1822,6 +1822,22 @@ $('side-backdrop').onclick = () => setDrawer(false);
   addEventListener('touchend', release);
   addEventListener('touchcancel', release);
 }
+// Android's back button puts the keyboard away but leaves the message box focused, with its text still selected. When
+// the view grows back to its height without the keyboard while the message box has focus, it lets go of it.
+if (matchMedia('(pointer: coarse)').matches) {
+  const height = () => visualViewport?.height ?? innerHeight;
+  let full = height(), width = innerWidth, shrunk = false;
+  (window.visualViewport ?? window).addEventListener('resize', () => {
+    if (innerWidth !== width) { width = innerWidth; full = height(); shrunk = false; return; } // turned: a new full height
+    const now = height();
+    if (now > full) full = now;
+    if (now < full - 120) shrunk = true; // the keyboard is up
+    else if (shrunk) {
+      shrunk = false;
+      if (document.activeElement === prompt) { prompt.setSelectionRange(prompt.selectionEnd, prompt.selectionEnd); prompt.blur(); }
+    }
+  });
+}
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
