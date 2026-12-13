@@ -1790,8 +1790,14 @@ $('side-backdrop').onclick = () => setDrawer(false);
   addEventListener('touchmove', event => {
     if (!drag) return;
     const { clientX: x, clientY: y } = event.touches[0], dx = x - drag.x, dy = y - drag.y;
-    // The keyboard comes up when the finger lifts: Android shows it only for a focus made then.
-    if (drag.vertical) { drag.keyboard = dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5; return; }
+    // The keyboard comes up when the finger lifts: Android shows it only for a focus made then. A light tap of the
+    // vibration motor says the swipe has gone far enough; moving back down before lifting the finger calls it off.
+    if (drag.vertical) {
+      const keyboard = dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5;
+      if (keyboard && !drag.keyboard) buzz();
+      drag.keyboard = keyboard;
+      return;
+    }
     if (!drag.moving) {
       if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
       // More sideways than up or down, and towards the other state: the drawer follows. Anything else is a scroll.
@@ -1837,6 +1843,11 @@ if (matchMedia('(pointer: coarse)').matches) {
       if (document.activeElement === prompt) { prompt.setSelectionRange(prompt.selectionEnd, prompt.selectionEnd); prompt.blur(); }
     }
   });
+}
+// A short, light vibration: the Android app's haptics plugin, or the browser's vibration where there is one.
+function buzz() {
+  const native = window.Capacitor?.nativePromise?.('Haptics', 'impact', { style: 'LIGHT' });
+  if (native) native.catch(() => navigator.vibrate?.(10)); else navigator.vibrate?.(10);
 }
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
