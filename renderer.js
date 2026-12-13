@@ -696,12 +696,18 @@ function pickFrom(anchor, items, { filter = false } = {}) {
     addEventListener('resize', place);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('mousedown', onOutside, true);
-    // On a touch screen the filter waits for a tap, rather than bringing up the keyboard over a short list.
-    (filter && !matchMedia('(pointer: coarse)').matches ? input : list).focus?.({ preventScroll: true });
+    // On a touch screen the filter waits for a tap, rather than bringing up the keyboard over a short list, and a
+    // keyboard that is up stays up: moving focus off the message box would put it away.
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (!touch || document.activeElement !== prompt) (filter && !touch ? input : list).focus?.({ preventScroll: true });
   });
 }
+// The footer pickers leave the keyboard as they found it on a touch screen: pressing them does not take focus from the
+// message box, and afterwards the message box gets focus back only if it had it (elsewhere it always does).
+const keepFocus = () => !matchMedia('(pointer: coarse)').matches || document.activeElement === prompt;
+for (const id of ['model-name', 'thinking-level']) $(id).addEventListener('mousedown', event => event.preventDefault());
 $('model-name').onclick = async () => {
-  const chat = active;
+  const chat = active, refocus = keepFocus();
   if (closePicker) return closePicker(null);
   try {
     const { models } = await rpc('get_available_models', undefined, chat);
@@ -711,17 +717,17 @@ $('model-name').onclick = async () => {
     })), { filter: models.length > 8 });
     if (choice && !choice.current) await setModel(chat, choice.model.provider, choice.model.id);
   } catch (err) { error(err.message ?? String(err), chat); }
-  if (chat === active) prompt.focus();
+  if (chat === active && refocus) prompt.focus();
 };
 $('thinking-level').onclick = async () => {
-  const chat = active;
+  const chat = active, refocus = keepFocus();
   if (closePicker) return closePicker(null);
   try {
     const { levels } = await rpc('get_available_thinking_levels', undefined, chat);
     const choice = await pickFrom($('thinking-level'), levels.map(level => ({ label: level, current: level === chat.thinking })));
     if (choice && !choice.current) await setThinking(chat, choice.label);
   } catch (err) { error(err.message ?? String(err), chat); }
-  if (chat === active) prompt.focus();
+  if (chat === active && refocus) prompt.focus();
 };
 
 // Each open chat has its own Pi process (see main.cjs) with its own transcript, state and draft. Only the chat in
@@ -1766,8 +1772,9 @@ $('collapse').onclick = () => { if (narrow.matches) return setDrawer(false); set
 $('expand').onclick = () => { if (narrow.matches) return setDrawer(true); setSideCollapsed(false); $('collapse').focus(); };
 $('side-backdrop').onclick = () => setDrawer(false);
 // Swiping: a sideways swipe to the right over the chat pulls the drawer out, following your finger, and one to the left
-// pushes it back. Let go past halfway, or with a flick, and it opens (or closes); otherwise it springs back. Swipes that
-// start where you scroll or select sideways (code, tables, the message box, menus) are left alone.
+// pushes it back. Let go a fifth of the way, or with a light flick, and it opens (or closes); otherwise it springs
+// back. Swipes that start where you scroll or select sideways (code, tables, the message box, menus) are left alone.
+// A swipe up at the bottom of the chat brings up the keyboard, as pulling the message box into view.
 {
   const side = $('sidebar');
   let drag = null;
@@ -1776,15 +1783,22 @@ $('side-backdrop').onclick = () => setDrawer(false);
     drag = null;
     if (!narrow.matches || event.touches.length !== 1 || ignore(event.target) || document.querySelector('dialog[open]')) return;
     const { clientX: x, clientY: y } = event.touches[0];
-    drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: event.timeStamp, speed: 0 };
+    drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: event.timeStamp, speed: 0,
+      // Up only counts at the bottom of the chat; anywhere else a swipe up scrolls the chat.
+      up: !document.body.classList.contains('side-open') && !!event.target.closest('#scroll') && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
   }, { passive: true });
   addEventListener('touchmove', event => {
     if (!drag) return;
     const { clientX: x, clientY: y } = event.touches[0], dx = x - drag.x, dy = y - drag.y;
+    // The keyboard comes up when the finger lifts: Android shows it only for a focus made then.
+    if (drag.vertical) { drag.keyboard = dy < -50 && Math.abs(dy) > Math.abs(dx) * 1.5; return; }
     if (!drag.moving) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      // Mostly sideways and towards the other state: the drawer follows. Anything else is a scroll.
-      if (Math.abs(dx) < Math.abs(dy) * 1.4 || (dx > 0) === drag.open) { drag = null; return; }
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      // More sideways than up or down, and towards the other state: the drawer follows. Anything else is a scroll.
+      if (Math.abs(dx) < Math.abs(dy) * 0.9 || (dx > 0) === drag.open) {
+        if (drag.up && dy < 0 && Math.abs(dy) > Math.abs(dx)) drag.vertical = true; else drag = null;
+        return;
+      }
       drag.moving = true;
       side.style.transition = 'none'; side.style.visibility = 'visible';
     }
@@ -1795,10 +1809,12 @@ $('side-backdrop').onclick = () => setDrawer(false);
     if (dt > 0) drag.speed = (x - drag.lastX) / dt; // px per ms, + is towards open
     drag.lastX = x; drag.lastT = event.timeStamp;
   }, { passive: false });
-  const release = () => {
+  const release = event => {
+    if (drag?.keyboard && event.type === 'touchend') prompt.focus();
     if (!drag?.moving) { drag = null; return; }
-    const flick = Math.abs(drag.speed) > 0.5 ? drag.speed > 0 : null;
-    const open = flick ?? drag.width + drag.offset > drag.width / 2;
+    const flick = Math.abs(drag.speed) > 0.15 ? drag.speed > 0 : null;
+    const pulled = drag.open ? -drag.offset : drag.width + drag.offset; // how far the finger moved the drawer
+    const open = flick ?? (pulled > drag.width / 5 ? !drag.open : drag.open);
     side.style.transition = side.style.transform = side.style.visibility = '';
     setDrawer(open);
     drag = null;
