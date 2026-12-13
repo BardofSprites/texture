@@ -106,11 +106,13 @@
       <label class="server-only">Address<input id="device-url" type="url" placeholder="https://texture.example.com" autocomplete="off"></label>
       <label class="server-only">Access key<input id="device-key" type="password" autocomplete="off"></label>
       <section id="pi-setup" class="pi-setup" hidden>
-        <h3>Pi setup</h3>
-        <p class="muted">Copy your packages, extensions, skills, prompts and settings from this computer. The server installs the packages itself. What it replaces is kept in a backup.</p>
-        <label class="check"><input id="pi-setup-auth" type="checkbox"> Include sign-ins and API keys</label>
-        <button type="button" id="pi-setup-copy">Copy Pi setup to this server</button>
-        <p id="pi-setup-note" class="device-note" role="status"></p>
+        <div class="pi-setup-head">
+          <span class="pi-setup-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></span>
+          <div class="pi-setup-text"><h3>Pi setup</h3><p>Packages, skills, prompts and settings</p></div>
+          <button type="button" id="pi-setup-copy" class="pi-setup-button"><svg class="pi-setup-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg><span class="pi-setup-spinner" aria-hidden="true"></span><span id="pi-setup-label">Copy</span></button>
+        </div>
+        <label class="pi-setup-switch"><span>Include sign-ins and API keys</span><input id="pi-setup-auth" type="checkbox" role="switch"></label>
+        <div id="pi-setup-result" class="pi-setup-result" role="status" hidden><span class="pi-setup-mark" aria-hidden="true"></span><div><p id="pi-setup-note"></p><p id="pi-setup-detail" class="pi-setup-detail"></p></div></div>
       </section>
       <p id="device-note" class="device-note" role="status"></p>
       <div class="actions"><button type="button" id="device-remove" class="danger">Remove</button><span class="spacer"></span><button type="button" id="device-cancel">Cancel</button><button id="device-save" class="primary">Save</button></div>

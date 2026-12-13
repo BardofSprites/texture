@@ -444,26 +444,34 @@ function editDevice(device) {
   $('device-remove').hidden = !device || !server;
   note('');
   // Copying this computer's Pi setup there: for a server already added.
-  const setupNote = (text, bad) => { $('pi-setup-note').textContent = text; $('pi-setup-note').classList.toggle('error', !!bad); };
-  $('pi-setup').hidden = !device || !server;
+  const box = $('pi-setup');
+  const setupState = (state, note = '', detail = '') => {
+    box.dataset.state = state; // idle, working, done, failed
+    $('pi-setup-result').hidden = state === 'idle';
+    $('pi-setup-note').textContent = note;
+    $('pi-setup-detail').textContent = detail;
+    $('pi-setup-detail').hidden = !detail;
+    $('pi-setup-label').textContent = state === 'working' ? 'Copying…' : state === 'done' ? 'Copy again' : 'Copy';
+    $('pi-setup-copy').disabled = state === 'working' || device?.status !== 'online';
+  };
+  box.hidden = !device || !server;
   $('pi-setup-auth').checked = false;
-  $('pi-setup-copy').textContent = 'Copy Pi setup to ' + (device?.name ?? 'this server');
-  $('pi-setup-copy').disabled = device?.status !== 'online';
-  setupNote(device && server && device.status !== 'online' ? device.name + ' is offline.' : '');
+  $('pi-setup-copy').title = device ? 'Copy this computer’s Pi setup to ' + device.name + '. What it replaces there is kept in a backup.' : '';
+  setupState('idle');
+  if (device && server && device.status !== 'online') setupState('failed', device.name + ' is offline.');
   $('pi-setup-copy').onclick = async () => {
     const auth = $('pi-setup-auth').checked;
     if (auth && !confirm('Copy your sign-ins and API keys to ' + device.name + '? Anyone who can use that server can then use your accounts.')) return;
-    $('pi-setup-copy').disabled = true;
-    setupNote('Copying, then installing packages on ' + device.name + '… This can take a few minutes.');
+    setupState('working', 'Copying, then installing packages', 'This can take a few minutes.');
     try {
       const result = await pi.copyPiSetup(device.id, { includeAuth: auth });
-      setupNote([
-        'Copied ' + result.copied + ' files' + (result.removed ? ', removed ' + result.removed + ' the server had extra' : '') + '. Chats you start there next use it.',
-        result.output.ok ? '' : 'Installing packages had problems: ' + result.output.text,
-        result.left.length ? 'Left out packages in folders on this computer: ' + result.left.join(', ') + '.' : '',
-      ].filter(Boolean).join(' '), !result.output.ok);
-    } catch (err) { setupNote(cleanError(err), true); }
-    $('pi-setup-copy').disabled = false;
+      const left = result.left.map(source => source.split(/[\\/]/).filter(Boolean).pop()).join(', ');
+      if (!result.output.ok) setupState('failed', 'Copied, but some packages did not install', result.output.text.split('\n').slice(-3).join(' '));
+      else setupState('done', 'Copied to ' + device.name, [
+        result.copied + ' files' + (result.removed ? ' · ' + result.removed + ' removed' : '') + (auth ? ' · with sign-ins' : ''),
+        left ? 'Left out local packages: ' + left : '',
+      ].filter(Boolean).join('\n'));
+    } catch (err) { setupState('failed', 'Couldn’t copy', cleanError(err)); }
   };
   $('device-form').onsubmit = async event => {
     event.preventDefault();

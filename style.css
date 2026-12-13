@@ -347,10 +347,36 @@ dialog .actions { display: flex; gap: 8px; }
 .device-form .danger { color: #e5806b; }
 .device-form .danger[hidden] { display: none; }
 @media (max-width: 700px) { .device-name { max-width: 90px; } }
-.pi-setup { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.pi-setup { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: color-mix(in srgb, var(--bg) 55%, var(--panel)); overflow: hidden; }
 .pi-setup[hidden] { display: none; }
-.pi-setup h3 { margin: 0; font-size: 14px; }
-.pi-setup p { font-size: 13px !important; }
-.pi-setup .check { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; color: var(--text); }
-.pi-setup .check input { flex: none; width: auto; margin: 0; padding: 0; }
-.pi-setup button { align-self: flex-start; }
+.pi-setup svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.pi-setup-head { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 14px; }
+.pi-setup-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.pi-setup-icon svg { width: 19px; height: 19px; }
+.pi-setup-text { flex: 1; min-width: 0; }
+.device-form .pi-setup-text h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.device-form .pi-setup-text p { margin: 1px 0 0; font-size: 12.5px; color: var(--muted); }
+.pi-setup-button { display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px 6px 10px; border-radius: 9px; }
+.pi-setup-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--line) 50%, var(--text)); }
+.pi-setup-glyph { width: 16px; height: 16px; }
+.pi-setup-spinner { display: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+.pi-setup[data-state="working"] .pi-setup-glyph { display: none; }
+.pi-setup[data-state="working"] .pi-setup-spinner { display: block; }
+.pi-setup[data-state="working"] .pi-setup-button:disabled { opacity: 1; color: var(--muted); }
+@keyframes spin { to { transform: rotate(360deg); } }
+/* A switch, from a checkbox. */
+.device-form .pi-setup-switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text); cursor: pointer; }
+.device-form .pi-setup-switch input { appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 10px; background: var(--line); cursor: pointer; transition: background .15s; }
+.pi-setup-switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+.pi-setup-switch input:checked { background: var(--accent); }
+.pi-setup-switch input:checked::after { transform: translateX(14px); background: #1f1e1d; }
+.pi-setup-switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pi-setup-result { display: flex; gap: 10px; align-items: flex-start; padding: 10px 14px; border-top: 1px solid var(--line); }
+.pi-setup-result[hidden] { display: none; }
+.pi-setup-mark { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; }
+.pi-setup[data-state="working"] .pi-setup-mark { display: none; }
+.pi-setup[data-state="done"] .pi-setup-mark { background: #4caf6a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f1e1d' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 12.5l4 4 8-9'/%3E%3C/svg%3E") center / 11px no-repeat; }
+.pi-setup[data-state="failed"] .pi-setup-mark { background: #e5806b url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231f1e1d' stroke-width='3.2' stroke-linecap='round'%3E%3Cpath d='M12 7v6M12 17h.01'/%3E%3C/svg%3E") center / 11px no-repeat; }
+.device-form .pi-setup-result p { margin: 0; font-size: 13px !important; }
+.device-form .pi-setup-result .pi-setup-detail { margin-top: 2px; font-size: 12px !important; color: var(--muted); overflow-wrap: break-word; white-space: pre-line; }
+.pi-setup-detail[hidden] { display: none; }
