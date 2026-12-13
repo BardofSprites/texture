@@ -181,7 +181,7 @@ footer { padding: 8px 0 10px; }
   body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .sidebar, body.side-collapsed .sidebar { display: flex; position: fixed; z-index: 50; top: 0; bottom: 0; left: 0; width: min(86vw, 320px);
     padding-top: calc(10px + env(safe-area-inset-top)); padding-bottom: calc(10px + env(safe-area-inset-bottom));
-    transform: translateX(-102%); transition: transform .2s ease; visibility: hidden; }
+    transform: translateX(-102%); transition: transform .2s ease, visibility .2s; visibility: hidden; }
   body.side-open .sidebar { transform: none; visibility: visible; box-shadow: 0 0 40px #0009; }
   body.side-open .side-backdrop { display: block; position: fixed; inset: 0; z-index: 40; background: #0007; }
   .side-resize, body.side-collapsed .side-resize { display: none; }

@@ -629,6 +629,8 @@ function pickFrom(anchor, items, { filter = false } = {}) {
       anchor.removeAttribute('aria-expanded');
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('mousedown', onOutside, true);
+      visualViewport?.removeEventListener('resize', place);
+      removeEventListener('resize', place);
       resolve(item);
     };
     closePicker = done;
@@ -643,12 +645,22 @@ function pickFrom(anchor, items, { filter = false } = {}) {
     box.hidden = false;
     anchor.setAttribute('aria-expanded', 'true');
     render();
-    const rect = anchor.getBoundingClientRect();
-    box.style.left = Math.max(8, Math.min(rect.right - box.offsetWidth, innerWidth - box.offsetWidth - 8)) + 'px';
-    box.style.top = Math.max(8, rect.top - box.offsetHeight - 6) + 'px';
+    // Above its button, and no taller than the room there. Placed again when the window changes size: on a phone the
+    // keyboard opening for the filter shrinks the page, and the picker then has to sit higher and be shorter.
+    const place = () => {
+      const rect = anchor.getBoundingClientRect();
+      box.style.maxHeight = Math.max(140, Math.min(420, rect.top - 14)) + 'px';
+      box.style.left = Math.max(8, Math.min(rect.right - box.offsetWidth, innerWidth - box.offsetWidth - 8)) + 'px';
+      box.style.top = Math.max(8, rect.top - box.offsetHeight - 6) + 'px';
+      list.children[selected]?.scrollIntoView({ block: 'nearest' });
+    };
+    place();
+    visualViewport?.addEventListener('resize', place);
+    addEventListener('resize', place);
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('mousedown', onOutside, true);
-    (filter ? input : list).focus?.();
+    // On a touch screen the filter waits for a tap, rather than bringing up the keyboard over a short list.
+    (filter && !matchMedia('(pointer: coarse)').matches ? input : list).focus?.({ preventScroll: true });
   });
 }
 $('model-name').onclick = async () => {
@@ -1716,6 +1728,47 @@ fitSidebar();
 $('collapse').onclick = () => { if (narrow.matches) return setDrawer(false); setSideCollapsed(true); $('expand').focus(); };
 $('expand').onclick = () => { if (narrow.matches) return setDrawer(true); setSideCollapsed(false); $('collapse').focus(); };
 $('side-backdrop').onclick = () => setDrawer(false);
+// Swiping: a sideways swipe to the right over the chat pulls the drawer out, following your finger, and one to the left
+// pushes it back. Let go past halfway, or with a flick, and it opens (or closes); otherwise it springs back. Swipes that
+// start where you scroll or select sideways (code, tables, the message box, menus) are left alone.
+{
+  const side = $('sidebar');
+  let drag = null;
+  const ignore = target => target.closest('textarea, input, pre, table, .katex-display, .picker, .device-menu, #command-menu, dialog');
+  addEventListener('touchstart', event => {
+    drag = null;
+    if (!narrow.matches || event.touches.length !== 1 || ignore(event.target) || document.querySelector('dialog[open]')) return;
+    const { clientX: x, clientY: y } = event.touches[0];
+    drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: event.timeStamp, speed: 0 };
+  }, { passive: true });
+  addEventListener('touchmove', event => {
+    if (!drag) return;
+    const { clientX: x, clientY: y } = event.touches[0], dx = x - drag.x, dy = y - drag.y;
+    if (!drag.moving) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      // Mostly sideways and towards the other state: the drawer follows. Anything else is a scroll.
+      if (Math.abs(dx) < Math.abs(dy) * 1.4 || (dx > 0) === drag.open) { drag = null; return; }
+      drag.moving = true;
+      side.style.transition = 'none'; side.style.visibility = 'visible';
+    }
+    event.preventDefault();
+    drag.offset = Math.min(0, drag.open ? dx : dx - drag.width);
+    side.style.transform = 'translateX(' + drag.offset + 'px)';
+    const dt = event.timeStamp - drag.lastT;
+    if (dt > 0) drag.speed = (x - drag.lastX) / dt; // px per ms, + is towards open
+    drag.lastX = x; drag.lastT = event.timeStamp;
+  }, { passive: false });
+  const release = () => {
+    if (!drag?.moving) { drag = null; return; }
+    const flick = Math.abs(drag.speed) > 0.5 ? drag.speed > 0 : null;
+    const open = flick ?? drag.width + drag.offset > drag.width / 2;
+    side.style.transition = side.style.transform = side.style.visibility = '';
+    setDrawer(open);
+    drag = null;
+  };
+  addEventListener('touchend', release);
+  addEventListener('touchcancel', release);
+}
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
