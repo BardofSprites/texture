@@ -56,7 +56,12 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # The action's default packages include "tools", which newer command-line tools no longer have: name what the
+      # build needs instead (compileSdkVersion in android/variables.gradle, and the build tools flake.nix installs).
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37 build-tools;37.0.0 build-tools;36.0.0
+          log-accepted-android-sdk-licenses: false
       - run: npm ci
       - run: npm run android:sync
       - name: Build

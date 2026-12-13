@@ -1,3 +1,7 @@
 node_modules/
 dist/
 www/
+
+# Android signing keys: keep them out of the repository.
+*.jks
+*.keystore
