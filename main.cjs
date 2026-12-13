@@ -8,6 +8,7 @@ const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { createBackend, attachment } = require('./backend.cjs');
 const handoffs = require('./handoff.cjs');
 const { createDevices } = require('./devices.cjs');
+const pisetup = require('./pisetup.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'texture-artifact', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }]);
 
@@ -202,6 +203,14 @@ handle('deviceUpload', async (id, path) => {
   return devices.conn(id).call('upload', basename(path), (await readFile(path)).toString('base64'));
 });
 powerMonitor.on('resume', () => devices.wakeAll());
+// Copies this computer's Pi setup (packages, extensions, skills, prompts, settings) to a server, which then installs
+// the packages. Sign-ins and API keys go only when you ask.
+handle('copyPiSetup', async (id, { includeAuth = false } = {}) => {
+  await devicesReady;
+  const setup = await pisetup.gather({ includeAuth: includeAuth === true });
+  const result = await devices.conn(id).call('applyPiSetup', { files: setup.files });
+  return { ...result, left: setup.left };
+});
 
 // Conflicts: files changed on both sides since the last move. One choice settles them all; either way, what is
 // replaced is kept in a backup.

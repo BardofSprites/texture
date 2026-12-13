@@ -17,6 +17,7 @@ const { WebSocketServer } = require('ws');
 const { createBackend, attachment } = require('./backend.cjs');
 const web = require('./web-files.cjs');
 const sync = require('./sync.cjs');
+const pisetup = require('./pisetup.cjs');
 
 const port = Number(process.env.PORT) || 8787;
 const dataDir = process.env.TEXTURE_DATA || join(homedir(), '.texture-server');
@@ -137,6 +138,8 @@ function serverHandlers(entry) {
       await mkdir(folder, { recursive: true });
       await sync.applyBatch(folder, join(dataDir, 'backups', handoff), batch);
     },
+    // Your Pi setup, copied from the desktop app (see pisetup.cjs). Chats started afterwards use it.
+    applyPiSetup: setup => pisetup.apply(setup ?? {}, join(dataDir, 'backups', 'pi-setup-' + new Date().toISOString().replace(/[:.]/g, '-'))),
     // A chat's session, moved here from the laptop (already rewritten for this folder), or read to move it back.
     putSession: async (folder, name, text) => {
       folder = inProjects(folder);

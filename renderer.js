@@ -443,6 +443,28 @@ function editDevice(device) {
   $('device-url').required = server;
   $('device-remove').hidden = !device || !server;
   note('');
+  // Copying this computer's Pi setup there: for a server already added.
+  const setupNote = (text, bad) => { $('pi-setup-note').textContent = text; $('pi-setup-note').classList.toggle('error', !!bad); };
+  $('pi-setup').hidden = !device || !server;
+  $('pi-setup-auth').checked = false;
+  $('pi-setup-copy').textContent = 'Copy Pi setup to ' + (device?.name ?? 'this server');
+  $('pi-setup-copy').disabled = device?.status !== 'online';
+  setupNote(device && server && device.status !== 'online' ? device.name + ' is offline.' : '');
+  $('pi-setup-copy').onclick = async () => {
+    const auth = $('pi-setup-auth').checked;
+    if (auth && !confirm('Copy your sign-ins and API keys to ' + device.name + '? Anyone who can use that server can then use your accounts.')) return;
+    $('pi-setup-copy').disabled = true;
+    setupNote('Copying, then installing packages on ' + device.name + '… This can take a few minutes.');
+    try {
+      const result = await pi.copyPiSetup(device.id, { includeAuth: auth });
+      setupNote([
+        'Copied ' + result.copied + ' files' + (result.removed ? ', removed ' + result.removed + ' the server had extra' : '') + '. Chats you start there next use it.',
+        result.output.ok ? '' : 'Installing packages had problems: ' + result.output.text,
+        result.left.length ? 'Left out packages in folders on this computer: ' + result.left.join(', ') + '.' : '',
+      ].filter(Boolean).join(' '), !result.output.ok);
+    } catch (err) { setupNote(cleanError(err), true); }
+    $('pi-setup-copy').disabled = false;
+  };
   $('device-form').onsubmit = async event => {
     event.preventDefault();
     note(server ? 'Checking the connection…' : 'Saving…');

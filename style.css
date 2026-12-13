@@ -347,3 +347,10 @@ dialog .actions { display: flex; gap: 8px; }
 .device-form .danger { color: #e5806b; }
 .device-form .danger[hidden] { display: none; }
 @media (max-width: 700px) { .device-name { max-width: 90px; } }
+.pi-setup { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.pi-setup[hidden] { display: none; }
+.pi-setup h3 { margin: 0; font-size: 14px; }
+.pi-setup p { font-size: 13px !important; }
+.pi-setup .check { flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; color: var(--text); }
+.pi-setup .check input { flex: none; width: auto; margin: 0; padding: 0; }
+.pi-setup button { align-self: flex-start; }

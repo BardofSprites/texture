@@ -23,6 +23,16 @@ The health check is `GET /health`.
 - **Browser.** Open the server's address and enter the key.
 - **Desktop app.** Click the device picker in the top bar (it shows this computer's name), choose **Add device**, and enter a name, the address and the key. Pasting the pairing link fills in both. Keys are kept in your system keyring. Add as many servers as you like; each one's gear changes its name, address or key, or removes it.
 
+## Copying your Pi setup
+
+In a server's settings (the gear next to it in the device picker), **Copy Pi setup to …** copies this computer's Pi setup there:
+
+- Copied: `settings.json` (the packages it lists, your defaults and toggles), your own extensions, skills, prompts and themes, and the config files packages keep in Pi's folder.
+- The server then installs the listed packages itself (`pi update --extensions`). Chats you start there afterwards use the new setup.
+- Left out: sessions, caches, installed packages, Pi's own install, and packages that live in a folder on this computer (the result names them).
+- Sign-ins and API keys (`auth.json`) are copied only if you tick **Include sign-ins and API keys**.
+- What the copy replaces or removes on the server is kept in `~/.texture-server/backups/pi-setup-<time>`.
+
 ## Moving chats between devices
 
 The device picker in the top bar shows where the chat in front runs, with a green dot when that device is online. Pick another device to move the chat there:

@@ -46,6 +46,7 @@
       "handoff.cjs",
       "sync.cjs",
       "devices.cjs",
+      "pisetup.cjs",
       "packages.mjs",
       "preload.cjs",
       "renderer.js",

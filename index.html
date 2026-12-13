@@ -105,6 +105,13 @@
       <label>Name<input id="device-name-input" maxlength="60" required autocomplete="off"></label>
       <label class="server-only">Address<input id="device-url" type="url" placeholder="https://texture.example.com" autocomplete="off"></label>
       <label class="server-only">Access key<input id="device-key" type="password" autocomplete="off"></label>
+      <section id="pi-setup" class="pi-setup" hidden>
+        <h3>Pi setup</h3>
+        <p class="muted">Copy your packages, extensions, skills, prompts and settings from this computer. The server installs the packages itself. What it replaces is kept in a backup.</p>
+        <label class="check"><input id="pi-setup-auth" type="checkbox"> Include sign-ins and API keys</label>
+        <button type="button" id="pi-setup-copy">Copy Pi setup to this server</button>
+        <p id="pi-setup-note" class="device-note" role="status"></p>
+      </section>
       <p id="device-note" class="device-note" role="status"></p>
       <div class="actions"><button type="button" id="device-remove" class="danger">Remove</button><span class="spacer"></span><button type="button" id="device-cancel">Cancel</button><button id="device-save" class="primary">Save</button></div>
     </form>

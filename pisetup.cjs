@@ -1,0 +1,87 @@
+// Copying your Pi setup from this computer to a Texture server: settings (with the packages they list), your own
+// extensions, skills, prompts and themes, and the config files packages keep in Pi's folder. Installed packages are
+// not copied: the server installs them itself (pi update --extensions), for its own system. Sessions, caches and
+// Pi's own install stay where they are, and so do your sign-ins and API keys (auth.json) unless you include them.
+const { execFile } = require('node:child_process');
+const { homedir } = require('node:os');
+const { join } = require('node:path');
+const { chmod, mkdir, readFile, readdir, stat } = require('node:fs/promises');
+const { gzipSync } = require('node:zlib');
+const sync = require('./sync.cjs');
+
+const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+// Never copied: what Pi rebuilds or keeps per machine.
+const skipTop = new Set(['sessions', 'install', 'bin', 'npm', 'git', 'tmp', 'models-store.json', 'auth.json']);
+const skipAnywhere = name => name === 'node_modules' || name === '.git' || /cache/i.test(name) || /\.(?:lock|log)$/.test(name);
+const fileLimit = 5 * 1024 * 1024, totalLimit = 25 * 1024 * 1024, countLimit = 5000;
+// Package sources that name a folder on this computer: the server has no such folder.
+const localSource = source => /^(?:\/|~|\.\.?\/|[A-Za-z]:[\\/])/.test(source);
+
+async function walk(root, dir, out) {
+  for (const entry of await readdir(join(root, dir), { withFileTypes: true }).catch(() => [])) {
+    if (skipAnywhere(entry.name)) continue;
+    const rel = dir ? dir + '/' + entry.name : entry.name;
+    if (entry.isDirectory()) await walk(root, rel, out);
+    else if (entry.isFile()) out.push(rel);
+    if (out.length > countLimit) throw Error('Pi’s folder has more than ' + countLimit + ' files to copy; that is more than a setup should be.');
+  }
+  return out;
+}
+
+// Reads this computer's setup. Resolves { files: [{ path, exec, data }], left: [package sources left out] }.
+async function gather({ includeAuth = false } = {}) {
+  const root = agentDir();
+  const paths = [];
+  for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
+    if (skipTop.has(entry.name) && !(includeAuth && entry.name === 'auth.json')) continue;
+    if (skipAnywhere(entry.name)) continue;
+    if (entry.isDirectory()) await walk(root, entry.name, paths);
+    else if (entry.isFile()) paths.push(entry.name);
+  }
+  let total = 0;
+  for (const rel of paths) {
+    const { size } = await stat(join(root, ...rel.split('/')));
+    if (size > fileLimit) throw Error(rel + ' in Pi’s folder is over 5 MB; Texture does not copy files that big.');
+    total += size;
+  }
+  if (total > totalLimit) throw Error('Pi’s setup is over 25 MB without its packages; that is more than Texture copies at once.');
+  const files = await sync.readBatch(root, paths.filter(p => p !== 'settings.json'));
+  // Settings: local-folder packages and this computer's session folder do not apply on the server.
+  const left = [];
+  const settingsText = await readFile(join(root, 'settings.json'), 'utf8').catch(() => null);
+  if (settingsText != null) {
+    const settings = JSON.parse(settingsText);
+    if (Array.isArray(settings.packages)) {
+      settings.packages = settings.packages.filter(pkg => {
+        const source = typeof pkg === 'string' ? pkg : pkg?.source;
+        if (typeof source === 'string' && localSource(source)) { left.push(source); return false; }
+        return true;
+      });
+    }
+    delete settings.sessionDir;
+    files.push({ path: 'settings.json', exec: false, data: gzipSync(JSON.stringify(settings, null, 2) + '\n').toString('base64') });
+  }
+  return { files, left };
+}
+
+// On the server: writes the setup into Pi's folder, keeping what it replaces in backup. Folders that came along
+// (extensions, skills, …) end up as they are on the computer: files there that it does not have are removed (into
+// the backup too). Then installs the packages the settings list. Resolves { copied, removed, output }.
+async function apply({ files }, backup) {
+  if (!Array.isArray(files) || !files.length) throw Error('Nothing to copy');
+  const root = agentDir();
+  await mkdir(root, { recursive: true });
+  const incoming = new Set(files.map(f => f.path));
+  if (![...incoming].every(sync.safeRel) || [...incoming].some(p => skipTop.has(p.split('/')[0]) && p !== 'auth.json')) throw Error('Invalid setup');
+  const folders = new Set(files.map(f => f.path.split('/')).filter(parts => parts.length > 1).map(parts => parts[0]));
+  const stale = [];
+  for (const folder of folders) for (const rel of await walk(root, folder, [])) if (!incoming.has(rel)) stale.push(rel);
+  await sync.applyBatch(root, backup, { files, remove: stale });
+  if (incoming.has('auth.json')) await chmod(join(root, 'auth.json'), 0o600).catch(() => {});
+  const output = await new Promise(resolve => execFile(process.env.TEXTURE_PI || 'pi', ['update', '--extensions'],
+    { cwd: homedir(), timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 },
+    (error, stdout, stderr) => resolve({ ok: !error, text: (stdout + stderr).replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-1500) })));
+  return { copied: files.length, removed: stale.length, output };
+}
+
+module.exports = { gather, apply, agentDir };
