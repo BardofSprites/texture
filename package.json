@@ -28,10 +28,10 @@
     "ws": "8.23.2"
   },
   "devDependencies": {
-    "@capacitor/android": "9.1.1",
-    "@capacitor/cli": "9.1.1",
-    "@capacitor/core": "9.1.1",
-    "electron": "45.6.1",
+    "@capacitor/android": "9.2.0",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/core": "9.2.0",
+    "electron": "45.7.0",
     "electron-builder": "^26.18.0"
   },
   "build": {
@@ -82,5 +82,8 @@
     },
     "publish": null
   },
-  "desktopName": "texture.desktop"
+  "desktopName": "texture.desktop",
+  "allowScripts": {
+    "electron-winstaller": false
+  }
 }
