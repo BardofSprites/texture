@@ -601,9 +601,15 @@ function showModel(chat) {
   $('thinking-level').hidden = $('model-sep').hidden = !level;
   $('model-name').disabled = $('thinking-level').disabled = !chat.ready || !!chat.opening;
 }
+// What you pick also becomes the default for new chats on the chat's device, as Pi's own pickers do. A model switch
+// can change the thinking level for that chat, but the default thinking level changes only when you pick one.
+function saveDefaults(chat, defaults) {
+  api(chat.device).saveDefaults?.(defaults).catch(err => error('Couldn’t save this as the default for new chats: ' + cleanError(err), chat));
+}
 async function setModel(chat, provider, modelId) {
   const model = await rpc('set_model', { provider, modelId }, chat);
   chat.model = model;
+  saveDefaults(chat, { provider: model.provider ?? provider, modelId: model.id ?? modelId });
   // A new model may not offer the current thinking level; Pi adjusts it, so read it back.
   chat.thinking = (await rpc('get_state', undefined, chat))?.thinkingLevel ?? chat.thinking;
   showModel(chat);
@@ -613,6 +619,7 @@ async function setModel(chat, provider, modelId) {
 async function setThinking(chat, level) {
   await rpc('set_thinking_level', { level }, chat);
   chat.thinking = (await rpc('get_state', undefined, chat))?.thinkingLevel ?? level;
+  saveDefaults(chat, { thinkingLevel: chat.thinking });
   showModel(chat);
 }
 
@@ -732,7 +739,7 @@ function api(device) {
   if (!device || device === 'local') return pi;
   if (!deviceApis.has(device)) {
     const call = method => (...args) => pi.deviceCall(device, method, args);
-    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript'].map(m => [m, call(m)])));
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults'].map(m => [m, call(m)])));
   }
   return deviceApis.get(device);
 }

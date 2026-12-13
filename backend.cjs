@@ -417,6 +417,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return [...dirs, ...files];
       },
       packages: () => packageHelper('list'),
+      // Picking a model or thinking level in Texture also makes it the default for new chats (Pi's RPC set_model
+      // changes only the chat it is sent to).
+      saveDefaults: ({ provider, modelId, thinkingLevel } = {}) => packageHelper('defaults', JSON.stringify({ provider, modelId, thinkingLevel })),
       togglePackageResource: (type, path, enabled) => {
         if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
         return packageHelper('toggle', JSON.stringify({ type, path, enabled }));

@@ -31,6 +31,7 @@ contextBridge.exposeInMainWorld('pi', {
   searchPackages: query => ipcRenderer.invoke('pi:searchPackages', query),
   showPackagePath: path => ipcRenderer.invoke('pi:showPackagePath', path),
   usage: () => ipcRenderer.invoke('pi:usage'),
+  saveDefaults: defaults => ipcRenderer.invoke('pi:saveDefaults', defaults),
   openSessionFile: path => ipcRenderer.invoke('pi:openSessionFile', path),
   copyText: text => ipcRenderer.invoke('pi:copyText', text),
   readTranscript: path => ipcRenderer.invoke('pi:readTranscript', path),

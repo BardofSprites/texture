@@ -1,5 +1,6 @@
 // Lists and toggles the user's Pi resources with Pi's own package manager, the same way `pi config` does.
 // Run as Node (ELECTRON_RUN_AS_NODE): packages.mjs <pi package dir> list | toggle <json {type, path, enabled}>
+//   | defaults <json {provider, modelId, thinkingLevel}>
 import { pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { homedir } from 'node:os';
@@ -13,7 +14,8 @@ const types = ['extensions', 'skills', 'prompts'];
 // Only personal (user) settings: project settings need project trust, which Texture leaves to Pi.
 const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
-const resolved = await manager.resolve(async () => 'skip');
+// Resolving packages takes a moment; saving defaults does not need it.
+const resolved = command === 'defaults' ? null : await manager.resolve(async () => 'skip');
 const user = resource => resource.metadata.scope === 'user';
 
 async function list() {
@@ -59,8 +61,30 @@ async function toggle({ type, path, enabled }) {
   return { ok: true };
 }
 
+// The model and thinking level new sessions start with, as Pi's own /model and /thinking pickers save them. A model
+// picked while settings limit the models to a list (enabledModels) is added to that list, as Pi does.
+async function defaults({ provider, modelId, thinkingLevel }) {
+  const text = value => typeof value === 'string' && value.length > 0 && value.length <= 300;
+  if (provider !== undefined || modelId !== undefined) {
+    if (!text(provider) || !text(modelId)) throw Error('Invalid model');
+    settingsManager.setDefaultModelAndProvider(provider, modelId);
+    const enabled = settingsManager.getEnabledModels();
+    const reference = provider + '/' + modelId;
+    if (enabled?.length && !enabled.some(pattern => pattern.toLowerCase() === reference.toLowerCase())) settingsManager.setEnabledModels([...enabled, reference]);
+  }
+  if (thinkingLevel !== undefined) {
+    if (!['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(thinkingLevel)) throw Error('Invalid thinking level');
+    settingsManager.setDefaultThinkingLevel(thinkingLevel);
+  }
+  await settingsManager.flush();
+  const errors = settingsManager.drainErrors();
+  if (errors.length) throw errors[0].error;
+  return { ok: true };
+}
+
 try {
-  const result = command === 'list' ? await list() : command === 'toggle' ? await toggle(JSON.parse(input)) : null;
+  const result = command === 'list' ? await list() : command === 'toggle' ? await toggle(JSON.parse(input))
+    : command === 'defaults' ? await defaults(JSON.parse(input)) : null;
   if (!result) throw Error('Unknown command');
   process.stdout.write(JSON.stringify(result));
 } catch (error) {
