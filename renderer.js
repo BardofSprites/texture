@@ -336,15 +336,18 @@ function textOf(content) {
 let handoffText = null; // a chat moving between devices: see Devices below
 function controls() {
   const chat = active ?? {};
-  prompt.disabled = !chat.ready || chat.opening;
+  const held = active && heldElsewhere(active);
+  prompt.disabled = !chat.ready || chat.opening || !!held;
+  prompt.placeholder = held ? 'Read only' : 'Ask Pi… or type / for commands';
+  renderOwnerBar(held);
   // While Pi works, the send button is the stop button.
   const stopping = !!(chat.ready && chat.busy), send = $('send');
   send.classList.toggle('stop', stopping);
   send.type = stopping ? 'button' : 'submit';
   send.title = stopping ? 'Stop' : 'Send';
   send.setAttribute('aria-label', send.title);
-  send.disabled = stopping ? false : !chat.ready || chat.opening;
-  $('attach').disabled = !chat.ready || chat.opening;
+  send.disabled = stopping ? false : !chat.ready || chat.opening || !!held;
+  $('attach').disabled = !chat.ready || chat.opening || !!held;
   $('new').disabled = !active;
   // Opening another folder stops every chat's Pi, so wait for running chats to finish.
   $('folder').disabled = chat.opening || [...chats.values()].some(c => c.busy);
@@ -369,8 +372,43 @@ const deviceIcons = {
 };
 const cleanError = err => (err?.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 const deviceOf = id => deviceList.find(d => d.id === id) ?? { id, kind: 'server', name: 'a removed device', status: 'offline' };
+// A project is worked on in one place at a time: on the desktop, this computer or one of your servers (owner); on the
+// web and phone, the server, unless the project moved to a computer (holder, that computer's name).
+let project = { owner: 'local', name: '', holder: null };
+async function loadOwner() {
+  if (pi.projectOwner) Object.assign(project, await pi.projectOwner().catch(() => ({ owner: 'local', name: '' })));
+  else if (pi.projectHolder) project.holder = await pi.projectHolder().catch(() => null);
+}
+// Why a chat can only be read here: the device that has its project, or null.
+const heldElsewhere = chat => !chat ? null : pi.remote ? project.holder : chat.device !== project.owner ? project.name : null;
+// Where new chats of this folder run: the device that has it, if it can be reached.
+const reachable = id => id === 'local' || !['offline', 'denied'].includes(deviceOf(id).status);
+const workDevice = () => !pi.projectOwner || reachable(project.owner) ? project.owner : 'local';
 const statusText = { online: 'Online', connecting: 'Connecting…', offline: 'Offline', denied: 'Key refused' };
 function setHandoff(text) { handoffText = text; controls(); }
+// Under a chat of a project another device has: move the project here (to the device this chat is on), or, when
+// the device that has it can't be reached, take it over. On the web and phone it can only be moved from that computer.
+function renderOwnerBar(held) {
+  $('owner-bar').hidden = !held;
+  if (!held) return;
+  if (pi.remote) {
+    $('owner-text').textContent = 'This project is on ' + held + '. Move it back from there to continue here.';
+    $('owner-move').hidden = $('owner-take').hidden = true;
+    return;
+  }
+  const there = reachable(project.owner);
+  $('owner-text').textContent = 'This project is on ' + held + (there ? '.' : ', which can’t be reached.');
+  $('owner-move').hidden = !there;
+  $('owner-move').disabled = !!handoffText || [...chats.values()].some(c => c.busy) || deviceOf(project.owner).status === 'connecting';
+  $('owner-move').title = 'Move this project, its files and all its chats to ' + deviceOf(active.device).name;
+  $('owner-take').hidden = there;
+}
+$('owner-move').onclick = () => moveChat(active.device);
+$('owner-take').onclick = async () => {
+  if (!confirm('Work on this project here while ' + project.name + ' can’t be reached?\n\nChanges made on ' + project.name + ' since the project last moved won’t be here. When you next move it, changed files come up as conflicts to settle, and its chats replace these (the ones replaced are kept in a backup).')) return;
+  try { await pi.takeOverProject(); await loadOwner(); controls(); refreshHistory(); notice('This project is on ' + deviceOf('local').name + ' now.'); }
+  catch (err) { error(cleanError(err)); }
+};
 async function loadDevices() {
   if (!pi.devices) return;
   deviceList = await pi.devices().catch(() => deviceList);
@@ -391,12 +429,12 @@ function renderDevice() {
   $('device-icon').innerHTML = deviceIcons[device.kind];
   $('device-name').textContent = device.name;
   $('device-dot').dataset.status = device.status;
-  button.title = (device.kind === 'local' ? 'This chat runs on this computer' : 'This chat runs on ' + device.name + ' · ' + statusText[device.status]) + '. Click to move it or manage devices.';
+  button.title = (device.kind === 'local' ? 'This chat runs on this computer' : 'This chat runs on ' + device.name + ' · ' + statusText[device.status]) + '. Click to move this project or manage devices.';
 }
 function closeDeviceMenu() { $('device-menu').hidden = true; $('device').setAttribute('aria-expanded', 'false'); }
 function renderDeviceMenu() {
-  const chat = active, here = chat?.device ?? 'local';
-  const movable = !!(chat && chat.ready && !chat.busy && !chat.opening && !handoffText);
+  const chat = active, here = project.owner;
+  const movable = !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(c => c.busy);
   const rows = deviceList.map(device => {
     const row = document.createElement('div');
     row.className = 'device-row' + (device.id === here ? ' current' : '');
@@ -407,11 +445,11 @@ function renderDeviceMenu() {
     const name = document.createElement('span'); name.className = 'device-option-name'; name.textContent = device.name;
     const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = device.status;
     pick.append(name, dot);
-    if (device.id === here) { pick.title = 'This chat runs here'; pick.onclick = closeDeviceMenu; }
+    if (device.id === here) { pick.title = 'This project is here'; pick.onclick = closeDeviceMenu; }
     else {
       pick.disabled = !movable || device.status !== 'online';
       pick.title = device.status !== 'online' ? device.problem || device.name + ' is ' + statusText[device.status].toLowerCase()
-        : !movable ? 'Wait until Pi finishes, then move the chat.' : 'Move this chat and this folder’s files to ' + device.name;
+        : !movable ? 'Wait until Pi finishes, then move the project.' : 'Move this project, its files and all its chats to ' + device.name;
       pick.onclick = () => { closeDeviceMenu(); moveChat(device.id); };
     }
     const gear = document.createElement('button');
@@ -442,22 +480,26 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { closeDeviceMenu(); $('device').focus(); }
 });
 
-// Moves the chat in front, with this folder's files, to another device, and opens it there.
+// Moves this project (its files, all its chats, and the right to work on it) to another device, and opens the chat in
+// front there. Its other open chats on the device it left close, since they can only be read there now.
 async function moveChat(target) {
   const chat = active;
-  if (!chat || chat.device === target) return;
+  if (!chat || project.owner === target) return;
   const sent = !!chat.el.querySelector('.message.user');
   const draft = prompt.value;
   setHandoff('Moving to ' + deviceOf(target).name + '…');
   try {
     if (sent && !chat.sessionFile) throw Error('Pi has not saved this chat yet. Try again in a moment.');
-    const result = await pi.moveChat({ sessionFile: sent ? chat.sessionFile : null, from: chat.device, to: target });
+    const result = await pi.moveChat({ sessionFile: sent ? chat.sessionFile : null, to: target });
     if (!result) return;
     handoffText = null;
-    if (result.session) { await refreshHistory(); await openSaved(result.session, target); }
+    await refreshHistory();
+    for (const other of [...chats.values()]) if (other !== chat && other.device !== target && !other.busy) closeChat(other);
+    if (result.session) await openSaved(result.session, target);
     else activate(createChat({ device: target }));
+    if (chats.has(chat.id) && chat !== active) closeChat(chat);
     if (draft && !prompt.value) prompt.value = draft;
-    notice((sent ? 'Moved this chat to ' : 'This chat will run on ') + deviceOf(target).name + '. Its folder’s files went along.');
+    notice('Moved this project to ' + deviceOf(target).name + ': its files and ' + (result.chats === 1 ? '1 chat' : (result.chats || 'no') + ' chats') + ' that changed went along.');
   } catch (err) { error(cleanError(err), chat); }
   finally { setHandoff(null); refreshHistory(); }
 }
@@ -810,7 +852,7 @@ function api(device) {
   }
   return deviceApis.get(device);
 }
-function createChat({ from, fresh, attach, device = attach?.device ?? from?.device ?? 'local' } = {}) {
+function createChat({ from, fresh, attach, device = attach?.device ?? workDevice() } = {}) {
   const chat = { id: attach?.chatId ?? crypto.randomUUID(), device, el: document.createElement('section'), ready: false, busy: false, opening: false,
     partial: null, tools: new Map(), title: '', draft: '', attachments: [], scrollTop: 0, pinned: true };
   chat.whenReady = new Promise(resolve => { chat.resolveReady = resolve; });
@@ -975,6 +1017,7 @@ const ago = ms => {
 let historyRound = 0, historyShown = 0;
 async function refreshHistory() {
   const round = ++historyRound;
+  await loadOwner();
   let all;
   try { all = await pi.sessions(); } catch { all = []; }
   for (const s of all) s.device = 'local';
@@ -994,7 +1037,8 @@ async function refreshHistory() {
       for (const s of list) all.push({ ...s, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
     }
     const fileName = path => path.split(/[\\/]/).pop();
-    all = all.filter(s => (remote.placed[fileName(s.path)] ?? 'local') === s.device || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
+    // Both sides have a copy of each chat that moved: the list shows the one where the project is.
+    all = all.filter(s => s.device === project.owner || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
     all.sort((a, b) => b.modified - a.modified);
   }
   if (round < historyShown) return;
@@ -2130,7 +2174,8 @@ function onEvent(event) {
     for (const s of sessions) if (s.device === 'local' && s.cwd) s.here = s.cwd === event.cwd;
     sessions = sessions.filter(s => s.device === 'local'); unread.clear();
     prompt.value = ''; attachments = []; renderAttachments();
-    startFolder(!openingElsewhere);
+    const show = !openingElsewhere; // new chats go where the project is, so that is looked up first
+    Promise.all([loadOwner(), pi.projectOwner ? loadDevices() : null]).finally(() => startFolder(show));
     renderHistory();
     refreshHistory();
     return;

@@ -52,6 +52,13 @@ function failed(ip) {
 
 // TEXTURE_SMOKE=1 (tools/server-test.cjs): Pi starts without saving sessions or loading extensions.
 const backend = createBackend({ dataDir, keepChats: true, smoke: process.env.TEXTURE_SMOKE === '1' });
+// Projects moved from here to another device, by folder: { [folder]: that device's name }. Their chats can be read
+// here but not continued until the project moves back (see handoff.cjs).
+const awayFile = join(dataDir, 'away.json');
+let away = {};
+try { away = JSON.parse(require('node:fs').readFileSync(awayFile, 'utf8')) ?? {}; } catch {}
+const saveAway = async () => { await mkdir(dataDir, { recursive: true }); await writeFile(awayFile, JSON.stringify(away), { mode: 0o600 }); };
+backend.setLock(folder => away[folder] ?? null);
 
 // The static client, kept in memory.
 const index = web.indexHTML();
@@ -148,6 +155,36 @@ function serverHandlers(entry) {
       await mkdir(dir, { recursive: true });
       await writeFile(join(dir, name), text);
       return join(dir, name);
+    },
+    // A project moving away from here, or back. Moving away waits for its chats to finish.
+    projectHolder: () => (client.workspace && away[client.workspace]) ?? null,
+    releaseProject: async (folder, holder) => {
+      folder = inProjects(folder);
+      if (typeof holder !== 'string' || !holder.trim() || holder.length > 100) throw Error('Invalid device name');
+      if (backend.busyIn(folder)) throw Error('A chat is still working in this project on the server. Wait for it to finish, or stop it.');
+      away[folder] = holder.trim();
+      await saveAway();
+    },
+    claimProject: async folder => {
+      folder = inProjects(folder);
+      delete away[folder];
+      await saveAway();
+    },
+    // The project's chats, for a handoff (see sessionManifest in sync.cjs).
+    sessionsManifest: async folder => {
+      folder = inProjects(folder);
+      const root = await backend.sessionRoot(folder);
+      return { root, files: await sync.sessionManifest(root, folder) };
+    },
+    sessionsRead: async (folder, paths) => {
+      folder = inProjects(folder);
+      if (!Array.isArray(paths)) throw Error('Invalid paths');
+      return sync.readSessions(await backend.sessionRoot(folder), folder, paths);
+    },
+    sessionsWrite: async (folder, handoff, files) => {
+      if (typeof handoff !== 'string' || !/^[\w-]{1,80}$/.test(handoff) || !Array.isArray(files)) throw Error('Invalid handoff');
+      folder = inProjects(folder);
+      await sync.writeSessions(await backend.sessionRoot(folder), folder, join(dataDir, 'backups', handoff, '.sessions'), files);
     },
     getSession: async path => {
       const root = await backend.sessionRoot(client.workspace ?? projects);

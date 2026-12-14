@@ -159,6 +159,8 @@ const devices = createDevices({
   onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_devices' }); },
 });
 const devicesReady = devices.load().catch(error => console.error(error));
+// A folder a server has now is read-only here (see moveChat below).
+backend.setLock(cwd => { const owner = devices.ownerOf(cwd); return owner === 'local' ? null : devices.name(owner); });
 handle('devices', async () => { await devicesReady; return devices.list(); });
 handle('putDevice', async (id, fields) => {
   await devicesReady;
@@ -185,16 +187,34 @@ async function serverFolder(id) {
 // has a copy on both sides; the history shows the one on the device it is on now.
 handle('deviceSessions', async () => {
   await devicesReady;
-  const link = devices.link(client.workspace);
+  const local = client.workspace, link = devices.link(local), owner = devices.ownerOf(local);
   const lists = await Promise.all(Object.keys(link.devices).filter(id => devices.ids().includes(id)).map(async id => {
     try {
       if (!await serverFolder(id)) return null;
       const conn = devices.conn(id);
+      // Taken over while the server was out of reach: it learns now that the project is here.
+      if (owner !== id && !link.devices[id].released) {
+        await conn.call('releaseProject', link.devices[id].remote, devices.name(owner)).then(() => devices.setReleased(local, id, true), () => {});
+      }
       const [sessions, running] = await Promise.all([conn.call('sessions'), conn.call('running')]);
       return { device: id, sessions: sessions.filter(s => s.here !== false), running }; // that folder's chats only
     } catch { return null; }
   }));
-  return { lists: lists.filter(Boolean), placed: link.chats };
+  return { lists: lists.filter(Boolean), owner, ownerName: devices.name(owner) };
+});
+// Who has this folder now, for the page: 'local' or a server's id.
+handle('projectOwner', async () => { await devicesReady; const owner = devices.ownerOf(client.workspace); return { owner, name: devices.name(owner) }; });
+// The server that has this folder can't be reached: work on it here anyway. What changed there since it last moved
+// comes back as a conflict, or as chats that replace this computer's (kept in a backup), when the project next moves.
+handle('takeOverProject', async () => {
+  await devicesReady;
+  const local = client.workspace, owner = devices.ownerOf(local);
+  if (owner === 'local') return;
+  await devices.setOwner(local, 'local');
+  await devices.setReleased(local, owner, false);
+  // The server learns it when it can be reached again (see deviceSessions); this doesn't wait for it.
+  devices.conn(owner).call('releaseProject', devices.link(local).devices[owner].remote, devices.name('local'))
+    .then(() => devices.setReleased(local, owner, true), () => {});
 });
 handle('deviceFolder', async id => { await devicesReady; return serverFolder(id); });
 // A file outside the project, attached to a chat on a server: copied there first.
@@ -231,31 +251,31 @@ const backupsDir = () => join(app.getPath('userData'), 'handoff-backups');
 const progress = text => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_handoff', text }); };
 let moving = false;
 
-// Moves a chat, and this folder's files with it, from one device to another (server to server goes through here).
-// sessionFile is null for a chat with nothing sent yet: then only the files move. Resolves the chat's session file on
-// the device it moved to, or null if you cancelled.
-handle('moveChat', async ({ sessionFile, from, to } = {}) => {
+// Moves this folder (its files, all its chats, and the right to work on it) from the device that has it to another
+// one; server to server goes through here. sessionFile is the chat in front: resolves where it is after the move
+// ({ session }), or null if you cancelled.
+handle('moveChat', async ({ sessionFile, to } = {}) => {
   await devicesReady;
-  if (moving) throw Error('A chat is already moving.');
-  const ids = ['local', ...devices.ids()];
-  if (!ids.includes(from) || !ids.includes(to) || from === to) throw Error('Unknown device');
+  if (moving) throw Error('A project is already moving.');
+  const local = client.workspace, from = devices.ownerOf(local);
+  if (!['local', ...devices.ids()].includes(to) || from === to) throw Error('Unknown device');
   if (sessionFile != null && typeof sessionFile !== 'string') throw Error('Invalid chat');
-  const local = client.workspace;
+  if (from === 'local' && backend.busyIn(local)) throw Error('A chat is still working in this folder. Wait for it to finish, or stop it.');
   moving = true;
   try {
-    let session = sessionFile;
+    let session = sessionFile, chats = 0;
     if (from !== 'local') {
       const link = devices.link(local).devices[from];
       if (!link) throw Error('This folder has no copy on ' + devices.name(from) + '.');
       progress('Moving to ' + devices.name('local') + '…');
       const result = await handoffs.handoff({
-        server: await devices.credentials(from), link: { local, ...link }, direction: 'down', session, progress,
+        server: await devices.credentials(from), link: { local, ...link }, direction: 'down', session, holder: devices.name(to), progress,
         decide: conflicts => decide(conflicts, devices.name(from), devices.name('local')), localSessions: sessionRoot, backups: backupsDir(),
       });
       if (!result) return null;
-      await devices.setLink(local, from, { remote: link.remote, base: result.base });
-      session = result.session;
-      if (session) await devices.placeChat(local, basename(session), 'local');
+      await devices.setLink(local, from, { remote: link.remote, base: result.base, released: true });
+      await devices.setOwner(local, 'local');
+      session = result.session; chats += result.chats;
     } else if (session && dirname(session) !== await sessionRoot(local)) throw Error('Move a chat of this folder.');
     if (to !== 'local') {
       const server = await devices.credentials(to);
@@ -268,11 +288,11 @@ handle('moveChat', async ({ sessionFile, from, to } = {}) => {
       });
       if (!result) return null;
       await devices.setLink(local, to, { remote: link.remote, base: result.base });
-      session = result.session;
-      if (session) await devices.placeChat(local, basename(session), to);
+      await devices.setOwner(local, to);
+      session = result.session; chats += result.chats;
       await serverFolder(to);
     }
-    return { session };
+    return { session, chats };
   } finally { moving = false; progress(null); }
 });
 // A folder on the server for a project moved there the first time: its name, or its name with a number if a

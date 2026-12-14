@@ -19,6 +19,9 @@ const rpcCommands = {
   get_fork_messages: [], fork: ['entryId'], clone: [], export_html: ['outputPath'], switch_session: ['sessionPath'],
 };
 
+// What changes a chat's saved session (or starts one): refused in a project another device holds (see setLock).
+const writingCommands = new Set(['set_model', 'set_thinking_level', 'compact', 'set_session_name', 'fork', 'clone']);
+
 const sessionText = content => typeof content === 'string' ? content
   : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ');
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
@@ -31,6 +34,12 @@ const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi',
 function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false } = {}) {
   const artifacts = join(dataDir, 'artifacts');
   const clients = new Set();
+  // A project is worked on in one place at a time. lockedBy(folder): the device that has it now, or null when it is here.
+  let lockedBy = () => null;
+  const checkLock = cwd => {
+    const holder = cwd && lockedBy(cwd);
+    if (holder) throw Error('This project is on ' + holder + ' now. Move it here to continue.');
+  };
   // Each running chat's Pi, by chat id. A chat runs in the folder it was started in.
   const chats = new Map();
   // Chat events go to every client: each one shows the chats it knows. Numbered, so a client that reconnects can
@@ -329,6 +338,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return { busy: entry.busy };
       },
       prompt: (chatId, message, images) => {
+        checkLock(chats.get(chatId)?.cwd ?? client.workspace);
         images ??= [];
         if (typeof message !== 'string' || message.length > 200_000 || !Array.isArray(images) || images.length > 20) throw Error('Invalid prompt');
         for (const image of images) {
@@ -345,6 +355,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         for (const [key, value] of Object.entries(params)) {
           if (!allowed.includes(key) || typeof value !== 'string' || value.length > 10_000) throw Error('Invalid command parameter');
         }
+        if (writingCommands.has(type)) checkLock(chats.get(chatId)?.cwd ?? client.workspace);
         if (type === 'switch_session') {
           if (!knownSession(params.sessionPath)) throw Error('Unknown session');
           // Two Pis writing one session file would garble it.
@@ -520,7 +531,11 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     };
   }
 
-  return { connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; } };
+  return {
+    connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
+    setLock: fn => { lockedBy = fn; },
+    busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && e.busy),
+  };
 }
 
 // A picked file for the composer's + button: images are attached to the prompt, other files become @path references.

@@ -184,6 +184,7 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
     data.servers = data.servers.filter(s => s.id !== id);
     for (const link of Object.values(links)) {
       delete link.devices[id];
+      if (link.owner === id) link.owner = 'local'; // its copy is gone: this computer's is the one left
       for (const [name, at] of Object.entries(link.chats)) if (at === id) delete link.chats[name];
     }
     await save(); await saveLinks();
@@ -200,6 +201,15 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
     return { name: server.name, url: server.url, key: await keyOf(server) };
   }
   const linkOf = local => links[local] ??= { devices: {}, chats: {} };
+  // Where a project is worked on: 'local' or a server's id. Links from before ownership have none: the server the
+  // folder's chats were moved to, if any.
+  function ownerOf(local) {
+    const link = links?.[local];
+    if (!link) return 'local';
+    const known = id => id === 'local' || (!!find(id) && !!link.devices[id]);
+    if (link.owner && known(link.owner)) return link.owner;
+    return Object.values(link.chats).find(id => id !== 'local' && known(id)) ?? 'local';
+  }
 
   return {
     load, list, put, remove, conn, credentials,
@@ -208,6 +218,10 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
     link: local => links[local] ?? { devices: {}, chats: {} },
     setLink: async (local, id, value) => { linkOf(local).devices[id] = value; await saveLinks(); },
     placeChat: async (local, name, id) => { linkOf(local).chats[name] = id; await saveLinks(); },
+    ownerOf,
+    setOwner: async (local, id) => { linkOf(local).owner = id; await saveLinks(); },
+    // Whether a server knows this computer has the project now (it may have been out of reach when it moved here).
+    setReleased: async (local, id, released) => { const link = linkOf(local).devices[id]; if (link) { link.released = released; await saveLinks(); } },
     wakeAll: () => { for (const c of open.values()) c.wake(); },
     closeAll: () => { for (const c of open.values()) c.close(); },
   };

@@ -152,6 +152,12 @@ details.notice-group[open] summary { margin-bottom: 6px; }
 
 /* Composer */
 footer { padding: 8px 0 10px; }
+/* A chat of a project another device has: read here, continued there, or moved here first. */
+.owner-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--muted); }
+.owner-bar > span { flex: 1; min-width: 0; }
+.owner-bar button { flex: none; padding: 5px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); font: inherit; }
+.owner-bar button:hover:not(:disabled) { border-color: var(--muted); }
+#owner-move { background: var(--accent); border-color: var(--accent); color: #fff; }
 #composer { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 10px; }
 #command-menu { max-height: 320px; overflow: auto; position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); margin: 0; padding: 6px; list-style: none; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px #0006; z-index: 10; }
 #command-menu li { display: flex; align-items: baseline; gap: 12px; padding: 6px 10px; border-radius: 8px; cursor: pointer; }

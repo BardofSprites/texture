@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('pi', {
   deviceFolder: id => ipcRenderer.invoke('pi:deviceFolder', id),
   deviceUpload: (id, path) => ipcRenderer.invoke('pi:deviceUpload', id, path),
   moveChat: move => ipcRenderer.invoke('pi:moveChat', move),
+  projectOwner: () => ipcRenderer.invoke('pi:projectOwner'),
+  takeOverProject: () => ipcRenderer.invoke('pi:takeOverProject'),
   copyPiSetup: (id, options) => ipcRenderer.invoke('pi:copyPiSetup', id, options),
   reply: (chatId, id, value) => ipcRenderer.invoke('pi:reply', chatId, id, value),
   onEvent: callback => { listener = callback; ipcRenderer.on('pi:event', (_event, record) => callback(record)); },

@@ -1,8 +1,8 @@
-// The desktop app's side of handing chats to the Texture server and back: moves the project (sync.cjs) and the chat's
-// session file. The servers' addresses and keys are kept by devices.cjs.
+// The desktop app's side of moving projects to the Texture server and back: the project's files (sync.cjs), its
+// chats and the right to work on it. The servers' addresses and keys are kept by devices.cjs.
 const { randomUUID } = require('node:crypto');
 const { basename, join } = require('node:path');
-const { mkdir, readFile, writeFile } = require('node:fs/promises');
+const { mkdir } = require('node:fs/promises');
 const WebSocket = require('ws');
 const sync = require('./sync.cjs');
 
@@ -36,28 +36,32 @@ function connect(url, key) {
 }
 
 
-// Moves a project and a chat in one direction.
+// Moves a project, all its chats and the right to work on it, in one direction. Only one side works on a project at a
+// time: moving down, the server stops taking changes to it first; moving up, it takes them again once all is there.
 //   server:     { url, key }
 //   link:       { local, remote, base } for this project (base from the last handoff, or null)
 //   direction:  'up' (laptop → server) or 'down'
-//   session:    up: the local session file; down: the server's session file; null to move only the files
+//   session:    the chat in front, to say where it is after the move: up: its local file; down: the server's; or null
+//   holder:     moving down: this computer's name, which the server shows for the project meanwhile
 //   decide(conflicts): resolves 'from' (take the moving side's version), 'to' (keep the other side's) or null (cancel)
 //   localSessions(dir): the laptop's session folder for a project folder
 //   backups:    where the laptop keeps what a handoff down replaces
 //   progress(text)
-async function handoff({ server, link, direction, session, decide, localSessions, backups, progress = () => {} }) {
+async function handoff({ server, link, direction, session, holder, decide, localSessions, backups, progress = () => {} }) {
   const conn = await connect(server.url, server.key);
+  const up = direction === 'up';
+  let released = false;
   try {
     const handoffId = new Date().toISOString().replace(/[:.]/g, '-') + '-' + randomUUID().slice(0, 8);
+    if (!up && await conn.call('syncManifest', link.remote) != null) { await conn.call('releaseProject', link.remote, holder); released = true; }
     progress('Comparing files…');
     const [local, remote] = await Promise.all([sync.manifest(link.local), conn.call('syncManifest', link.remote)]);
-    const up = direction === 'up';
     const from = up ? local : remote ?? {}, to = up ? remote ?? {} : local;
     const { copy, remove, conflicts } = sync.plan(from, to, link.base);
     if (conflicts.length) {
       progress('Changed in both places: choose which to keep…');
       const choice = await decide(conflicts);
-      if (!choice) return null;
+      if (!choice) { if (released) await conn.call('claimProject', link.remote).catch(() => {}); return null; }
       if (choice === 'from') copy.push(...conflicts.filter(p => from[p])), remove.push(...conflicts.filter(p => !from[p]));
     }
     const write = up
@@ -73,25 +77,33 @@ async function handoff({ server, link, direction, session, decide, localSessions
     }
     if (remove.length) await write({ remove });
 
-    // The chat goes along, its folder paths rewritten for the other side.
-    let moved = null;
-    if (session) progress('Moving the chat…');
-    if (!session) {} // a new chat: only the files move
-    else if (up) {
-      const text = sync.moveSessionText(await readFile(session, 'utf8'), link.local, link.remote);
-      moved = await conn.call('putSession', link.remote, basename(session), text);
-    } else {
-      await conn.call('setFolder', link.remote);
-      const text = sync.moveSessionText(await conn.call('getSession', session), link.remote, link.local);
-      const dir = await localSessions(link.local);
-      await mkdir(dir, { recursive: true });
-      moved = join(dir, basename(session));
-      await writeFile(moved, text);
+    // The project's chats: each one that differs is copied, its folder paths rewritten for the other side.
+    progress('Comparing chats…');
+    const localDir = await localSessions(link.local);
+    const [mine, theirs] = await Promise.all([sync.sessionManifest(localDir, link.local), conn.call('sessionsManifest', link.remote)]);
+    const chatsFrom = up ? mine : theirs.files, chatsTo = up ? theirs.files : mine;
+    const changed = Object.keys(chatsFrom).filter(p => chatsTo[p]?.hash !== chatsFrom[p].hash);
+    const readChats = up ? paths => sync.readSessions(localDir, link.local, paths) : paths => conn.call('sessionsRead', link.remote, paths);
+    const writeChats = up ? files => conn.call('sessionsWrite', link.remote, handoffId, files)
+      : async files => { await mkdir(localDir, { recursive: true }); await sync.writeSessions(localDir, link.local, join(backups, handoffId, '.sessions'), files); };
+    done = 0;
+    for (const paths of sync.batches(changed, Object.fromEntries(changed.map(p => [p, chatsFrom[p].size])))) {
+      progress('Copying chats… ' + done + ' of ' + changed.length);
+      await writeChats(await readChats(paths));
+      done += paths.length;
     }
+    if (up) await conn.call('claimProject', link.remote);
+    else await conn.call('setFolder', link.remote);
+    const moved = session ? join(up ? theirs.root : localDir, basename(session)) : null;
     // The base for next time is the moving side as it is now. Anything the other side kept that differs from it (its
     // own changes, or its version of a conflict you chose to keep) then counts as that side's change, and moves next time.
     const base = up ? await sync.manifest(link.local) : await conn.call('syncManifest', link.remote) ?? {};
-    return { session: moved, base, copied: copy.length, removed: remove.length, conflicts: conflicts.length };
+    released = false;
+    return { session: moved, base, copied: copy.length, removed: remove.length, conflicts: conflicts.length, chats: changed.length };
+  } catch (error) {
+    // Moving down failed part way: the server keeps the project, as it had it.
+    if (released) await conn.call('claimProject', link.remote).catch(() => {});
+    throw error;
   } finally { conn.close(); }
 }
 

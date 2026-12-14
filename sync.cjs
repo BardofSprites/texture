@@ -147,4 +147,42 @@ function moveSessionText(text, fromDir, toDir) {
   return text.split(escaped(fromDir)).join(escaped(toDir));
 }
 
-module.exports = { manifest, plan, readBatch, batches, applyBatch, pruneBackups, safeRel, moveSessionText, writeFile, mkdir };
+// A project's chats move with it. Pi writes each side's folder (and its own sessions folder) into its chats, so each
+// side reads them with those paths swapped for placeholders, and writes them back with its own: the same chat then
+// reads the same on both sides, and only chats that differ are copied. Chats are never deleted, and one that is
+// replaced is backed up first.
+const folderMark = '\0TEXTURE_FOLDER\0', sessionsMark = '\0TEXTURE_SESSIONS\0'; // raw NULs never occur in JSON text
+function placeholders(text, folder, sessions) {
+  const pairs = [[sessions, sessionsMark], [folder, folderMark]].sort((a, b) => b[0].length - a[0].length);
+  for (const [from, to] of pairs) text = text.split(JSON.stringify(from).slice(1, -1)).join(to).split(from).join(to);
+  return text;
+}
+const fillIn = (text, folder, sessions) => text.split(folderMark).join(JSON.stringify(folder).slice(1, -1)).split(sessionsMark).join(JSON.stringify(sessions).slice(1, -1));
+async function sessionFiles(dir, rel = '', out = []) {
+  let entries;
+  try { entries = await readdir(join(dir, ...rel.split('/').filter(Boolean)), { withFileTypes: true }); } catch { return out; }
+  for (const entry of entries) {
+    const path = rel ? rel + '/' + entry.name : entry.name;
+    if (entry.isDirectory() && rel.split('/').length < 4) await sessionFiles(dir, path, out);
+    else if (entry.isFile() && entry.name.endsWith('.jsonl')) out.push(path);
+  }
+  return out;
+}
+async function sessionManifest(dir, folder) {
+  const out = {};
+  for (const rel of await sessionFiles(dir)) {
+    const text = placeholders(await readFile(join(dir, ...rel.split('/')), 'utf8').catch(() => ''), folder, dir);
+    out[rel] = { hash: createHash('sha256').update(text).digest('hex'), size: text.length };
+  }
+  return out;
+}
+async function readSessions(dir, folder, paths) {
+  if (!paths.every(safeRel)) throw Error('Invalid paths');
+  return Promise.all(paths.map(async path => ({ path, data: gzipSync(placeholders(await readFile(join(dir, ...path.split('/')), 'utf8'), folder, dir)).toString('base64') })));
+}
+async function writeSessions(dir, folder, backup, files) {
+  if (!files.every(f => safeRel(f.path) && f.path.endsWith('.jsonl'))) throw Error('Invalid paths');
+  await applyBatch(dir, backup, { files: files.map(f => ({ path: f.path, data: gzipSync(fillIn(gunzipSync(Buffer.from(f.data, 'base64')).toString('utf8'), folder, dir)).toString('base64') })) });
+}
+
+module.exports = { manifest, plan, readBatch, batches, applyBatch, pruneBackups, safeRel, moveSessionText, sessionManifest, readSessions, writeSessions, writeFile, mkdir };

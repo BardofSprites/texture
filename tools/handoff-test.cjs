@@ -1,11 +1,11 @@
-// Tests handing a project and chat from the laptop to the server and back (handoff.cjs, sync.cjs, the server's sync
-// requests), with a throwaway server, project and session folders. Run with: npm run test:handoff
+// Tests moving a project, its chats and the right to work on it from the laptop to the server and back (handoff.cjs,
+// sync.cjs, the server's sync requests), with a throwaway server, project and session folders. Run with: npm run test:handoff
 const { spawn, execFileSync } = require('node:child_process');
 const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, readdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { randomUUID } = require('node:crypto');
-const { handoff } = require('../handoff.cjs');
+const { handoff, connect } = require('../handoff.cjs');
 
 const root = mkdtempSync(join(tmpdir(), 'texture-handoff-test-'));
 const projects = join(root, 'server-projects'), local = join(root, 'laptop', 'app'), localSessions = join(root, 'laptop-sessions');
@@ -37,7 +37,10 @@ async function main() {
   const serverInfo = { url: 'http://127.0.0.1:' + port, key };
   for (let i = 0; i < 100 && !(await fetch(serverInfo.url + '/health').catch(() => null))?.ok; i++) await new Promise(r => setTimeout(r, 50));
   const remote = join(projects, 'app');
-  const common = { server: serverInfo, localSessions: async () => localSessions, backups: join(root, 'laptop-backups') };
+  const common = { server: serverInfo, localSessions: async () => localSessions, backups: join(root, 'laptop-backups'), holder: 'Laptop' };
+  // What the server says about the project, as a phone would see it.
+  const phone = await connect(serverInfo.url, key);
+  const holder = async () => { await phone.call('setFolder', remote); return phone.call('projectHolder'); };
 
   // Up: the project (without node_modules, with .git) and the session, its paths rewritten for the server.
   const up = await handoff({ ...common, link: { local, remote, base: null }, direction: 'up', session: join(localSessions, sessionName), decide: () => fail('No conflicts expected') });
@@ -46,6 +49,10 @@ async function main() {
   if (execFileSync('git', ['log', '--oneline'], { cwd: remote }).toString().trim().split('\n').length !== 1) fail('Git history did not arrive');
   const sessionUp = read(up.session);
   if (!sessionUp.includes('"cwd":' + JSON.stringify(remote)) || sessionUp.includes(local + '/')) fail('Session paths were not rewritten');
+  if (up.chats !== 1 || await holder() !== null) fail('The server should have the project and its chat: ' + JSON.stringify(up));
+  // A chat started on the server meanwhile, which comes down with the project.
+  const serverOnly = '2026-01-02T00-00-00-000Z_' + randomUUID() + '.jsonl';
+  writeFileSync(join(dirname(up.session), serverOnly), JSON.stringify({ type: 'session', version: 3, id: randomUUID(), timestamp: new Date().toISOString(), cwd: remote }) + '\n');
 
   // Overnight the server changes main.js and adds a file; meanwhile the laptop only touches README.
   writeFileSync(join(remote, 'src', 'main.js'), 'console.log(2)\n');
@@ -56,6 +63,10 @@ async function main() {
   if (read(local, 'README.md') !== '# App, edited on the laptop\n') fail('Laptop edit was overwritten');
   if (!read(down.session).includes('"cwd":' + JSON.stringify(local))) fail('Session did not come back for the laptop folder');
   if (down.copied !== 2 || down.conflicts !== 0) fail('Expected 2 files copied, got ' + JSON.stringify(down));
+  if (down.chats !== 1 || !read(localSessions, serverOnly).includes('"cwd":' + JSON.stringify(local))) fail('The chat started on the server did not come down: ' + JSON.stringify(down));
+  // The laptop has the project now: the server shows it, and refuses to continue its chats.
+  if (await holder() !== 'Laptop') fail('The server does not know the laptop has the project');
+  await phone.call('prompt', randomUUID(), 'hi', []).then(() => fail('The server took a message for a project it does not have'), error => { if (!/is on Laptop now/.test(error.message)) throw error; });
 
   // Both sides change main.js, and the server deletes new.js: one conflict; keeping the laptop's version.
   writeFileSync(join(remote, 'src', 'main.js'), 'console.log("server")\n');
@@ -73,10 +84,14 @@ async function main() {
   // Taking the moving side's version instead, and cancelling.
   writeFileSync(join(remote, 'README.md'), 'server readme\n');
   writeFileSync(join(local, 'README.md'), 'laptop readme\n');
+  await phone.call('claimProject', remote); // as if it had moved up meanwhile
   if (await handoff({ ...common, link: { local, remote, base: again.base }, direction: 'down', session: up.session, decide: async () => null }) !== null) fail('Cancel did not cancel');
   if (read(local, 'README.md') !== 'laptop readme\n') fail('Cancel changed files');
-  await handoff({ ...common, link: { local, remote, base: again.base }, direction: 'down', session: up.session, decide: async () => 'from' });
+  if (await holder() !== null) fail('After cancelling, the server should still have the project');
+  const last = await handoff({ ...common, link: { local, remote, base: again.base }, direction: 'down', session: up.session, decide: async () => 'from' });
   if (read(local, 'README.md') !== 'server readme\n') fail('Did not take the server version');
+  if (last.chats !== 0) fail('Chats that had not changed were copied again: ' + last.chats);
+  phone.close();
 
   // The server only writes inside its projects folder.
   await handoff({ ...common, link: { local, remote: join(root, 'elsewhere'), base: null }, direction: 'up', session: join(localSessions, sessionName), decide: () => null })
