@@ -56,16 +56,16 @@ body.side-resizing iframe { pointer-events: none; }
 /* Folder headings fold their chats away; which ones stay folded is remembered. */
 /* A folder heading: fold it, or (+, shown on hover) start a new chat in it. */
 .folder-head { position: relative; display: flex; align-items: center; }
-.folder-new { position: absolute; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); opacity: 0; }
-.folder-new svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.folder-new { position: absolute; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); opacity: 0; }
+.folder-new svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .folder-head:hover .folder-new, .folder-new:focus-visible { opacity: 1; }
 .folder-new:hover { background: var(--line); color: var(--text); }
-@media (pointer: coarse) { .folder-new { opacity: 1; } }
-.folder-head .folder-toggle { padding-right: 30px; }
-.folder-toggle { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px 10px 4px 6px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; color: var(--muted); text-align: left; }
+@media (pointer: coarse) { .folder-new { opacity: 1; width: 36px; height: 36px; } .folder-toggle { min-height: 44px; } .folder-head .folder-toggle { padding-right: 46px; } }
+.folder-head .folder-toggle { padding-right: 38px; }
+.folder-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 10px 6px 8px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; color: var(--muted); text-align: left; }
 .folder-toggle:hover { background: var(--line); color: var(--text); }
 .folder-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-chevron { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.folder-chevron { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .folder-toggle[aria-expanded="false"] .folder-chevron { transform: rotate(-90deg); }
 .group-label { padding: 4px 10px; font-size: 13px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
