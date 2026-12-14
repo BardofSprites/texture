@@ -29,6 +29,14 @@ button:disabled { opacity: .5; cursor: default; }
 .panel-toggle:hover { background: var(--line); color: var(--text); }
 .panel-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .bar .panel-toggle { margin-left: -12px; }
+.bar .app-menu { margin: 0 -4px 0 -4px; }
+.window-controls { display: flex; gap: 2px; margin-right: -12px; app-region: no-drag; }
+.window-controls[hidden] { display: none; }
+.window-controls button { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); }
+.window-controls button:hover { background: var(--line); color: var(--text); }
+.window-controls button.close:hover { background: #c4423a; color: #fff; }
+.window-controls svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.bar .app-menu svg { stroke-linecap: round; }
 body.side-collapsed .sidebar, body.side-collapsed .side-resize { display: none; }
 .side-resize { flex: none; width: 7px; margin: 0 -4px 0 -3px; z-index: 5; cursor: col-resize; position: relative; }
 .side-resize::after { content: ''; position: absolute; inset: 0 3px; transition: background .12s; }
@@ -60,6 +68,10 @@ body.side-resizing iframe { pointer-events: none; }
 
 /* Main */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* The desktop window has no title bar: its top bar and the sidebar's top move it (see appMenu in main.cjs). */
+.bar, .side-top { app-region: drag; }
+.bar :is(button, input, a, .device-wrap), .side-top :is(button, input, a) { app-region: no-drag; }
+body.side-open .bar { app-region: no-drag; } /* the narrow window's drawer and its backdrop cover it */
 .bar { display: flex; align-items: center; gap: 12px; padding: 9px 22px; border-bottom: 1px solid var(--line); }
 .title { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The chat name: hover highlights it like the + button (no border), click renames it. */

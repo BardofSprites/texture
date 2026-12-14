@@ -1916,6 +1916,28 @@ function buzz() {
   const native = window.Capacitor?.nativePromise?.('Haptics', 'impact', { style: 'LIGHT' });
   if (native) native.catch(() => navigator.vibrate?.(10)); else navigator.vibrate?.(10);
 }
+// The desktop app's menu, from the ☰ button in the top corner (its bar is hidden). Not in the web and phone apps,
+// nor on macOS, which shows it in the system's menu bar.
+if (pi.appMenu && !/Mac/.test(navigator.platform)) {
+  const button = $('app-menu');
+  button.hidden = false;
+  button.onclick = () => { const r = button.getBoundingClientRect(); pi.appMenu(r.left, r.bottom + 4).catch(showError); };
+  // Minimize, maximize and close, as the title bar had them.
+  $('window-controls').hidden = false;
+  const maximize = $('window-maximize');
+  const showMaximized = on => {
+    maximize.title = on ? 'Restore' : 'Maximize'; maximize.setAttribute('aria-label', maximize.title);
+    maximize.querySelector('svg').innerHTML = on ? '<rect x="5.5" y="8.5" width="10" height="10" rx="2"/><path d="M8.5 5.5h8a2 2 0 0 1 2 2v8"/>' : '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>';
+  };
+  window.showMaximized = showMaximized;
+  $('window-minimize').onclick = () => pi.windowControl('minimize');
+  maximize.onclick = () => pi.windowControl('maximize').then(showMaximized);
+  $('window-close').onclick = () => pi.windowControl('close');
+}
+function menuAction(action) {
+  ({ new: () => $('new').click(), folder: () => $('folder').click(), packages: () => $('packages-nav').click(), usage: () => $('usage-nav').click(),
+    sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')) })[action]?.();
+}
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
@@ -2024,6 +2046,8 @@ function onEvent(event) {
   }
   if (event.type === 'texture_resync') return void resync(event.device);
   if (event.type === 'texture_handoff') return setHandoff(event.text);
+  if (event.type === 'texture_menu') return menuAction(event.action);
+  if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();
   if (event.device && !event.chatId) return; // a server's own notices (its folder changing) are main's business
   // Events carry the chat they belong to; the smoke test's synthetic events go to the chat in front.

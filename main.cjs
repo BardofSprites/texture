@@ -147,10 +147,13 @@ function loginPath() {
 
 // Devices: this computer and your Texture servers (devices.cjs). Chats on a server show in this window like local
 // ones: calls for them go over that server's connection, and its events come back tagged with the device.
+// The smoke test keeps its own device list, so it never reaches your servers (or waits on them).
+const deviceDir = smoke ? join(app.getPath('userData'), 'smoke-devices') : app.getPath('userData');
+if (smoke) require('fs').mkdirSync(deviceDir, { recursive: true });
 const devices = createDevices({
-  file: join(app.getPath('userData'), 'devices.json'),
-  linksFile: join(app.getPath('userData'), 'handoffs.json'),
-  legacy: join(app.getPath('userData'), 'server.json'),
+  file: join(deviceDir, 'devices.json'),
+  linksFile: join(deviceDir, 'handoffs.json'),
+  legacy: join(deviceDir, 'server.json'),
   safeStorage,
   onEvent: (device, record) => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { ...record, device }); },
   onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_devices' }); },
@@ -286,13 +289,69 @@ async function freeFolder(server, local) {
   } finally { conn.close(); }
 }
 
+// The app menu. It keeps its shortcuts working, but on Linux and Windows the window has no title bar or menu bar:
+// the ☰ button in its top corner opens this menu, which also minimizes, maximizes and closes the window, and the
+// app's top bar moves it. (macOS keeps its own title bar and shows the menu in the system's menu bar.)
+const tell = action => () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_menu', action }); };
+function appMenu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [
+      { label: 'New chat', accelerator: 'CmdOrCtrl+N', click: tell('new') },
+      { label: 'Open folder…', accelerator: 'CmdOrCtrl+O', click: tell('folder') },
+      { type: 'separator' },
+      { label: 'Packages', click: tell('packages') },
+      { label: 'Usage', click: tell('usage') },
+      { type: 'separator' },
+      process.platform === 'darwin' ? { role: 'close' } : { role: 'quit' },
+    ] },
+    { role: 'editMenu' },
+    { label: 'View', submenu: [
+      // Ctrl+B is the page's own shortcut; the menu shows it without taking it over.
+      { label: 'Toggle sidebar', accelerator: 'CmdOrCtrl+B', registerAccelerator: false, click: tell('sidebar') },
+      { type: 'separator' },
+      { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+      { type: 'separator' },
+      { role: 'toggleDevTools' },
+    ] },
+    { label: 'Window', submenu: [
+      { role: 'minimize' },
+      { label: 'Maximize', click: () => { if (win?.isMaximized()) win.unmaximize(); else win?.maximize(); } },
+      { role: 'togglefullscreen', label: 'Full screen' },
+      { type: 'separator' },
+      { role: 'close', label: 'Close window' },
+    ] },
+    { role: 'help', submenu: [
+      { label: 'Texture on GitHub', click: () => shell.openExternal('https://github.com/RIGIK93/texture') },
+      { label: 'Pi on GitHub', click: () => shell.openExternal('https://github.com/earendil-works/pi') },
+    ] },
+  ]));
+}
+// The window buttons in the top corner, and whether the window is maximized (for the middle button's icon).
+handle('windowControl', action => {
+  if (!win) return false;
+  if (action === 'minimize') win.minimize();
+  else if (action === 'maximize') { if (win.isMaximized()) win.unmaximize(); else win.maximize(); }
+  else if (action === 'close') win.close();
+  return win.isMaximized();
+});
+// The corner button: the menu opens under it (x, y in the page's pixels).
+handle('appMenu', (x, y) => {
+  if (!win) return;
+  const zoom = win.webContents.getZoomFactor();
+  Menu.getApplicationMenu()?.popup({ window: win, x: Math.round(x * zoom), y: Math.round(y * zoom) });
+});
+
 async function open() {
   if (process.platform === 'darwin') app.dock?.setIcon(join(__dirname, 'icon.png'));
   win = new BrowserWindow({
     width: 1080, height: 800, minWidth: 420, minHeight: 540,
+    ...(process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden' }), // no title bar: see appMenu
     backgroundColor: '#191816', show: !smoke, icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: smoke ? ['--smoke-test'] : [] },
   });
+  win.setMenuBarVisibility(false); // the ☰ button opens the menu; see appMenu
+  for (const event of ['maximize', 'unmaximize']) win.on(event, () => win.webContents.send('pi:event', { type: 'texture_window', maximized: event === 'maximize' }));
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//.test(url)) shell.openExternal(url).catch(error => console.error(error));
     return { action: 'deny' };
@@ -406,6 +465,7 @@ function pageURLFor(name) { return 'texture-artifact://preview/' + encodeURIComp
 
 function fail(error) { console.error(error); stopAll(); app.exit(1); }
 app.whenReady().then(async () => {
+  appMenu();
   // Texture itself never loads web content; refusing it here also keeps script-running renders offline.
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (_details, callback) => callback({ cancel: true }));
   protocol.handle('texture-artifact', async request => {
