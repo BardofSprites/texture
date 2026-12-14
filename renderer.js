@@ -1057,6 +1057,24 @@ function foldFolder(cwd) {
   renderHistory();
 }
 $('cwd-toggle').onclick = () => foldFolder($('cwd').title);
+$('cwd-new').onclick = () => newChatIn($('cwd').title);
+// A new chat in a folder of the sidebar: this one, or another (switching to it, as opening one of its chats does).
+async function newChatIn(cwd) {
+  if (foldedFolders.has(cwd)) foldFolder(cwd);
+  if (cwd === $('cwd').title) return $('new').click();
+  if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before starting a chat in another folder.');
+  openingElsewhere = cwd;
+  try {
+    await pi.openListedFolder(cwd);
+    for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    await loadOwner();
+    activate(createChat());
+    focusPrompt();
+  } catch (err) {
+    if (!active) activate(createChat());
+    error(cleanError(err));
+  } finally { openingElsewhere = null; }
+}
 function renderHistory() {
   const open = [...chats.values()];
   const rows = sessions.map(s => ({ ...s, label: s.name || s.title || 'Untitled chat', chat: open.find(c => c.sessionFile === s.path) }));
@@ -1114,7 +1132,13 @@ function renderHistory() {
     toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
     toggle.append(Object.assign(document.createElement('span'), { textContent: group[0].folder }));
     toggle.onclick = () => foldFolder(cwd);
-    label.append(toggle);
+    const add = document.createElement('button');
+    add.type = 'button'; add.className = 'folder-new'; add.innerHTML = $('cwd-new').innerHTML;
+    add.title = 'New chat in ' + group[0].folder; add.setAttribute('aria-label', add.title);
+    add.onclick = () => newChatIn(cwd);
+    const head = document.createElement('div'); head.className = 'folder-head';
+    head.append(toggle, add);
+    label.append(head);
     return [label, ...(open ? group.map(historyItem) : [])];
   }));
   renderForks();

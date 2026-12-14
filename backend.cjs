@@ -414,6 +414,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         client.listedFolders = new Map(sessions.filter(s => !s.here).map(s => [s.path, s.cwd]));
         return sessions;
       },
+      // A new chat in another folder of the list (its + button): Texture switches to that folder first.
+      openListedFolder: async cwd => {
+        if (typeof cwd !== 'string' || ![...(client.listedFolders?.values() ?? [])].includes(cwd)) throw Error('Unknown folder');
+        if (!(await stat(cwd).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + cwd);
+        if (cwd !== client.workspace) setWorkspace(cwd);
+      },
       // Opening a chat from another folder of the list: Texture switches to that folder first.
       openSessionFolder: async path => {
         const cwd = client.listedFolders?.get(path);
