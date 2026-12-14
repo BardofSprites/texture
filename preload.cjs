@@ -35,6 +35,7 @@ contextBridge.exposeInMainWorld('pi', {
   windowControl: action => ipcRenderer.invoke('pi:windowControl', action),
   saveDefaults: defaults => ipcRenderer.invoke('pi:saveDefaults', defaults),
   openSessionFile: path => ipcRenderer.invoke('pi:openSessionFile', path),
+  openSessionFolder: path => ipcRenderer.invoke('pi:openSessionFolder', path),
   copyText: text => ipcRenderer.invoke('pi:copyText', text),
   readTranscript: path => ipcRenderer.invoke('pi:readTranscript', path),
   // Pasted files: the ones copied in a file manager have a path and are attached like picked files; others (a

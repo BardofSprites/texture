@@ -191,7 +191,7 @@ handle('deviceSessions', async () => {
       if (!await serverFolder(id)) return null;
       const conn = devices.conn(id);
       const [sessions, running] = await Promise.all([conn.call('sessions'), conn.call('running')]);
-      return { device: id, sessions, running };
+      return { device: id, sessions: sessions.filter(s => s.here !== false), running }; // that folder's chats only
     } catch { return null; }
   }));
   return { lists: lists.filter(Boolean), placed: link.chats };

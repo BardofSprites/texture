@@ -123,6 +123,10 @@
   const historyOrder = [...document.querySelectorAll('#history button')].map(b => b.textContent);
   if (!(historyOrder.findIndex(t => t.startsWith('Older chat')) > historyOrder.findIndex(t => t.startsWith('Fixture chat'))))
     throw Error('History is not sorted by your last message: ' + historyOrder.join(' | '));
+  // Chats of your other folders follow this folder's, under their folder's name.
+  const otherFolder = [...document.querySelectorAll('#history .history-folder')].find(label => label.title === '/tmp/texture-smoke-other');
+  if (!otherFolder || otherFolder.nextElementSibling?.querySelector('button')?.dataset.path?.endsWith('fixture-copy.jsonl') !== true)
+    throw Error('History did not list the other folder’s chat under its name');
   [...document.querySelectorAll('#history button')].find(b => b.textContent.includes('Fixture chat')).click();
   await until(() => document.querySelector('#transcript').textContent.includes('Fixture reply.'), 'Opening a saved chat did not show its messages');
   // The chat is first shown from its file (the path back from the latest entry), then kept when Pi's copy matches.

@@ -999,7 +999,9 @@ function renderHistory() {
   $('rename').disabled = !!view || !active?.ready || !!active?.opening;
   $('rename').title = $('rename').disabled ? shown : 'Rename “' + shown + '”';
   document.title = shown === 'Texture' ? 'Texture · Pi' : shown + ' · Texture';
-  $('history').replaceChildren(...rows.map(row => {
+  // This folder's chats first, under its name above the list; then your other folders' recent chats, under theirs,
+  // the folder with the latest chat first. Opening one of those switches to its folder (see openSaved).
+  const historyItem = row => {
     const li = document.createElement('li');
     const button = document.createElement('button');
     const current = row.chat && row.chat === active && !view;
@@ -1028,6 +1030,14 @@ function renderHistory() {
     button.disabled = current;
     li.append(button);
     return li;
+  };
+  const elsewhere = new Map();
+  for (const row of rows) if (row.here === false) elsewhere.set(row.cwd, [...(elsewhere.get(row.cwd) ?? []), row]);
+  $('history').replaceChildren(...rows.filter(row => row.here !== false).map(historyItem), ...[...elsewhere.values()].flatMap(group => {
+    const label = document.createElement('li');
+    label.className = 'group-label history-folder'; label.textContent = group[0].folder; label.title = group[0].cwd;
+    label.setAttribute('role', 'presentation');
+    return [label, ...group.map(historyItem)];
   }));
   renderForks();
 }
@@ -1062,7 +1072,7 @@ function renderForks() {
     back.onclick = () => goToChat(parentPath, chat.sessionFile);
     banner.replaceChildren(back);
   }
-  const forks = chat.sessionFile ? sessions.filter(s => s.parent === chat.sessionFile && s.path !== chat.sessionFile && s.shared != null) : [];
+  const forks = chat.sessionFile ? sessions.filter(s => s.parent === chat.sessionFile && s.path !== chat.sessionFile && s.shared != null && s.here !== false) : [];
   const signature = forks.map(s => s.path + s.shared + s.branch + Math.floor(s.modified / 60000)).join('|');
   if (chat.forkSignature === signature && chat.el.querySelectorAll('.fork-links').length === new Set(forks.map(s => s.shared)).size) return;
   chat.forkSignature = signature;
@@ -1083,6 +1093,7 @@ function renderForks() {
   }
 }
 async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local') {
+  if (device === 'local' && sessions.find(s => s.path === path)?.here === false) return openInItsFolder(path);
   unread.delete(path);
   if (pi.remote || device !== 'local') {
     // On a server it may still be running (from your phone, or overnight): join it rather than open a second one.
@@ -1106,6 +1117,18 @@ async function openSaved(path, device = sessions.find(s => s.path === path)?.dev
   } catch (err) { if (chats.has(chat.id)) error(err.message ?? String(err), chat); }
   chat.opening = false;
   if (chat === active) { controls(); focusPrompt(); }
+}
+// A chat from another folder: Texture switches to that folder, then opens it. On this computer switching stops the
+// chats of the folder you leave, so it waits while one is working; a server keeps them running.
+async function openInItsFolder(path) {
+  if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
+  try {
+    const { cwd, switched } = await pi.openSessionFolder(path);
+    if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    await refreshHistory();
+    const open = [...chats.values()].find(c => c.sessionFile === path);
+    if (open) activate(open); else await openSaved(path);
+  } catch (err) { error(cleanError(err)); }
 }
 // Forking: a branch from one of your earlier messages opens as a new chat with its own Pi, holding the conversation
 // up to just before that message and the message itself in the box to edit and resend. The original chat keeps its
@@ -1800,7 +1823,7 @@ async function openUsageChat(path) {
   if ([...chats.values()].some(c => c.busy)) return $('usage-status').textContent = 'Wait for running chats to finish before opening a chat from another folder.';
   try {
     const { cwd, switched } = await pi.openSessionFile(path);
-    if (switched) for (let i = 0; i < 100 && $('cwd').textContent !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
+    if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
     const open = [...chats.values()].find(c => c.sessionFile === path);
     if (open) activate(open); else await openSaved(path);
   } catch (err) { $('usage-status').textContent = (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
@@ -2061,7 +2084,7 @@ function onEvent(event) {
     chats.clear(); active = undefined;
     for (const request of pending.values()) request.reject(Error('Folder changed'));
     pending.clear();
-    $('cwd').textContent = $('cwd').title = event.cwd;
+    $('cwd').textContent = event.folder ?? event.cwd; $('cwd').title = event.cwd;
     piCommands = []; argCache.clear(); hideMenu();
     sessions = []; unread.clear();
     prompt.value = ''; attachments = []; renderAttachments();

@@ -226,7 +226,7 @@ async function main() {
           const wanted = typeof message.workspace === 'string' && isAbsolute(message.workspace) && (await stat(message.workspace).catch(() => null))?.isDirectory()
             ? resolve(message.workspace) : entry.client.workspace ?? projects;
           if (wanted !== entry.client.workspace) entry.client.setWorkspace(wanted);
-          else out({ type: 'event', record: { type: 'texture_workspace', cwd: wanted, again: true } });
+          else out({ type: 'event', record: { type: 'texture_workspace', cwd: wanted, folder: wanted, again: true } });
         }
         return;
       }

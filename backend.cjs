@@ -146,10 +146,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return join(dir, '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--');
   }
   async function readSession(path) {
-    let name, title, parent, lastSent, messages = 0;
+    let name, title, parent, cwd, lastSent, messages = 0;
     const ids = new Set(), users = []; // message entry ids, and your messages in order, to place forks (see below)
     const lines = (await readFile(path, 'utf8')).split('\n');
-    try { parent = JSON.parse(lines[0]).parentSession; } catch {} // set on chats made by /fork or /clone
+    try { ({ parentSession: parent, cwd } = JSON.parse(lines[0])); } catch {} // parentSession: set by /fork or /clone
     for (const line of lines) {
       const id = /^\{"type":"message","id":"([^"]+)"/.exec(line)?.[1];
       if (id) ids.add(id);
@@ -167,7 +167,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     }
     // Listed by when you last sent a message, not when the file last changed: opening a chat can write to it.
     const { mtimeMs } = await stat(path);
-    return { path, name, title, parent, messages, ids, users, modified: lastSent ?? mtimeMs };
+    return { path, name, title, parent, cwd, messages, ids, users, modified: lastSent ?? mtimeMs };
   }
   // A fork copies its original's entries with the same ids. The number of your messages they share says where it
   // branched (before your next message in the original), and its first message of its own names it.
@@ -290,7 +290,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (!keepChats) stopAll();
       else for (const chatId of client.attached) { client.attached.delete(chatId); const entry = chats.get(chatId); if (entry) checkIdle(entry); }
       client.workspace = cwd;
-      emit({ type: 'texture_workspace', cwd });
+      const home = homedir(); // the folder's name to show: under your home folder, starting with ~
+      emit({ type: 'texture_workspace', cwd, folder: cwd === home || cwd.startsWith(home + '/') ? '~' + cwd.slice(home.length) : cwd });
     }
     function resolveLink(target) {
       if (typeof target !== 'string' || target.length > 4096 || !client.workspace) return null;
@@ -369,23 +370,47 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         }));
         return found;
       },
+      // The chats of this folder (here: true), then the most recent ones of your other folders, each with the folder
+      // it belongs to. Pi keeps each folder's chats in a folder of their own under its sessions folder.
       sessions: async () => {
         if (!client.workspace) return [];
         const dir = await sessionRoot(client.workspace);
-        let files;
-        try { files = (await readdir(dir)).filter(f => f.endsWith('.jsonl')).map(f => join(dir, f)); } catch { files = []; }
-        const recentFiles = (await Promise.all(files.map(async path => ({ path, modified: (await stat(path).catch(() => null))?.mtimeMs ?? 0 }))))
-          .sort((a, b) => b.modified - a.modified).slice(0, 150); // read past the list's 60, since opening a chat touches its file
-        const read = (await Promise.all(recentFiles.map(s => readSession(s.path).catch(() => null)))).filter(Boolean);
-        const byPath = new Map(read.map(s => [s.path, s]));
-        for (const session of read) {
+        const jsonl = async folder => { try { return (await readdir(folder)).filter(f => f.endsWith('.jsonl')).map(f => join(folder, f)); } catch { return []; } };
+        const newest = async (paths, count) => (await Promise.all(paths.map(async path => ({ path, modified: (await stat(path).catch(() => null))?.mtimeMs ?? 0 }))))
+          .sort((a, b) => b.modified - a.modified).slice(0, count);
+        const root = await sessionsDir();
+        let folders = [];
+        try { folders = (await readdir(root, { withFileTypes: true })).filter(e => e.isDirectory()).map(e => join(root, e.name)).filter(f => f !== dir); } catch {}
+        const [hereFiles, otherFiles] = await Promise.all([
+          jsonl(dir).then(files => newest(files, 150)), // read past the list's 60, since opening a chat touches its file
+          Promise.all(folders.map(jsonl)).then(lists => newest(lists.flat(), 240)),
+        ]);
+        const readAll = list => Promise.all(list.map(s => readSession(s.path).catch(() => null))).then(read => read.filter(Boolean));
+        const [mine, theirs] = await Promise.all([readAll(hereFiles), readAll(otherFiles)]);
+        const byPath = new Map([...mine, ...theirs].map(s => [s.path, s]));
+        for (const session of [...mine, ...theirs]) {
           if (!session.parent) continue;
           const original = byPath.get(session.parent) ?? await readSession(session.parent).catch(() => null);
           if (original) Object.assign(session, placeFork(session, original));
         }
-        const sessions = read.filter(s => s.messages).sort((a, b) => b.modified - a.modified).slice(0, 60).map(({ ids, users, ...rest }) => rest);
+        const home = homedir();
+        const folderName = cwd => cwd === home || cwd.startsWith(home + '/') ? '~' + cwd.slice(home.length) : cwd;
+        const shown = (list, count, here) => list.filter(s => s.messages && (here || (s.cwd && s.cwd !== client.workspace)))
+          .sort((a, b) => b.modified - a.modified).slice(0, count)
+          .map(({ ids, users, ...rest }) => ({ ...rest, here, folder: folderName(here ? client.workspace : rest.cwd) }));
+        const sessions = [...shown(mine, 60, true), ...shown(theirs, 80, false)];
         client.listedSessions = new Set(sessions.map(s => s.path));
+        client.listedFolders = new Map(sessions.filter(s => !s.here).map(s => [s.path, s.cwd]));
         return sessions;
+      },
+      // Opening a chat from another folder of the list: Texture switches to that folder first.
+      openSessionFolder: async path => {
+        const cwd = client.listedFolders?.get(path);
+        if (!cwd) throw Error('Unknown session');
+        if (!(await stat(cwd).catch(() => null))?.isDirectory()) throw Error('This chat’s folder no longer exists: ' + cwd);
+        const switched = cwd !== client.workspace;
+        if (switched) setWorkspace(cwd);
+        return { cwd, switched };
       },
       // The messages of a saved chat, read straight from its file so it shows while Pi is still opening it. Pi keeps a
       // chat as a tree; the conversation on screen is the path from the latest entry back to the start.
