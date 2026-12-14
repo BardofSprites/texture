@@ -1056,8 +1056,6 @@ function foldFolder(cwd) {
   if (!smokeTest) localStorage.setItem('foldedFolders', JSON.stringify([...foldedFolders]));
   renderHistory();
 }
-$('cwd-toggle').onclick = () => foldFolder($('cwd').title);
-$('cwd-new').onclick = () => newChatIn($('cwd').title);
 // A new chat in a folder of the sidebar: this one, or another (switching to it, as opening one of its chats does).
 async function newChatIn(cwd) {
   if (foldedFolders.has(cwd)) foldFolder(cwd);
@@ -1086,8 +1084,8 @@ function renderHistory() {
   $('rename').disabled = !!view || !active?.ready || !!active?.opening;
   $('rename').title = $('rename').disabled ? shown : 'Rename “' + shown + '”';
   document.title = shown === 'Texture' ? 'Texture · Pi' : shown + ' · Texture';
-  // This folder's chats first, under its name above the list; then your other folders' recent chats, under theirs,
-  // the folder with the latest chat first. Opening one of those switches to its folder (see openSaved).
+  // Your folders' chats, each under its folder's name, the folder you last sent a message in first: opening a folder
+  // or a chat doesn't move it up, sending does. Opening a chat of another folder switches to it (see openSaved).
   const historyItem = row => {
     const li = document.createElement('li');
     const button = document.createElement('button');
@@ -1118,28 +1116,32 @@ function renderHistory() {
     li.append(button);
     return li;
   };
-  const elsewhere = new Map();
-  for (const row of rows) if (row.here === false) elsewhere.set(row.cwd, [...(elsewhere.get(row.cwd) ?? []), row]);
-  const here = $('cwd').title, hereOpen = !foldedFolders.has(here);
-  $('cwd-toggle').setAttribute('aria-expanded', String(hereOpen));
-  $('history').replaceChildren(...(hereOpen ? rows.filter(row => row.here !== false).map(historyItem) : []), ...[...elsewhere.values()].flatMap(group => {
-    const cwd = group[0].cwd, open = !foldedFolders.has(cwd);
+  const here = $('cwd').title;
+  const groups = new Map([[here, { cwd: here, folder: $('cwd').textContent, rows: [] }]]);
+  for (const row of rows) {
+    const cwd = row.here === false ? row.cwd : here;
+    if (!groups.has(cwd)) groups.set(cwd, { cwd, folder: row.folder, rows: [] });
+    groups.get(cwd).rows.push(row);
+  }
+  const latest = group => Math.max(0, ...group.rows.map(row => row.modified ?? 0));
+  $('history').replaceChildren(...[...groups.values()].sort((a, b) => latest(b) - latest(a)).flatMap(group => {
+    const cwd = group.cwd, open = !foldedFolders.has(cwd);
     const label = document.createElement('li');
     label.className = 'history-folder'; label.title = cwd;
     label.setAttribute('role', 'presentation');
     const toggle = document.createElement('button');
     toggle.type = 'button'; toggle.className = 'folder-toggle'; toggle.setAttribute('aria-expanded', String(open));
     toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
-    toggle.append(Object.assign(document.createElement('span'), { textContent: group[0].folder }));
+    toggle.append(Object.assign(document.createElement('span'), { textContent: group.folder }));
     toggle.onclick = () => foldFolder(cwd);
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'folder-new'; add.innerHTML = $('cwd-new').innerHTML;
-    add.title = 'New chat in ' + group[0].folder; add.setAttribute('aria-label', add.title);
+    add.title = 'New chat in ' + group.folder; add.setAttribute('aria-label', add.title);
     add.onclick = () => newChatIn(cwd);
     const head = document.createElement('div'); head.className = 'folder-head';
     head.append(toggle, add);
     label.append(head);
-    return [label, ...(open ? group.map(historyItem) : [])];
+    return [label, ...(open ? group.rows.map(historyItem) : [])];
   }));
   renderForks();
 }
