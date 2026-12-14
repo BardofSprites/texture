@@ -116,10 +116,20 @@ summary:hover { color: var(--text); }
 #quote { position: fixed; z-index: 20; padding: 4px 10px; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px #0007; }
 #quote:hover { border-color: var(--accent); }
 
-#fork-banner { position: sticky; top: 10px; z-index: 5; display: flex; align-items: center; gap: 8px; margin-top: 14px; padding: 7px 12px;
-  border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 13px; color: var(--muted); box-shadow: 0 4px 14px #0004; }
-#fork-banner button { background: none; border: 0; padding: 0; font-size: 13px; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-#fork-banner button:disabled { color: var(--muted); text-decoration: none; }
+/* In the top bar, after the chat's name: where a fork came from, one click away. */
+.fork-banner { flex: 0 1 auto; min-width: 0; max-width: 45%; display: flex; }
+@media (max-width: 700px) { /* a phone: just the fork icon, which still opens the original */
+  .fork-banner .fork-label, .fork-banner .fork-parent { display: none; }
+  .fork-banner { flex: none; max-width: none; }
+  .fork-banner button { padding: 4px 7px; }
+}
+.fork-banner[hidden], .fork-banner.in-view { display: none; }
+.fork-banner button { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 10px 4px 8px; border: 1px solid var(--line); border-radius: 999px; background: none; font-size: 12.5px; color: var(--muted); }
+.fork-banner button:hover:not(:disabled) { background: var(--line); color: var(--text); }
+.fork-banner button:disabled { opacity: .7; }
+.fork-banner svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.fork-banner .fork-label { flex: none; }
+.fork-banner .fork-parent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .fork-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 18px; font-size: 12px; color: var(--muted); }
 .fork-links button { border-radius: 999px; padding: 2px 10px; font-size: 12px; background: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fork-links button:hover { border-color: var(--accent); }

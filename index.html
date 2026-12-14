@@ -35,6 +35,7 @@
       <button id="expand" class="panel-toggle" type="button" title="Show sidebar (Ctrl+B)" aria-label="Show sidebar" aria-controls="sidebar" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M9.5 4.5v15"/></svg></button>
       <button id="rename" class="title-button" type="button" title="Rename chat" disabled><span id="chat-title" class="title">Texture</span><svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
       <input id="title-input" class="title-input" maxlength="200" aria-label="Chat name" hidden>
+      <nav id="fork-banner" class="fork-banner" aria-label="Fork" hidden></nav>
       <div class="device-wrap">
         <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
@@ -84,7 +85,6 @@
     </main>
     <main id="scroll">
       <div class="column">
-        <nav id="fork-banner" aria-label="Fork" hidden></nav>
         <header id="welcome"><h1>What are we building?</h1><p>Ask Pi about your code, plan a change, or get to work.</p></header>
         <section id="transcript" aria-label="Conversation"></section>
       </div>

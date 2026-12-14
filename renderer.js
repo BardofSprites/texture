@@ -995,6 +995,7 @@ function renderHistory() {
   // The top bar and window title name what is in front: the chat, or Packages.
   const shown = view ? viewTitles[view] : rows.find(row => row.chat && row.chat === active)?.label ?? 'Texture';
   $('chat-title').textContent = shown;
+  $('fork-banner').classList.toggle('in-view', !!view); // Packages and Usage take the bar
   $('rename').disabled = !!view || !active?.ready || !!active?.opening;
   $('rename').title = $('rename').disabled ? shown : 'Rename “' + shown + '”';
   document.title = shown === 'Texture' ? 'Texture · Pi' : shown + ' · Texture';
@@ -1050,12 +1051,16 @@ function renderForks() {
   const parentPath = mine?.parent ?? chat.parentSession;
   banner.hidden = !parentPath;
   if (parentPath) {
+    // One button in the top bar: a fork icon, "Forked from" and the original's name; it opens the original.
     const original = sessions.find(s => s.path === parentPath);
     const back = document.createElement('button');
-    back.type = 'button'; back.textContent = sessionName(original); back.disabled = !original;
+    back.type = 'button'; back.disabled = !original;
+    back.title = original ? 'Open “' + sessionName(original) + '”, the chat this was forked from' : 'The chat this was forked from is not in this folder’s history';
+    back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5"/></svg><span class="fork-label">Forked from</span><span class="fork-parent"></span>';
+    back.querySelector('.fork-parent').textContent = sessionName(original);
+    back.setAttribute('aria-label', 'Forked from ' + sessionName(original));
     back.onclick = () => goToChat(parentPath, chat.sessionFile);
-    const text = document.createElement('span'); text.textContent = '↳ Forked from';
-    banner.replaceChildren(text, back);
+    banner.replaceChildren(back);
   }
   const forks = chat.sessionFile ? sessions.filter(s => s.parent === chat.sessionFile && s.path !== chat.sessionFile && s.shared != null) : [];
   const signature = forks.map(s => s.path + s.shared + s.branch + Math.floor(s.modified / 60000)).join('|');
