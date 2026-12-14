@@ -311,6 +311,9 @@ function follow() {
   scrollFrame = requestAnimationFrame(() => { scrollFrame = null; scroll.scrollTop = scroll.scrollHeight; });
 }
 new ResizeObserver(follow).observe(transcripts);
+// And when the chat gets shorter (the keyboard opening on a phone, a smaller window): the bottom stays in view
+// rather than the top.
+new ResizeObserver(follow).observe(scroll);
 
 function item(label, kind, chat = active) {
   if (chat === active) { follow(); $('welcome').hidden = true; }

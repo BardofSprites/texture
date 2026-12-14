@@ -23,7 +23,18 @@ function connection(device, { onEvent, onStatus }) {
     clearTimeout(timer);
     if (closed) return;
     const socket = ws = new WebSocket(wsURL(device.url), { maxPayload: 64 * 1024 * 1024, handshakeTimeout: 10_000 });
-    let denied = false;
+    let denied = false, refused = '';
+    // Something in front of the server answered instead of it: say what, rather than only that it can't be reached.
+    socket.on('unexpected-response', (req, res) => {
+      const host = (() => { try { return new URL(device.url).host; } catch { return device.name; } })();
+      refused = res.headers['cf-mitigated'] === 'challenge'
+        ? 'Cloudflare’s bot check is blocking Texture at ' + host + '. In Cloudflare, turn off Bot Fight Mode or add a rule that skips the bot check for this address.'
+        : res.headers.server === 'cloudflare' && res.statusCode === 403
+          ? 'Cloudflare refused Texture’s connection to ' + host + ' (403). Check its security rules for this address.'
+          : host + ' answered ' + res.statusCode + ' instead of connecting. Is Texture’s server behind that address?';
+      res.resume();
+      socket.terminate();
+    });
     socket.on('open', () => socket.send(JSON.stringify({ type: 'hello', key: device.key, clientId, since: everConnected ? seq : undefined, workspace })));
     socket.on('message', data => {
       let message;
@@ -55,7 +66,7 @@ function connection(device, { onEvent, onStatus }) {
       pending.clear();
       if (closed) return;
       if (denied || code === 4003) return setStatus('denied', device.name + ' refused the access key. Change it in the device settings.');
-      setStatus('offline', 'Can’t reach ' + device.name + '.');
+      setStatus('offline', refused || 'Can’t reach ' + device.name + '.');
       timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry++));
     });
   }
