@@ -988,6 +988,15 @@ async function refreshHistory() {
   sessions = all;
   renderHistory();
 }
+// Folders folded away in the sidebar, by path, kept for next time.
+const foldedFolders = new Set(JSON.parse(localStorage.getItem('foldedFolders') || '[]'));
+function foldFolder(cwd) {
+  if (!cwd) return;
+  if (foldedFolders.has(cwd)) foldedFolders.delete(cwd); else foldedFolders.add(cwd);
+  localStorage.setItem('foldedFolders', JSON.stringify([...foldedFolders]));
+  renderHistory();
+}
+$('cwd-toggle').onclick = () => foldFolder($('cwd').title);
 function renderHistory() {
   const open = [...chats.values()];
   const rows = sessions.map(s => ({ ...s, label: s.name || s.title || 'Untitled chat', chat: open.find(c => c.sessionFile === s.path) }));
@@ -1033,11 +1042,20 @@ function renderHistory() {
   };
   const elsewhere = new Map();
   for (const row of rows) if (row.here === false) elsewhere.set(row.cwd, [...(elsewhere.get(row.cwd) ?? []), row]);
-  $('history').replaceChildren(...rows.filter(row => row.here !== false).map(historyItem), ...[...elsewhere.values()].flatMap(group => {
+  const here = $('cwd').title, hereOpen = !foldedFolders.has(here);
+  $('cwd-toggle').setAttribute('aria-expanded', String(hereOpen));
+  $('history').replaceChildren(...(hereOpen ? rows.filter(row => row.here !== false).map(historyItem) : []), ...[...elsewhere.values()].flatMap(group => {
+    const cwd = group[0].cwd, open = !foldedFolders.has(cwd);
     const label = document.createElement('li');
-    label.className = 'group-label history-folder'; label.textContent = group[0].folder; label.title = group[0].cwd;
+    label.className = 'history-folder'; label.title = cwd;
     label.setAttribute('role', 'presentation');
-    return [label, ...group.map(historyItem)];
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'folder-toggle'; toggle.setAttribute('aria-expanded', String(open));
+    toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
+    toggle.append(Object.assign(document.createElement('span'), { textContent: group[0].folder }));
+    toggle.onclick = () => foldFolder(cwd);
+    label.append(toggle);
+    return [label, ...(open ? group.map(historyItem) : [])];
   }));
   renderForks();
 }
