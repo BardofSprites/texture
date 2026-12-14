@@ -49,7 +49,10 @@ body.side-resizing iframe { pointer-events: none; }
 .nav-item:hover:not(:disabled), .side-item:hover:not(:disabled) { background: var(--panel); }
 .icon { width: 18px; text-align: center; color: var(--muted); }
 .side-group { margin-top: 22px; flex: 1; min-height: 0; overflow: auto; }
-.history-folder { margin-top: 14px; padding: 0; }
+.history-folder { padding: 0; }
+/* Room above a folder only after an open folder's chats; folded ones sit close together. */
+.history > li:not(.history-folder) + .history-folder { margin-top: 12px; }
+.history:has(> .history-folder:first-child) { margin-top: 1px; }
 /* Folder headings fold their chats away; which ones stay folded is remembered. */
 .folder-toggle { display: flex; align-items: center; gap: 4px; width: 100%; padding: 4px 10px 4px 6px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; color: var(--muted); text-align: left; }
 .folder-toggle:hover { background: var(--line); color: var(--text); }
