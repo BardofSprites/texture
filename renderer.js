@@ -974,7 +974,17 @@ async function refreshHistory() {
   let all;
   try { all = await pi.sessions(); } catch { all = []; }
   for (const s of all) s.device = 'local';
-  const remote = deviceList.some(d => d.kind === 'server') ? await pi.deviceSessions().catch(() => null) : null;
+  if (round < historyShown) return;
+  // Your chats show straight away; a linked server's join when it answers, which can take a while when it is
+  // slow or out of reach. Until then the server chats already listed stay.
+  const servers = deviceList.some(d => d.kind === 'server');
+  if (servers) {
+    historyShown = round;
+    sessions = [...all, ...sessions.filter(s => s.device !== 'local' && !all.some(o => o.path.split(/[\\/]/).pop() === s.path.split(/[\\/]/).pop()))]
+      .sort((a, b) => b.modified - a.modified);
+    renderHistory();
+  }
+  const remote = servers ? await pi.deviceSessions().catch(() => null) : null;
   if (remote?.lists.length) {
     for (const { device, sessions: list, running } of remote.lists) {
       for (const s of list) all.push({ ...s, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
@@ -989,11 +999,13 @@ async function refreshHistory() {
   renderHistory();
 }
 // Folders folded away in the sidebar, by path, kept for next time.
-const foldedFolders = new Set(JSON.parse(localStorage.getItem('foldedFolders') || '[]'));
+// The smoke test shares your profile, so there it neither uses nor changes yours.
+const smokeTest = !!window.$$smokeDataDir;
+const foldedFolders = new Set(smokeTest ? [] : JSON.parse(localStorage.getItem('foldedFolders') || '[]'));
 function foldFolder(cwd) {
   if (!cwd) return;
   if (foldedFolders.has(cwd)) foldedFolders.delete(cwd); else foldedFolders.add(cwd);
-  localStorage.setItem('foldedFolders', JSON.stringify([...foldedFolders]));
+  if (!smokeTest) localStorage.setItem('foldedFolders', JSON.stringify([...foldedFolders]));
   renderHistory();
 }
 $('cwd-toggle').onclick = () => foldFolder($('cwd').title);
