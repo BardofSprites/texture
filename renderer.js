@@ -20,6 +20,12 @@ const terminalOnly = ['settings', 'scoped-models', 'login', 'logout', 'resume', 
 let piCommands = [], menuItems = [], menuIndex = 0;
 const argCache = new Map();
 
+// On a touch screen the keyboard comes up only when you ask for it: the app focuses the message box for you (a chat
+// opening, a server connecting) only where there is no on-screen keyboard to pop up, or it is up already.
+const touchScreen = matchMedia('(pointer: coarse)');
+function focusPrompt() { if (!touchScreen.matches || document.activeElement === prompt) prompt.focus(); }
+// A tap that only dismisses a popup (a picker, the chat's cost card) leaves the keyboard up: it does not take focus.
+const keepKeyboard = event => { if (touchScreen.matches && document.activeElement === prompt) event.preventDefault(); };
 const escapeHTML = text => text.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]);
 const markupExtensions = [{
   name: 'page', level: 'block',
@@ -603,12 +609,20 @@ let hideCardTimer;
 const hideSessionCard = () => { clearTimeout(hideCardTimer); $('session-card').hidden = true; };
 const hideSessionCardSoon = () => { clearTimeout(hideCardTimer); hideCardTimer = setTimeout(hideSessionCard, 200); };
 const keepSessionCard = () => clearTimeout(hideCardTimer);
-$('status').addEventListener('mouseenter', () => { keepSessionCard(); if ($('session-card').hidden) showSessionCard(); });
-$('status').addEventListener('focus', showSessionCard);
-$('status').addEventListener('mouseleave', hideSessionCardSoon);
-$('status').addEventListener('blur', hideSessionCard);
+// On a touch screen there is no hovering: a tap on the cost opens or closes the card, without taking focus from the
+// message box (so an open keyboard stays), and a tap anywhere else closes it.
+$('status').addEventListener('mouseenter', () => { if (touchScreen.matches) return; keepSessionCard(); if ($('session-card').hidden) showSessionCard(); });
+$('status').addEventListener('focus', () => { if (!touchScreen.matches) showSessionCard(); });
+$('status').addEventListener('mouseleave', () => { if (!touchScreen.matches) hideSessionCardSoon(); });
+$('status').addEventListener('blur', () => { if (!touchScreen.matches) hideSessionCard(); });
 $('session-card').addEventListener('mouseenter', keepSessionCard);
-$('session-card').addEventListener('mouseleave', hideSessionCardSoon);
+$('session-card').addEventListener('mouseleave', () => { if (!touchScreen.matches) hideSessionCardSoon(); });
+$('status').addEventListener('mousedown', event => { if (touchScreen.matches) event.preventDefault(); });
+$('status').addEventListener('click', () => { if (touchScreen.matches) { if ($('session-card').hidden) showSessionCard(); else hideSessionCard(); } });
+document.addEventListener('mousedown', event => {
+  if (!touchScreen.matches || $('session-card').hidden || event.target.closest('#status, #session-card')) return;
+  hideSessionCard(); keepKeyboard(event);
+}, true);
 
 // The footer shows the model and its thinking level, as Pi's own footer does. Click either to change it.
 function showModel(chat) {
@@ -680,7 +694,7 @@ function pickFrom(anchor, items, { filter = false } = {}) {
         select((selected + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % Math.max(shown.length, 1), true);
       } else if (event.key === 'Enter') { event.preventDefault(); if (shown[selected]) done(shown[selected]); }
     };
-    const onOutside = event => { if (!box.contains(event.target) && event.target !== anchor) done(null); };
+    const onOutside = event => { if (!box.contains(event.target) && event.target !== anchor) { keepKeyboard(event); done(null); } };
     const done = item => {
       closePicker = undefined;
       box.hidden = true;
@@ -707,7 +721,10 @@ function pickFrom(anchor, items, { filter = false } = {}) {
     // keyboard opening for the filter shrinks the page, and the picker then has to sit higher and be shorter.
     const place = () => {
       const rect = anchor.getBoundingClientRect();
-      box.style.maxHeight = Math.max(140, Math.min(420, rect.top - 14)) + 'px';
+      // At most the room above the button, and on a phone at most half of what the keyboard leaves visible, so it
+      // stays clear of the status bar.
+      const room = Math.min(420, rect.top - 14, touchScreen.matches ? (visualViewport?.height ?? innerHeight) * 0.5 : Infinity);
+      box.style.maxHeight = Math.max(140, room) + 'px';
       box.style.left = Math.max(8, Math.min(rect.right - box.offsetWidth, innerWidth - box.offsetWidth - 8)) + 'px';
       box.style.top = Math.max(8, rect.top - box.offsetHeight - 6) + 'px';
       list.children[selected]?.scrollIntoView({ block: 'nearest' });
@@ -792,7 +809,7 @@ function createChat({ from, fresh, attach, device = attach?.device ?? from?.devi
       await syncState(chat);
     } catch (err) { if (chats.has(chat.id)) error(err.message ?? String(err), chat); }
     chat.opening = false;
-    if (chat === active) { controls(); prompt.focus(); }
+    if (chat === active) { controls(); focusPrompt(); }
   }, start);
   return chat;
 }
@@ -861,7 +878,7 @@ function activate(chat) {
   scroll.scrollTop = chat.pinned ? scroll.scrollHeight : chat.scrollTop;
   for (const other of [...chats.values()]) if (other !== chat && !other.busy) closeChat(other);
   controls();
-  if (chat.ready) prompt.focus();
+  if (chat.ready) focusPrompt();
 }
 function closeChat(chat) {
   chats.delete(chat.id);
@@ -1063,7 +1080,7 @@ async function openSaved(path, device = sessions.find(s => s.path === path)?.dev
     else { await reloadTranscript(chat); await syncState(chat); }
   } catch (err) { if (chats.has(chat.id)) error(err.message ?? String(err), chat); }
   chat.opening = false;
-  if (chat === active) { controls(); prompt.focus(); }
+  if (chat === active) { controls(); focusPrompt(); }
 }
 // Forking: a branch from one of your earlier messages opens as a new chat with its own Pi, holding the conversation
 // up to just before that message and the message itself in the box to edit and resend. The original chat keeps its
@@ -1246,7 +1263,7 @@ function renderAttachments() {
     const name = document.createElement('span'); name.textContent = file.name; name.title = file.name;
     const remove = document.createElement('button');
     remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', 'Remove ' + file.name);
-    remove.onclick = () => { attachments.splice(i, 1); renderAttachments(); prompt.focus(); };
+    remove.onclick = () => { attachments.splice(i, 1); renderAttachments(); focusPrompt(); };
     chip.append(img, name, remove);
     return chip;
   }));
@@ -1267,7 +1284,7 @@ async function attach(files) {
       else insertAtCaret('@' + (/\s/.test(file.path) ? '"' + file.path + '"' : file.path) + ' ');
     }
   } catch (err) { error(err.message ?? String(err)); }
-  renderAttachments(); prompt.focus();
+  renderAttachments(); focusPrompt();
 }
 $('attach').onclick = () => attach(pi.pickFiles());
 // Pasting files (copied in a file manager) or an image (a screenshot) attaches them. When the clipboard also has text
@@ -1429,7 +1446,7 @@ $('folder').onclick = async () => {
 // A new chat takes over the Pi of the one you leave when that is idle; one still working keeps its own.
 $('new').onclick = () => {
   showView(null);
-  if (active && !active.busy && !active.opening && !active.el.childElementCount) return prompt.focus(); // already on an empty chat
+  if (active && !active.busy && !active.opening && !active.el.childElementCount) return focusPrompt(); // already on an empty chat
   activate(createChat({ from: active, fresh: true }));
 };
 
@@ -1783,7 +1800,10 @@ setSideCollapsed(!!localStorage.getItem('sideCollapsed'));
 $('side-resize').setAttribute('aria-valuemin', String(sideMin));
 $('side-resize').setAttribute('aria-valuemax', String(sideMax));
 // On a phone the sidebar is a drawer over the chat instead: the same buttons open and close it.
-const setDrawer = open => document.body.classList.toggle('side-open', open);
+const setDrawer = open => {
+  document.body.classList.toggle('side-open', open);
+  if (open && document.activeElement === prompt) prompt.blur(); // the drawer covers the message box: no keyboard
+};
 function fitSidebar() {
   if (narrow.matches) $('expand').hidden = false; else { setDrawer(false); $('expand').hidden = !document.body.classList.contains('side-collapsed'); }
 }
@@ -2031,7 +2051,7 @@ function onEvent(event) {
         if (!chat.opening) chat.sessionFile = event.data.sessionFile;
         chat.resolveReady(true);
         showModel(chat);
-        if (chat === active) prompt.focus();
+        if (chat === active) focusPrompt();
         controls();
         refreshStats(chat);
         if (!piCommands.length) rpc('get_commands', undefined, chat).then(data => { piCommands = data?.commands ?? []; }).catch(() => {});
