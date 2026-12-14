@@ -414,14 +414,14 @@ function renderDeviceMenu() {
     const gear = document.createElement('button');
     gear.type = 'button'; gear.className = 'device-gear'; gear.innerHTML = deviceIcons.gear;
     gear.title = 'Settings for ' + device.name; gear.setAttribute('aria-label', gear.title);
-    gear.onclick = () => { closeDeviceMenu(); editDevice(device); };
+    gear.onclick = () => editDevice(device); // the menu stays open behind the settings, and is there again after
     row.append(pick, gear);
     return row;
   });
   const add = document.createElement('button');
   add.type = 'button'; add.className = 'device-add'; add.innerHTML = deviceIcons.plus;
   add.append('Add device');
-  add.onclick = () => { closeDeviceMenu(); editDevice(null); };
+  add.onclick = () => editDevice(null);
   $('device-menu').replaceChildren(...rows, Object.assign(document.createElement('hr'), { className: 'device-sep' }), add);
 }
 $('device').onclick = async () => {
@@ -431,8 +431,13 @@ $('device').onclick = async () => {
   $('device-menu').hidden = false;
   $('device').setAttribute('aria-expanded', 'true');
 };
-document.addEventListener('pointerdown', event => { if (!$('device-menu').hidden && !event.target.closest('#device-menu, #device')) closeDeviceMenu(); });
-document.addEventListener('keydown', event => { if (event.key === 'Escape' && !$('device-menu').hidden) { closeDeviceMenu(); $('device').focus(); } });
+// A click outside the menu closes it, except in a device's settings opened from it (those close first).
+document.addEventListener('pointerdown', event => {
+  if (!$('device-menu').hidden && !document.querySelector('dialog[open]') && !event.target.closest('#device-menu, #device')) closeDeviceMenu();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { closeDeviceMenu(); $('device').focus(); }
+});
 
 // Moves the chat in front, with this folder's files, to another device, and opens it there.
 async function moveChat(target) {
@@ -520,6 +525,21 @@ function editDevice(device) {
   $('device-name-input').focus();
 }
 $('device-cancel').onclick = () => $('device-dialog').close();
+// Dialogs close on a click outside them (on the dimmed backdrop), as on Escape: a press and release both outside, so
+// selecting text in a field and letting go past its edge does not count.
+for (const box of document.querySelectorAll('dialog')) {
+  const outside = event => {
+    if (event.target !== box) return false;
+    const r = box.getBoundingClientRect();
+    return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  box.addEventListener('pointerdown', event => { pressedOutside = outside(event); });
+  box.addEventListener('click', event => {
+    if (pressedOutside && outside(event)) { if (box.requestClose) box.requestClose(); else box.close(); }
+    pressedOutside = false;
+  });
+}
 // A pasted pairing link (https://server/#key=…) fills in the address and the key.
 for (const input of [$('device-url'), $('device-key')]) input.addEventListener('input', () => {
   const match = /^(https?:\/\/[^#\s]+?)\/?#key=([\w-]{24,})$/.exec(input.value.trim());
