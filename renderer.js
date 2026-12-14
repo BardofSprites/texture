@@ -850,15 +850,16 @@ async function rejoin(chat, info) {
   chat.opening = false;
   if (chat === active) controls();
 }
-async function startFolder() {
+// show: false when a chat of this folder is about to open (from the sidebar), so nothing else flashes up first.
+async function startFolder(show = true) {
   const running = pi.running ? await pi.running().catch(() => []) : [];
-  if (!running.length) return activate(createChat());
-  let show;
+  if (!running.length) return show && activate(createChat());
+  let front;
   for (const info of running) {
     const chat = createChat({ attach: info });
-    if (!show || info.busy) show = chat;
+    if (!front || info.busy) front = chat;
   }
-  activate(show);
+  if (show) activate(front);
 }
 // After the connection was down too long to catch up on what happened: rejoin the chats still running, and reopen
 // (from its saved session) the one in front if the server stopped it meanwhile.
@@ -1150,15 +1151,21 @@ async function openSaved(path, device = sessions.find(s => s.path === path)?.dev
 }
 // A chat from another folder: Texture switches to that folder, then opens it. On this computer switching stops the
 // chats of the folder you leave, so it waits while one is working; a server keeps them running.
+let openingElsewhere = null;
 async function openInItsFolder(path) {
   if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
+  openingElsewhere = path;
   try {
     const { cwd, switched } = await pi.openSessionFolder(path);
     if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
-    await refreshHistory();
+    const listed = sessions.find(s => s.path === path);
+    if (listed) listed.here = true; // the folder's own chats, even before the list reloads
     const open = [...chats.values()].find(c => c.sessionFile === path);
     if (open) activate(open); else await openSaved(path);
-  } catch (err) { error(cleanError(err)); }
+  } catch (err) {
+    if (!active) activate(createChat()); // the folder changed but the chat did not open: start one as usual
+    error(cleanError(err));
+  } finally { openingElsewhere = null; }
 }
 // Forking: a branch from one of your earlier messages opens as a new chat with its own Pi, holding the conversation
 // up to just before that message and the message itself in the box to edit and resend. The original chat keeps its
@@ -2116,9 +2123,12 @@ function onEvent(event) {
     pending.clear();
     $('cwd').textContent = event.folder ?? event.cwd; $('cwd').title = event.cwd;
     piCommands = []; argCache.clear(); hideMenu();
-    sessions = []; unread.clear();
+    // The list stays while it reloads, its folders regrouped around the new one.
+    for (const s of sessions) if (s.device === 'local' && s.cwd) s.here = s.cwd === event.cwd;
+    sessions = sessions.filter(s => s.device === 'local'); unread.clear();
     prompt.value = ''; attachments = []; renderAttachments();
-    startFolder();
+    startFolder(!openingElsewhere);
+    renderHistory();
     refreshHistory();
     return;
   }
