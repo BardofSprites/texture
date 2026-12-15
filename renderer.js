@@ -423,15 +423,17 @@ const endPointer = event => {
   }
   viewer.gesture = null;
   if (!g || g.moved || event.type === 'pointercancel') return;
-  // A tap: on the image it zooms in there (or back out); beside it, it closes.
+  // A tap: on the image it zooms in there (or back out); beside it, it closes, zoomed or not. Closing waits for the
+  // tap's click: closed any sooner, the viewer would be gone and the click would land on whatever is beneath it.
   if (g.onImage) viewer.scale > 1.01 ? zoomImage(1, event.clientX, event.clientY, true) : zoomImage(2.5, event.clientX, event.clientY, true);
-  else if (viewer.scale <= 1.01) viewer.el.close();
+  else viewer.closeOnClick = true;
 };
+viewer.el.addEventListener('click', () => { if (viewer.closeOnClick) viewer.el.close(); viewer.closeOnClick = false; });
 viewer.el.addEventListener('pointerup', endPointer);
 viewer.el.addEventListener('pointercancel', endPointer);
 viewer.el.querySelector('.image-close').onclick = () => viewer.el.close();
 addEventListener('resize', () => { if (viewer.el.open) placeImage(); });
-viewer.el.onclose = () => { viewer.img.removeAttribute('src'); viewer.pointers.clear(); viewer.gesture = null; };
+viewer.el.onclose = () => { viewer.img.removeAttribute('src'); viewer.pointers.clear(); viewer.gesture = null; viewer.closeOnClick = false; };
 function textOf(content) {
   return (typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n\n')).replace(imageNote, '').trimEnd();
 }
