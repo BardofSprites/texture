@@ -208,7 +208,8 @@
     const row = [...document.querySelectorAll('#history button')].find(b => b.dataset.path === path);
     if (row.disabled) { forkContents.push(active.el.textContent); continue; }
     row.click();
-    await until(() => active.el.textContent.includes('Fixture reply.') && !active.opening, 'Reopened fork did not show its conversation: ' + active.el.textContent);
+    // The chat comes on screen once its conversation is read, so wait for that one rather than any.
+    await until(() => active.sessionFile === path && active.el.textContent.includes('Fixture reply.') && !active.opening, 'Reopened fork did not show its conversation: ' + active.el.textContent);
     forkContents.push(active.el.textContent);
   }
   if (!forkContents.some(t => !t.includes('Second question')) || !forkContents.some(t => t.includes('Second answer.'))) throw Error('Reopened forks are wrong: ' + JSON.stringify(forkContents) + ' · history: ' + [...document.querySelectorAll('#history button')].map(b => b.textContent + ' (' + (b.dataset.path ?? '').split('/').pop() + ')').join(' | '));

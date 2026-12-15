@@ -293,7 +293,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   // A client: one window of the desktop app, or one connection to the server. It has its own open folder, and the
   // chats it has open (attached) are kept running for it.
   function connect(emit) {
-    const client = { emit, workspace: undefined, attached: new Set(), listedSessions: new Set(), usageOpened: new Set() };
+    const client = { emit, workspace: undefined, attached: new Set(), listedSessions: new Set(), listedElsewhere: new Set(), usageOpened: new Set() };
     clients.add(client);
     function setWorkspace(cwd) {
       if (!keepChats) stopAll();
@@ -309,7 +309,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (path.startsWith('~/')) path = join(homedir(), path.slice(2));
       return resolve(client.workspace, path);
     }
-    const knownSession = path => typeof path === 'string' && (client.listedSessions.has(path) || client.usageOpened.has(path));
+    const knownSession = path => typeof path === 'string' && (client.listedSessions.has(path) || client.listedElsewhere.has(path) || client.usageOpened.has(path));
 
     const handlers = {
       artifact: async (source, name) => {
@@ -424,7 +424,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         const read = (await Promise.all(dated.sort((a, b) => b.modified - a.modified).slice(0, 150).map(s => readSession(s.path).catch(() => null)))).filter(Boolean);
         const byPath = new Map(read.map(s => [s.path, s]));
         for (const session of read) if (session.parent && byPath.has(session.parent)) Object.assign(session, placeFork(session, byPath.get(session.parent)));
-        return read.filter(s => s.messages).sort((a, b) => b.modified - a.modified).slice(0, 60).map(({ ids, users, ...rest }) => rest);
+        const list = read.filter(s => s.messages).sort((a, b) => b.modified - a.modified).slice(0, 60).map(({ ids, users, ...rest }) => rest);
+        for (const s of list) client.listedElsewhere.add(s.path); // opening one of them reads it first
+        return list;
       },
       // A new chat in another folder of the list (its + button): Texture switches to that folder first.
       openListedFolder: async cwd => {

@@ -927,8 +927,10 @@ async function resync(device = 'local') {
   }
   controls(); refreshHistory();
 }
+let leaving = null; // the chat left on screen while a folder switch opens another one (see onEvent)
 function activate(chat) {
   showView(null);
+  if (leaving) { leaving.el.remove(); leaving = null; }
   if (active === chat) return;
   if (active) {
     Object.assign(active, { draft: prompt.value, attachments, scrollTop: scroll.scrollTop, pinned });
@@ -1082,7 +1084,7 @@ function renderHistory() {
   const rows = sessions.map(s => ({ ...s, label: s.name || s.title || 'Untitled chat', chat: open.find(c => c.sessionFile === s.path) }));
   for (const chat of open) if (!rows.some(row => row.chat === chat)) rows.unshift({ label: chat.title || 'New chat', chat });
   // The top bar and window title name what is in front: the chat, or Packages.
-  const shown = view ? viewTitles[view] : rows.find(row => row.chat && row.chat === active)?.label ?? 'Texture';
+  const shown = view ? viewTitles[view] : rows.find(row => row.chat && row.chat === active)?.label ?? leaving?.title ?? 'Texture';
   $('chat-title').textContent = shown;
   $('fork-banner').classList.toggle('in-view', !!view); // Packages and Usage take the bar
   $('rename').disabled = !!view || !active?.ready || !!active?.opening;
@@ -1123,6 +1125,10 @@ function renderHistory() {
     groups.get(cwd).rows.push(row);
   }
   const latest = group => Math.max(0, ...group.rows.map(row => row.modified ?? 0));
+  // Folders go by their name (texture), or by their path (~/code/texture) where two share a name.
+  const nameOf = group => group.folder === '~' ? '~' : group.cwd.split(/[\\/]/).filter(Boolean).pop() ?? group.cwd;
+  const names = [...groups.values()].map(nameOf);
+  for (const group of groups.values()) group.label = names.filter(name => name === nameOf(group)).length > 1 ? group.folder : nameOf(group);
   $('history').replaceChildren(...[...groups.values()].sort((a, b) => latest(b) - latest(a)).flatMap(group => {
     const cwd = group.cwd, open = !foldedFolders.has(cwd);
     const label = document.createElement('li');
@@ -1131,7 +1137,7 @@ function renderHistory() {
     const toggle = document.createElement('button');
     toggle.type = 'button'; toggle.className = 'folder-toggle'; toggle.setAttribute('aria-expanded', String(open));
     toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
-    toggle.append(Object.assign(document.createElement('span'), { textContent: group.folder }));
+    toggle.append(Object.assign(document.createElement('span'), { textContent: group.label }));
     // A folder kept on one of your servers says which (its chats run there).
     const owner = pi.projectOwner ? (cwd === here ? project.owner : linkedOwners[cwd] ?? 'local') : 'local';
     if (owner !== 'local') {
@@ -1143,7 +1149,7 @@ function renderHistory() {
     toggle.onclick = () => foldFolder(cwd);
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'folder-new'; add.innerHTML = $('cwd-new').innerHTML;
-    add.title = 'New chat in ' + group.folder; add.setAttribute('aria-label', add.title);
+    add.title = 'New chat in ' + group.label; add.setAttribute('aria-label', add.title);
     add.onclick = () => newChatIn(cwd);
     const head = document.createElement('div'); head.className = 'folder-head';
     head.append(toggle, add);
@@ -1203,25 +1209,37 @@ function renderForks() {
     if (users[shared]) users[shared].before(row); else chat.el.append(row);
   }
 }
-async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local') {
+// A saved chat being opened (or rejoined, still running) comes on screen once its conversation is read from its file,
+// rather than empty first; a slow one shows after a moment anyway. False when it closed meanwhile.
+async function showOnceRead(chat, path, listing) {
+  const before = active;
+  const read = () => api(chat.device).readTranscript(path);
+  const shown = read().catch(() => listing?.then(read)).then(messages => {
+    if (!messages || !chat.opening || chat.el.querySelector('.message.user, .message.assistant')) return;
+    renderMessages(chat, messages);
+    chat.preview = transcriptKey(messages);
+  }).catch(() => {});
+  await Promise.race([shown, new Promise(resolve => setTimeout(resolve, 1500))]);
+  if (!chats.has(chat.id)) return false;
+  if (active === before) activate(chat); // unless you went to another chat meanwhile
+  return true;
+}
+// listing: when the chat's folder was just switched to on a server, the list that lets the server open it.
+async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local', listing = null) {
   if (sessions.find(s => s.path === path && s.device === device)?.here === false) return openInItsFolder(path, device);
   unread.delete(path);
   if (pi.remote || device !== 'local') {
     // On a server it may still be running (from your phone, or overnight): join it rather than open a second one.
     const running = (await api(device).running().catch(() => [])).find(r => r.sessionFile === path);
-    if (running) return activate(chats.get(running.chatId) ?? createChat({ attach: { ...running, device } }));
+    if (running && chats.has(running.chatId)) return activate(chats.get(running.chatId));
+    if (running) return showOnceRead(createChat({ attach: { ...running, device } }), path, listing);
   }
   const chat = createChat({ from: active, device });
   Object.assign(chat, { sessionFile: path, opening: true });
-  activate(chat);
-  // Show the conversation from its file straight away; Pi takes a moment to open it.
-  api(device).readTranscript(path).then(messages => {
-    if (!messages || !chat.opening || chat.el.querySelector('.message.user, .message.assistant')) return;
-    renderMessages(chat, messages);
-    chat.preview = transcriptKey(messages);
-  }).catch(() => {});
+  if (!await showOnceRead(chat, path, listing)) return;
   try {
     if (!await chat.whenReady) throw Error('Pi did not start for this chat.');
+    await listing;
     const result = await rpc('switch_session', { sessionPath: path }, chat);
     if (result?.cancelled) notice('An extension cancelled opening that chat.', chat);
     else { await reloadTranscript(chat); await syncState(chat); }
@@ -1242,9 +1260,10 @@ async function openInItsFolder(path, device = 'local') {
     else if (switched) await pi.openLinkedFolder(cwd);
     if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
     listed.here = true; // the folder's own chats, even before the list reloads
-    if (device !== 'local') await refreshHistory(); // the server lists the folder's chats, so it lets this one open
+    // A server opens a chat it has listed: its list for the folder, which is now this one, comes with the refresh.
+    const listing = device !== 'local' ? refreshHistory() : null;
     const open = [...chats.values()].find(c => c.sessionFile === path);
-    if (open) activate(open); else await openSaved(path, device);
+    if (open) activate(open); else await openSaved(path, device, listing);
   } catch (err) {
     if (!active) activate(createChat()); // the folder changed but the chat did not open: start one as usual
     error(cleanError(err));
@@ -2200,15 +2219,23 @@ function onEvent(event) {
   if (event.type === 'texture_workspace' && !event.device) {
     // Main has stopped every chat's Pi; start over with one chat in the new folder.
     closeDialogs();
-    for (const chat of chats.values()) chat.el.remove();
+    // Opening a chat of another folder: the chat you were reading stays on screen until that one is ready to show.
+    const keep = openingElsewhere && active;
+    if (keep) leaving = { el: active.el, title: $('chat-title').textContent };
+    for (const chat of chats.values()) if (chat !== keep) chat.el.remove();
     chats.clear(); active = undefined;
     for (const request of pending.values()) request.reject(Error('Folder changed'));
     pending.clear();
+    const was = { cwd: $('cwd').title, folder: $('cwd').textContent };
     $('cwd').textContent = event.folder ?? event.cwd; $('cwd').title = event.cwd;
     piCommands = []; argCache.clear(); hideMenu();
     // The list stays while it reloads, its folders regrouped around the new one.
-    for (const s of sessions) if (s.device === 'local' && s.cwd) s.here = s.cwd === event.cwd;
-    sessions = sessions.filter(s => s.device === 'local'); unread.clear();
+    for (const s of sessions) {
+      if (s.device === 'local') { if (s.cwd) s.here = s.cwd === event.cwd; continue; }
+      if (s.here !== false) Object.assign(s, { here: false, cwd: was.cwd, folder: was.folder }); // a server's chat of the folder left
+      else if (s.cwd === event.cwd) s.here = true;
+    }
+    unread.clear();
     prompt.value = ''; attachments = []; renderAttachments();
     const show = !openingElsewhere; // new chats go where the project is, so that is looked up first
     Promise.all([loadOwner(), pi.projectOwner ? loadDevices() : null]).finally(() => startFolder(show));
