@@ -7,6 +7,7 @@
 const { randomUUID } = require('node:crypto');
 const { hostname } = require('node:os');
 const { readFile, writeFile } = require('node:fs/promises');
+const { resolve } = require('node:path');
 const WebSocket = require('ws');
 
 const wsURL = url => url.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
@@ -219,6 +220,8 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
     setLink: async (local, id, value) => { linkOf(local).devices[id] = value; await saveLinks(); },
     placeChat: async (local, name, id) => { linkOf(local).chats[name] = id; await saveLinks(); },
     ownerOf,
+    // (A path not in its normal form, such as one ending in /, is a leftover: Texture always links normal ones.)
+    linkedFolders: () => Object.keys(links ?? {}).filter(local => resolve(local) === local && Object.keys(links[local].devices).length),
     setOwner: async (local, id) => { linkOf(local).owner = id; await saveLinks(); },
     // Whether a server knows this computer has the project now (it may have been out of reach when it moved here).
     setReleased: async (local, id, released) => { const link = linkOf(local).devices[id]; if (link) { link.released = released; await saveLinks(); } },

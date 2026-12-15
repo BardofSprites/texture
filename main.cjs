@@ -200,7 +200,26 @@ handle('deviceSessions', async () => {
       return { device: id, sessions: sessions.filter(s => s.here !== false), running }; // that folder's chats only
     } catch { return null; }
   }));
-  return { lists: lists.filter(Boolean), owner, ownerName: devices.name(owner) };
+  // Your other folders' chats on servers, so they are listed (in their place) before you open those folders. Only
+  // servers that are connected are asked, so one out of reach doesn't hold the list up.
+  const home = homedir(), folderName = cwd => cwd === home || cwd.startsWith(home + '/') ? '~' + cwd.slice(home.length) : cwd;
+  const owners = {};
+  const others = devices.linkedFolders().filter(cwd => cwd !== local).flatMap(cwd => {
+    owners[cwd] = devices.ownerOf(cwd);
+    return Object.entries(devices.link(cwd).devices).filter(([id]) => devices.ids().includes(id) && devices.conn(id).status === 'online')
+      .map(async ([id, { remote }]) => {
+        try { return { device: id, cwd, folder: folderName(cwd), sessions: await devices.conn(id).call('folderSessions', remote), running: [] }; }
+        catch { return null; }
+      });
+  });
+  return { lists: [...lists, ...await Promise.all(others)].filter(Boolean), owner, ownerName: devices.name(owner), owners };
+});
+// Switching to one of your folders that is linked to a server, for opening its chats there or starting one.
+handle('openLinkedFolder', async cwd => {
+  await devicesReady;
+  if (typeof cwd !== 'string' || !devices.linkedFolders().includes(cwd)) throw Error('Unknown folder');
+  if (!(await stat(cwd).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + cwd);
+  if (cwd !== client.workspace) setWorkspace(cwd);
 });
 // Who has this folder now, for the page: 'local' or a server's id.
 handle('projectOwner', async () => { await devicesReady; const owner = devices.ownerOf(client.workspace); return { owner, name: devices.name(owner) }; });

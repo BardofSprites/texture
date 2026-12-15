@@ -414,6 +414,18 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         client.listedFolders = new Map(sessions.filter(s => !s.here).map(s => [s.path, s.cwd]));
         return sessions;
       },
+      // Another folder's chats, without switching to it: for the desktop app's list of a project kept on a server.
+      folderSessions: async folder => {
+        if (typeof folder !== 'string' || !isAbsolute(folder)) throw Error('Invalid folder');
+        const dir = await sessionRoot(folder);
+        let files = [];
+        try { files = (await readdir(dir)).filter(f => f.endsWith('.jsonl')).map(f => join(dir, f)); } catch {}
+        const dated = await Promise.all(files.map(async path => ({ path, modified: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })));
+        const read = (await Promise.all(dated.sort((a, b) => b.modified - a.modified).slice(0, 150).map(s => readSession(s.path).catch(() => null)))).filter(Boolean);
+        const byPath = new Map(read.map(s => [s.path, s]));
+        for (const session of read) if (session.parent && byPath.has(session.parent)) Object.assign(session, placeFork(session, byPath.get(session.parent)));
+        return read.filter(s => s.messages).sort((a, b) => b.modified - a.modified).slice(0, 60).map(({ ids, users, ...rest }) => rest);
+      },
       // A new chat in another folder of the list (its + button): Texture switches to that folder first.
       openListedFolder: async cwd => {
         if (typeof cwd !== 'string' || ![...(client.listedFolders?.values() ?? [])].includes(cwd)) throw Error('Unknown folder');

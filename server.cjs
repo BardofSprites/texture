@@ -156,6 +156,7 @@ function serverHandlers(entry) {
       await writeFile(join(dir, name), text);
       return join(dir, name);
     },
+    folderSessions: folder => client.handlers.folderSessions(inProjects(folder)),
     // A project moving away from here, or back. Moving away waits for its chats to finish.
     projectHolder: () => (client.workspace && away[client.workspace]) ?? null,
     releaseProject: async (folder, holder) => {

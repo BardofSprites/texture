@@ -375,6 +375,7 @@ const deviceOf = id => deviceList.find(d => d.id === id) ?? { id, kind: 'server'
 // A project is worked on in one place at a time: on the desktop, this computer or one of your servers (owner); on the
 // web and phone, the server, unless the project moved to a computer (holder, that computer's name).
 let project = { owner: 'local', name: '', holder: null };
+let linkedOwners = {}; // your other folders linked to a server: who has each
 async function loadOwner() {
   if (pi.projectOwner) Object.assign(project, await pi.projectOwner().catch(() => ({ owner: 'local', name: '' })));
   else if (pi.projectHolder) project.holder = await pi.projectHolder().catch(() => null);
@@ -1032,13 +1033,16 @@ async function refreshHistory() {
     renderHistory();
   }
   const remote = servers ? await pi.deviceSessions().catch(() => null) : null;
+  if (remote) linkedOwners = remote.owners ?? {};
   if (remote?.lists.length) {
-    for (const { device, sessions: list, running } of remote.lists) {
-      for (const s of list) all.push({ ...s, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
+    for (const { device, cwd, folder, sessions: list, running } of remote.lists) {
+      const where = cwd ? { here: false, cwd, folder } : {}; // another folder's chats, kept on a server
+      for (const s of list) all.push({ ...s, ...where, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
     }
     const fileName = path => path.split(/[\\/]/).pop();
-    // Both sides have a copy of each chat that moved: the list shows the one where the project is.
-    all = all.filter(s => s.device === project.owner || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
+    // Both sides have a copy of each chat that moved: the list shows the one where its project is.
+    const ownerOf = s => s.here === false ? linkedOwners[s.cwd] ?? 'local' : project.owner;
+    all = all.filter(s => s.device === ownerOf(s) || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
     all.sort((a, b) => b.modified - a.modified);
   }
   if (round < historyShown) return;
@@ -1063,7 +1067,7 @@ async function newChatIn(cwd) {
   if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before starting a chat in another folder.');
   openingElsewhere = cwd;
   try {
-    await pi.openListedFolder(cwd);
+    await (pi.openLinkedFolder && cwd in linkedOwners ? pi.openLinkedFolder(cwd) : pi.openListedFolder(cwd));
     for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
     await loadOwner();
     activate(createChat());
@@ -1197,7 +1201,7 @@ function renderForks() {
   }
 }
 async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local') {
-  if (device === 'local' && sessions.find(s => s.path === path)?.here === false) return openInItsFolder(path);
+  if (sessions.find(s => s.path === path && s.device === device)?.here === false) return openInItsFolder(path, device);
   unread.delete(path);
   if (pi.remote || device !== 'local') {
     // On a server it may still be running (from your phone, or overnight): join it rather than open a second one.
@@ -1225,16 +1229,19 @@ async function openSaved(path, device = sessions.find(s => s.path === path)?.dev
 // A chat from another folder: Texture switches to that folder, then opens it. On this computer switching stops the
 // chats of the folder you leave, so it waits while one is working; a server keeps them running.
 let openingElsewhere = null;
-async function openInItsFolder(path) {
+async function openInItsFolder(path, device = 'local') {
   if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
   openingElsewhere = path;
   try {
-    const { cwd, switched } = await pi.openSessionFolder(path);
+    const listed = sessions.find(s => s.path === path && s.device === device);
+    let cwd = listed.cwd, switched = cwd !== $('cwd').title;
+    if (device === 'local') ({ cwd, switched } = await pi.openSessionFolder(path));
+    else if (switched) await pi.openLinkedFolder(cwd);
     if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
-    const listed = sessions.find(s => s.path === path);
-    if (listed) listed.here = true; // the folder's own chats, even before the list reloads
+    listed.here = true; // the folder's own chats, even before the list reloads
+    if (device !== 'local') await refreshHistory(); // the server lists the folder's chats, so it lets this one open
     const open = [...chats.values()].find(c => c.sessionFile === path);
-    if (open) activate(open); else await openSaved(path);
+    if (open) activate(open); else await openSaved(path, device);
   } catch (err) {
     if (!active) activate(createChat()); // the folder changed but the chat did not open: start one as usual
     error(cleanError(err));
