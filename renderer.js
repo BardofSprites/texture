@@ -1035,12 +1035,21 @@ function showSessionCard() {
   const chat = active;
   if (!chat || $('status').dataset.state !== 'ready') return;
   renderSessionCard(chat);
-  const card = $('session-card'), rect = $('status').getBoundingClientRect();
-  card.hidden = false;
-  card.style.left = Math.max(8, Math.min(rect.right - card.offsetWidth, innerWidth - card.offsetWidth - 8)) + 'px';
-  card.style.top = Math.max(8, rect.top - card.offsetHeight - 8) + 'px';
+  $('session-card').hidden = false;
+  placeSessionCard();
   refreshStats(chat);
 }
+function placeSessionCard() {
+  const card = $('session-card'), rect = $('status').getBoundingClientRect();
+  if (card.hidden) return;
+  card.style.left = Math.max(8, Math.min(rect.right - card.offsetWidth, innerWidth - card.offsetWidth - 8)) + 'px';
+  card.style.top = Math.max(8, rect.top - card.offsetHeight - 8) + 'px';
+}
+// A phone's keyboard coming or going moves the cost: the card (and the Quote button) move along with it.
+for (const target of [window, window.visualViewport].filter(Boolean)) target.addEventListener('resize', () => {
+  placeSessionCard();
+  if (!quoteButton.hidden) placeQuoteButton();
+});
 // The card stays open while the pointer is on the cost or on the card itself; a short delay lets it cross the gap.
 let hideCardTimer;
 const hideSessionCard = () => { clearTimeout(hideCardTimer); $('session-card').hidden = true; };
@@ -1055,7 +1064,15 @@ $('status').addEventListener('blur', () => { if (!touchScreen.matches) hideSessi
 $('session-card').addEventListener('mouseenter', keepSessionCard);
 $('session-card').addEventListener('mouseleave', () => { if (!touchScreen.matches) hideSessionCardSoon(); });
 $('status').addEventListener('mousedown', event => { if (touchScreen.matches) event.preventDefault(); });
-$('status').addEventListener('click', () => { if (touchScreen.matches) { if ($('session-card').hidden) showSessionCard(); else hideSessionCard(); } });
+// Android can still take focus from the message box on the tap, which puts the keyboard away: give it straight back.
+let typingOnTap = false;
+$('status').addEventListener('pointerdown', () => { typingOnTap = document.activeElement === prompt; });
+$('status').addEventListener('click', () => {
+  if (!touchScreen.matches) return;
+  if ($('session-card').hidden) showSessionCard(); else hideSessionCard();
+  if (typingOnTap && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
+  typingOnTap = false;
+});
 document.addEventListener('mousedown', event => {
   if (!touchScreen.matches || $('session-card').hidden || event.target.closest('#status, #session-card')) return;
   hideSessionCard(); keepKeyboard(event);
