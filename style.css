@@ -27,7 +27,8 @@ button:disabled { opacity: .5; cursor: default; }
 /* Sidebar: hide it with the panel button or Ctrl+B, drag its edge to resize. */
 .panel-toggle { flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); }
 .panel-toggle:hover { background: var(--line); color: var(--text); }
-.panel-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.panel-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.panel-toggle[hidden] { display: none; }
 .bar .panel-toggle { margin-left: -12px; }
 .bar .app-menu { margin: 0 -4px 0 -4px; }
 .window-controls { display: flex; gap: 2px; margin-right: -12px; app-region: no-drag; }
@@ -93,7 +94,6 @@ body.side-resizing iframe { pointer-events: none; }
 @keyframes pulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .history-working::before { animation: none; } }
 .side-item.active { background: var(--panel); }
-.side-user { display: flex; align-items: center; gap: 10px; padding: 10px; border-top: 1px solid var(--line); }
 .side-link { margin-left: auto; padding: 3px 8px; font-size: 12px; color: var(--muted); background: none; border-color: transparent; }
 .side-link:hover { color: var(--text); border-color: var(--line); }
 .avatar { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #1f1e1d; display: grid; place-items: center; font-size: 13px; font-weight: 700; }

@@ -2599,7 +2599,6 @@ function menuAction(action) {
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
-  $('where').textContent = '· Server';
   $('disconnect').hidden = false;
   $('disconnect').onclick = () => { if (confirm('Disconnect from this server? You will need the access key to connect again.')) pi.disconnect(); };
 }
