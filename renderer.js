@@ -264,21 +264,34 @@ function chatSelection() {
   const text = selection.toString().replace(/ /g, ' ').trim();
   return text ? { text, range } : null;
 }
+// On a touch screen, tapping the button can clear the selection before the tap lands, so the selected text is kept
+// and the button stays a moment after the selection goes.
+let quoted = null, quoteTimer = null;
 function placeQuoteButton() {
   const found = chatSelection();
-  if (!found) { quoteButton.hidden = true; return; }
+  clearTimeout(quoteTimer);
+  if (!found) {
+    const hide = () => { quoteButton.hidden = true; quoted = null; };
+    if (touchScreen.matches && !quoteButton.hidden) quoteTimer = setTimeout(hide, 500); else hide();
+    return;
+  }
+  quoted = found.text;
   const rects = [...found.range.getClientRects()].filter(r => r.width || r.height);
   const last = rects.at(-1) ?? found.range.getBoundingClientRect();
   quoteButton.hidden = false;
   const { width, height } = quoteButton.getBoundingClientRect();
-  const top = last.top - height - 8 < 60 ? last.bottom + 8 : last.top - height - 8;
+  // Android shows its own Copy and Share bar above a selection, so on touch the button goes below it, past the
+  // selection handles, unless that runs off the screen.
+  const above = last.top - height - 8, below = last.bottom + (touchScreen.matches ? 30 : 8);
+  const top = touchScreen.matches ? (below + height < innerHeight - 8 ? below : above) : above < 60 ? below : above;
   quoteButton.style.left = Math.max(8, Math.min(last.right - width / 2, innerWidth - width - 8)) + 'px';
   quoteButton.style.top = top + 'px';
 }
 function quoteSelection() {
-  const found = chatSelection();
-  if (!found || prompt.disabled) return false;
-  const quote = found.text.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n');
+  const text = chatSelection()?.text ?? quoted;
+  if (!text || prompt.disabled) return false;
+  quoted = null; clearTimeout(quoteTimer);
+  const quote = text.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n');
   const before = prompt.value.replace(/\s+$/, '');
   prompt.value = (before ? before + '\n\n' : '') + quote + '\n\n';
   getSelection().removeAllRanges();
@@ -779,7 +792,7 @@ function workBlock(chat) {
   if (chat === active) { follow(); $('welcome').hidden = true; }
   const article = document.createElement('article');
   article.className = 'message work';
-  article.innerHTML = '<details class="work-block"><summary><span class="work-spin"></span><span class="work-title"></span><span class="work-meta"></span></summary><ol class="work-steps"></ol></details><pre class="work-tail" hidden></pre>';
+  article.innerHTML = '<details class="work-block"><summary><span class="work-spin"></span><span class="work-title"></span><span class="work-meta"></span></summary><p class="work-tally" hidden></p><ol class="work-steps"></ol></details><pre class="work-tail" hidden></pre>';
   chat.el.append(article);
   const work = { el: article, title: article.querySelector('.work-title'), meta: article.querySelector('.work-meta'), list: article.querySelector('.work-steps'),
     tail: article.querySelector('.work-tail'), steps: 0, failed: 0, running: new Map(), started: null, ended: null, live: false, timer: null,
@@ -812,6 +825,9 @@ function workHeader(chat, work) {
   const meta = (...parts) => work.meta.replaceChildren(...parts.flat().filter(Boolean).flatMap((part, i) => i ? [' · ', part] : [part]));
   const tally = workTally(work), cost = work.cost >= 0.005 ? '$' + work.cost.toFixed(2) : null;
   work.el.classList.toggle('live', work.live);
+  const tallyLine = work.el.querySelector('.work-tally');
+  tallyLine.textContent = tally.join(' · ');
+  tallyLine.hidden = work.live || !tally.length; // a live block shows it on its top line
   if (work.live) {
     const current = [...work.running.values()].pop();
     work.title.textContent = current ? (doing[current.name] ?? 'Using ' + current.name) + (current.step.what ? ' ' + current.step.what : '') : 'Thinking';
@@ -819,7 +835,6 @@ function workHeader(chat, work) {
   } else {
     work.title.textContent = 'Worked';
     meta(work.steps + (work.steps === 1 ? ' step' : ' steps'), time >= 1000 && minutes(time), cost, failed);
-    work.el.querySelector('.work-block > summary').title = tally.join(' · ');
   }
   work.el.classList.toggle('has-failed', !!work.failed);
 }
@@ -2057,7 +2072,8 @@ prompt.addEventListener('keydown', event => {
       return pick(menuIndex);
     }
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  // A phone's keyboard has no Shift+Enter, so there Enter starts a new line and the send button sends.
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touchScreen.matches) {
     event.preventDefault();
     $('composer').requestSubmit();
   }
@@ -2367,11 +2383,18 @@ function renderUsage() {
     bar.style.setProperty('--h', (max ? b.cost / max * 100 : 0) + '%');
     bar.dataset.label = when(b) + ' · ' + money(b.cost) + ' · ' + fmt(b.replies) + (b.replies === 1 ? ' reply' : ' replies');
     bar.setAttribute('aria-label', bar.dataset.label);
-    bar.onmouseenter = () => { $('usage-readout').textContent = bar.dataset.label; };
+    bar.onmouseenter = () => { if (!touchScreen.matches) pickBar(bar); };
+    bar.onclick = () => pickBar(bar); // a tap picks a bar, and it stays picked
     return bar;
   }));
-  chart.onmouseleave = () => { $('usage-readout').textContent = max ? 'Highest: ' + money(max) + ' · hover a bar for its day' : 'No cost in this period'; };
-  chart.onmouseleave();
+  function pickBar(bar) {
+    chart.querySelector('.picked')?.classList.remove('picked');
+    bar?.classList.add('picked');
+    $('usage-readout').textContent = bar ? bar.dataset.label
+      : max ? 'Highest: ' + money(max) + ' · ' + (touchScreen.matches ? 'tap' : 'hover') + ' a bar for its day' : 'No cost in this period';
+  }
+  chart.onmouseleave = () => { if (!touchScreen.matches) pickBar(null); };
+  pickBar(null);
   $('usage-axis').replaceChildren(...[buckets[0], buckets[count - 1]].map(b => { const s = document.createElement('span'); s.textContent = when(b); return s; }));
   // By model, by folder, and the chats that cost most (a chat's subagent runs count toward it).
   const group = key => {
