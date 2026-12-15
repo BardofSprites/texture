@@ -2625,6 +2625,10 @@ for (const [key, id] of Object.entries(tabKeys)) {
   hint.textContent = modKey + key.toUpperCase();
   $(id).append(hint);
 }
+const searchHint = document.createElement('kbd');
+searchHint.className = 'search-key';
+searchHint.textContent = modKey + 'K';
+document.querySelector('.chat-search').append(searchHint);
 addEventListener('keydown', event => {
   const id = tabKeys[event.key.toLowerCase()];
   if (!id || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
