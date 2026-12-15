@@ -342,11 +342,12 @@ function appMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
-      { label: 'New chat', accelerator: 'CmdOrCtrl+N', click: tell('new') },
-      { label: 'Open folder…', accelerator: 'CmdOrCtrl+O', click: tell('folder') },
+      // The page handles these shortcuts itself (so the browser app has them too); the menu only shows them.
+      { label: 'New chat', accelerator: 'CmdOrCtrl+N', registerAccelerator: false, click: tell('new') },
+      { label: 'Open folder…', accelerator: 'CmdOrCtrl+O', registerAccelerator: false, click: tell('folder') },
       { type: 'separator' },
-      { label: 'Packages', click: tell('packages') },
-      { label: 'Usage', click: tell('usage') },
+      { label: 'Packages', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: tell('packages') },
+      { label: 'Usage', accelerator: 'CmdOrCtrl+U', registerAccelerator: false, click: tell('usage') },
       { type: 'separator' },
       process.platform === 'darwin' ? { role: 'close' } : { role: 'quit' },
     ] },

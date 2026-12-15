@@ -601,7 +601,7 @@ document.addEventListener('pointerdown', event => {
   if (!$('device-menu').hidden && !document.querySelector('dialog[open]') && !event.target.closest('#device-menu, #device, .folder-device')) closeDeviceMenu();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { const from = menuFolder?.button ?? $('device'); closeDeviceMenu(); from.focus(); }
+  if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { event.preventDefault(); const from = menuFolder?.button ?? $('device'); closeDeviceMenu(); from.focus(); }
 });
 
 // What went along with a project that moved, for the notice after.
@@ -1584,7 +1584,11 @@ $('chat-search').addEventListener('input', () => {
   search.timer = setTimeout(searchChats, 250);
 });
 $('chat-search').addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('chat-search').value) { event.preventDefault(); event.stopPropagation(); $('chat-search').value = ''; $('chat-search').dispatchEvent(new Event('input')); }
+  if (event.key === 'Escape') {
+    event.preventDefault(); event.stopPropagation();
+    if ($('chat-search').value) { $('chat-search').value = ''; $('chat-search').dispatchEvent(new Event('input')); }
+    $('chat-search').blur();
+  }
   if (event.key === 'Enter') { event.preventDefault(); $('history').querySelector('button.side-item:not(:disabled)')?.click(); }
 });
 // Ctrl+K (⌘K) jumps to the search field, opening the sidebar on a phone.
@@ -2438,6 +2442,13 @@ const setDrawer = open => {
 // Android's Back button (MainActivity asks here first): closes what's on top (the image viewer or another dialog, the
 // device menu, the sidebar drawer), or leaves Packages / Usage for the chat. False: nothing to close, so the app goes
 // to the background as usual.
+// Escape leaves Packages and Usage, unless something on top of them (a dialog, a menu) takes it first.
+addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !view || document.querySelector('dialog[open]')) return;
+  event.preventDefault();
+  showView(null);
+  if (!narrow.matches) $('prompt').focus();
+});
 window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
@@ -2604,6 +2615,22 @@ function menuAction(action) {
   ({ new: () => $('new').click(), folder: () => $('folder').click(), packages: () => $('packages-nav').click(), usage: () => $('usage-nav').click(),
     sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')) })[action]?.();
 }
+// Shortcuts for the sidebar's tabs, shown beside each one on hover. The page handles them, so they work in the
+// browser too; the app menu only lists them.
+const modKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+const tabKeys = { n: 'new', o: 'folder', p: 'packages-nav', u: 'usage-nav' };
+for (const [key, id] of Object.entries(tabKeys)) {
+  const hint = document.createElement('kbd');
+  hint.className = 'nav-key';
+  hint.textContent = modKey + key.toUpperCase();
+  $(id).append(hint);
+}
+addEventListener('keydown', event => {
+  const id = tabKeys[event.key.toLowerCase()];
+  if (!id || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (!$(id).disabled) $(id).click();
+});
 // Picking a chat or a page from the drawer closes it.
 $('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
