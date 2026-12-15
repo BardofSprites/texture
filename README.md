@@ -1,12 +1,23 @@
 # Texture
 
-A desktop app for [Pi](https://github.com/earendil-works/pi). Chat, fork, render HTML, run it on a home server, use it from your phone. That kind of thing.
+An app for [Pi](https://github.com/earendil-works/pi), on your desktop, on your phone and in the browser. Chat, fork, render HTML, run it on a home server and pick it up anywhere. That kind of thing.
 
-![Texture](docs/screenshot.png)
+![Texture on the desktop and on a phone](docs/screenshot.png)
+
+## Where it runs
+
+- **Desktop.** An Electron app. It runs Pi on your computer and can also drive your servers.
+- **Phone.** An Android app that connects to your Texture server.
+- **Web.** The server hosts the same app at its own address. Open it in any browser and enter the access key.
+
+The phone and the browser need a [Texture server](docs/server.md). The desktop app works on its own.
 
 ## Features
 
-- **Chats that render.** Markdown, math, code, and live HTML previews.
+- **Chats that render.** Markdown, math, code, scrollable tables and live HTML previews. Click an image to view it full size and zoom in.
+- **Tidy work.** Tool calls fold into one line. While Pi works, it shows a live status and the output's last lines; when done, the steps, time and cost.
+- **A ping when it's done.** A notification on the desktop, a buzz on the phone.
+- **Search** across every chat, on this computer and on your servers.
 - **Fork and copy** any message in one click.
 - **Model and thinking pickers.** Your last pick is the default for new chats.
 - **Pi packages.** Browse, install and toggle extensions, skills and prompts.
@@ -14,11 +25,12 @@ A desktop app for [Pi](https://github.com/earendil-works/pi). Chat, fork, render
 - **Home server.** Chats keep running while your laptop sleeps. Add as many servers as you like.
 - **Move chats between devices.** Laptop to server and back; files sync along.
 - **Copy your Pi setup** to a server in one click.
-- **Android app.** Same chats on your phone.
 
 ## Run
 
-Set up Pi first (`pi`, then `/login`). On Debian/Ubuntu, grab the `.deb` from [Releases](https://github.com/RIGIK93/texture/releases). Otherwise:
+Set up Pi first (`pi`, then `/login`).
+
+**Desktop.** On Debian/Ubuntu, grab the `.deb` from [Releases](https://github.com/RIGIK93/texture/releases). Otherwise:
 
 ```sh
 nix develop   # or just have Node on PATH
@@ -26,11 +38,13 @@ npm ci
 npm start
 ```
 
+**Phone and web.** Deploy the server (a Dockerfile is included), then open its address in a browser or in the Android app. See [docs/server.md](docs/server.md).
+
 Pi runs with your permissions, so only open projects you trust.
 
 ## More
 
-- [Home server](docs/server.md): deploy, connect, move chats
+- [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
 - `npm test`, `npm run test:server`, `npm run test:handoff`: tests
 - `npm run logo`: redraws the pie
