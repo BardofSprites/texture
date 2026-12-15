@@ -186,7 +186,10 @@ footer { padding: 8px 0 10px; }
 .user .message-body { white-space: pre-wrap; }
 .message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .message-images:first-child { margin-top: 0; }
-.message-images img { max-width: 220px; max-height: 220px; border-radius: 8px; display: block; }
+.message-images img { max-width: 220px; max-height: 220px; border-radius: 8px; display: block; cursor: zoom-in; }
+dialog.image-viewer { width: fit-content; height: fit-content; margin: auto; max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-out; overflow: visible; }
+dialog.image-viewer::backdrop { background: rgb(0 0 0 / 85%); }
+.image-viewer img { display: block; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); border-radius: 8px; object-fit: contain; }
 #prompt { flex: 1; border: 0; outline: none; resize: none; min-height: 34px; max-height: 34vh; padding: 5px 0; color: var(--text); background: transparent; font: inherit; field-sizing: content; }
 #send { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: #1f1e1d; border: 0; }
 #send svg { width: 20px; height: 20px; }

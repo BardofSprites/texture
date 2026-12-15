@@ -22,8 +22,10 @@ const rpcCommands = {
 // What changes a chat's saved session (or starts one): refused in a project another device holds (see setLock).
 const writingCommands = new Set(['set_model', 'set_thinking_level', 'compact', 'set_session_name', 'fork', 'clone']);
 
-const sessionText = content => typeof content === 'string' ? content
-  : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ');
+// Pi notes in the text when it shrank an attached image (for the model, about coordinates); it's left out of titles.
+const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.\]/g;
+const sessionText = content => (typeof content === 'string' ? content
+  : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ')).replace(imageNote, '');
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 
 // options:

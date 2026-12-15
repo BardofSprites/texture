@@ -336,8 +336,18 @@ function item(label, kind, chat = active) {
   return body;
 }
 
+// Pi adds a note to the text when it shrinks an attached image (for the model, about coordinates); not shown.
+const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.\]/g;
+// An attached image, full size over the chat; a click or Escape closes it.
+function showImage(src) {
+  const viewer = $('image-viewer');
+  viewer.querySelector('img').src = src;
+  viewer.showModal();
+}
+$('image-viewer').onclick = () => $('image-viewer').close();
+$('image-viewer').onclose = () => { $('image-viewer').querySelector('img').removeAttribute('src'); };
 function textOf(content) {
-  return typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n\n');
+  return (typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n\n')).replace(imageNote, '').trimEnd();
 }
 
 let handoffText = null; // a chat moving between devices: see Devices below
@@ -2365,6 +2375,9 @@ function onEvent(event) {
           for (const image of images) {
             const img = document.createElement('img');
             img.src = 'data:' + image.mimeType + ';base64,' + image.data; img.alt = 'Attached image';
+            img.tabIndex = 0; img.title = 'Show full size';
+            img.onclick = () => showImage(img.src);
+            img.onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showImage(img.src); } };
             row.append(img);
           }
           body.append(row);
