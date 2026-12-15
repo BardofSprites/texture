@@ -251,9 +251,13 @@ blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-lef
 .artifact iframe { display: block; width: 100%; height: 100%; border: 0; background: white; }
 .artifact-source { max-height: 420px; margin: 0; border-top: 1px solid var(--line); border-radius: 0; }
 @media (max-width: 650px) { .artifact-bar { flex-wrap: wrap; } .artifact-name { min-width: 45%; } }
-table { border-collapse: collapse; display: block; overflow: auto; }
-td, th { padding: 5px 10px; border: 1px solid var(--line); }
-.katex-display { overflow: auto; padding-block: 5px; }
+/* A wide table or equation scrolls sideways (on a phone, mostly) instead of shrinking or being cut off. In a table,
+   short cells stay on one line; only cells of running text (.prose, see rich) wrap, and not narrower than reads well. */
+.table-scroll { max-width: 100%; overflow-x: auto; margin-block: 8px; overscroll-behavior-x: contain; }
+.table-scroll > table { border-collapse: collapse; margin: 0; }
+td, th { padding: 5px 10px; border: 1px solid var(--line); overflow-wrap: normal; word-break: normal; white-space: nowrap; text-align: start; vertical-align: top; }
+td.prose, th.prose { white-space: normal; min-width: 14em; }
+.katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 5px; overscroll-behavior-x: contain; }
 dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(470px, calc(100% - 32px)); }
 dialog::backdrop { background: #0008; }
 dialog h2 { margin: 0; font-size: 18px; }

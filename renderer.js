@@ -193,7 +193,14 @@ function rich(node, text) {
     ],
     trust: false, throwOnError: false,
   });
-
+  // Wide tables scroll sideways in a box of their own, keeping their columns' width, rather than squeezing to fit.
+  for (const table of node.querySelectorAll('table')) {
+    const box = document.createElement('div');
+    box.className = 'table-scroll';
+    table.replaceWith(box);
+    box.append(table);
+    for (const cell of table.querySelectorAll('td, th')) if (cell.textContent.trim().length > 40) cell.classList.add('prose');
+  }
 }
 
 // File paths in messages and tool details become links when they exist (relative to the project, absolute or ~/),
