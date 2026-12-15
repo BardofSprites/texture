@@ -1577,6 +1577,7 @@ async function searchChats() {
 }
 $('chat-search').addEventListener('input', () => {
   search.query = $('chat-search').value.trim();
+  $('sidebar').classList.toggle('searching', !!search.query);
   clearTimeout(search.timer);
   if (!search.query) { search.hits.clear(); search.run++; search.pending = false; return renderHistory(); }
   renderHistory(); // titles right away
@@ -2413,6 +2414,13 @@ function setSideWidth(width, save = true) {
   if (save) localStorage.setItem('sideWidth', String(width));
 }
 const narrow = matchMedia('(max-width: 700px)');
+// On a phone the search field sits at the bottom of the drawer, within thumb reach.
+function placeSearch() {
+  const box = document.querySelector('.chat-search');
+  if (narrow.matches) $('sidebar').append(box); else document.querySelector('.side-top').prepend(box);
+}
+placeSearch();
+narrow.addEventListener('change', placeSearch);
 function setSideCollapsed(collapsed) {
   document.body.classList.toggle('side-collapsed', collapsed);
   $('expand').hidden = !collapsed && !narrow.matches;

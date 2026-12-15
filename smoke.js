@@ -21,8 +21,8 @@
   if (document.querySelector('#session-card').hidden) throw Error('Session info closed while the pointer was on it');
   document.querySelector('#session-card').dispatchEvent(new MouseEvent('mouseleave'));
   await until(() => document.querySelector('#session-card').hidden, 'Session info did not hide');
-  const logo = document.querySelector('.side-top svg.mark').getBoundingClientRect();
-  if (logo.width !== 22 || logo.height !== 22) throw Error('Sidebar logo is not shown: ' + JSON.stringify(logo));
+  const searchBox = document.querySelector('.side-top .chat-search').getBoundingClientRect(), sideBox = document.querySelector('#sidebar').getBoundingClientRect();
+  if (searchBox.width < 100 || searchBox.left < sideBox.left) throw Error('Search field is not in the sidebar top row: ' + JSON.stringify(searchBox));
   // The sidebar collapses (button or Ctrl+B) and keeps a width between its limits.
   const sidebar = document.querySelector('#sidebar');
   // The test shares the app's saved settings, so put yours back afterwards.
