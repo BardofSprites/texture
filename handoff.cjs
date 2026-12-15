@@ -93,7 +93,6 @@ async function handoff({ server, link, direction, session, holder, decide, local
       done += paths.length;
     }
     if (up) await conn.call('claimProject', link.remote);
-    else await conn.call('setFolder', link.remote);
     const moved = session ? join(up ? theirs.root : localDir, basename(session)) : null;
     // The base for next time is the moving side as it is now. Anything the other side kept that differs from it (its
     // own changes, or its version of a conflict you chose to keep) then counts as that side's change, and moves next time.

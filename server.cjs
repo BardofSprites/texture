@@ -168,6 +168,7 @@ function serverHandlers(entry) {
     },
     claimProject: async folder => {
       folder = inProjects(folder);
+      await mkdir(folder, { recursive: true }); // a project with no files yet (only chats) still has its folder here
       delete away[folder];
       await saveAway();
     },

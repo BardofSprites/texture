@@ -439,10 +439,41 @@ function renderDevice() {
   $('device-dot').dataset.status = device.status;
   button.title = (device.kind === 'local' ? 'This chat runs on this computer' : 'This chat runs on ' + device.name + ' · ' + statusText[device.status]) + '. Click to move this project or manage devices.';
 }
-function closeDeviceMenu() { $('device-menu').hidden = true; $('device').setAttribute('aria-expanded', 'false'); }
+// The menu opens from the top bar (the open folder, and the chat in front), or from a folder's heading in the sidebar
+// (menuFolder: that folder, open or not).
+let menuFolder = null;
+function closeDeviceMenu() {
+  const menu = $('device-menu');
+  menu.hidden = true; $('device').setAttribute('aria-expanded', 'false');
+  if (!menuFolder) return;
+  menuFolder.button.setAttribute('aria-expanded', 'false');
+  menuFolder = null;
+  menu.removeAttribute('style');
+  $('device').parentElement.append(menu); // back under the top bar's button
+}
+async function openFolderMenu(cwd, button) {
+  const again = menuFolder?.cwd === cwd;
+  closeDeviceMenu();
+  if (again) return;
+  menuFolder = { cwd, button };
+  await loadDevices(); // which redraws the sidebar: menuFolder.button is then the heading's new icon
+  if (menuFolder?.cwd !== cwd) return;
+  renderDeviceMenu();
+  const menu = $('device-menu');
+  document.body.append(menu);
+  const at = menuFolder.button.getBoundingClientRect();
+  Object.assign(menu.style, { position: 'fixed', right: 'auto', left: at.left + 'px', top: at.bottom + 6 + 'px' });
+  menu.hidden = false;
+  menuFolder.button.setAttribute('aria-expanded', 'true');
+  // Kept on screen: moved left of the edge, or above the icon near the bottom.
+  const box = menu.getBoundingClientRect();
+  if (box.right > innerWidth - 8) menu.style.left = Math.max(8, innerWidth - 8 - box.width) + 'px';
+  if (box.bottom > innerHeight - 8) menu.style.top = Math.max(8, at.top - 6 - box.height) + 'px';
+}
 function renderDeviceMenu() {
-  const chat = active, here = project.owner;
-  const movable = !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(c => c.busy);
+  const open = !menuFolder || menuFolder.cwd === $('cwd').title;
+  const chat = active, here = open ? project.owner : linkedOwners[menuFolder.cwd] ?? 'local';
+  const movable = open ? !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(c => c.busy) : !handoffText;
   const rows = deviceList.map(device => {
     const row = document.createElement('div');
     row.className = 'device-row' + (device.id === here ? ' current' : '');
@@ -458,7 +489,8 @@ function renderDeviceMenu() {
       pick.disabled = !movable || device.status !== 'online';
       pick.title = device.status !== 'online' ? device.problem || device.name + ' is ' + statusText[device.status].toLowerCase()
         : !movable ? 'Wait until Pi finishes, then move the project.' : 'Move this project, its files and all its chats to ' + device.name;
-      pick.onclick = () => { closeDeviceMenu(); moveChat(device.id); };
+      const folder = menuFolder?.cwd;
+      pick.onclick = () => { closeDeviceMenu(); open ? moveChat(device.id) : moveFolder(folder, device.id); };
     }
     const gear = document.createElement('button');
     gear.type = 'button'; gear.className = 'device-gear'; gear.innerHTML = deviceIcons.gear;
@@ -474,7 +506,8 @@ function renderDeviceMenu() {
   $('device-menu').replaceChildren(...rows, Object.assign(document.createElement('hr'), { className: 'device-sep' }), add);
 }
 $('device').onclick = async () => {
-  if (!$('device-menu').hidden) return closeDeviceMenu();
+  if (!$('device-menu').hidden && !menuFolder) return closeDeviceMenu();
+  closeDeviceMenu();
   await loadDevices();
   renderDeviceMenu();
   $('device-menu').hidden = false;
@@ -482,12 +515,14 @@ $('device').onclick = async () => {
 };
 // A click outside the menu closes it, except in a device's settings opened from it (those close first).
 document.addEventListener('pointerdown', event => {
-  if (!$('device-menu').hidden && !document.querySelector('dialog[open]') && !event.target.closest('#device-menu, #device')) closeDeviceMenu();
+  if (!$('device-menu').hidden && !document.querySelector('dialog[open]') && !event.target.closest('#device-menu, #device, .folder-device')) closeDeviceMenu();
 });
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { closeDeviceMenu(); $('device').focus(); }
+  if (event.key === 'Escape' && !$('device-menu').hidden && !document.querySelector('dialog[open]')) { const from = menuFolder?.button ?? $('device'); closeDeviceMenu(); from.focus(); }
 });
 
+// What went along with a project that moved, for the notice after.
+const movedChats = n => n ? ' Its files and ' + (n === 1 ? '1 chat' : n + ' chats') + ' went along.' : ' Its files went along; its chats were already there.';
 // Moves this project (its files, all its chats, and the right to work on it) to another device, and opens the chat in
 // front there. Its other open chats on the device it left close, since they can only be read there now.
 async function moveChat(target) {
@@ -507,11 +542,21 @@ async function moveChat(target) {
     else activate(createChat({ device: target }));
     if (chats.has(chat.id) && chat !== active) closeChat(chat);
     if (draft && !prompt.value) prompt.value = draft;
-    notice('Moved this project to ' + deviceOf(target).name + ': its files and ' + (result.chats === 1 ? '1 chat' : (result.chats || 'no') + ' chats') + ' that changed went along.');
+    notice('Moved this project to ' + deviceOf(target).name + '.' + movedChats(result.chats));
   } catch (err) { error(cleanError(err), chat); }
   finally { setHandoff(null); refreshHistory(); }
 }
 
+// Moves another of your folders (from its heading's menu): its files and chats; nothing of it is open here.
+async function moveFolder(cwd, target) {
+  const name = cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd;
+  setHandoff('Moving ' + name + ' to ' + deviceOf(target).name + '…');
+  try {
+    const result = await pi.moveChat({ sessionFile: null, to: target, folder: cwd });
+    if (result) notice('Moved ' + name + ' to ' + deviceOf(target).name + '.' + movedChats(result.chats));
+  } catch (err) { error(cleanError(err)); }
+  finally { setHandoff(null); refreshHistory(); }
+}
 // A device's settings, or a new server (device null). This computer only has a name.
 function editDevice(device) {
   const server = device?.kind !== 'local';
@@ -1145,21 +1190,27 @@ function renderHistory() {
     toggle.type = 'button'; toggle.className = 'folder-toggle'; toggle.setAttribute('aria-expanded', String(open));
     toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
     toggle.append(Object.assign(document.createElement('span'), { textContent: group.label }));
-    // A folder kept on one of your servers says which (its chats run there).
-    const owner = pi.projectOwner ? (cwd === here ? project.owner : linkedOwners[cwd] ?? 'local') : 'local';
-    if (owner !== 'local') {
-      const tag = document.createElement('span');
-      tag.className = 'folder-device'; tag.innerHTML = deviceIcons.server;
-      tag.title = 'On ' + deviceOf(owner).name; tag.setAttribute('aria-label', tag.title);
-      toggle.append(tag);
-    }
     toggle.onclick = () => foldFolder(cwd);
+    // Where the folder is worked on: a server shows its icon; this computer shows its icon on hover. Either opens the
+    // device menu, to move the project (desktop app only).
+    const owner = pi.projectOwner ? (cwd === here ? project.owner : linkedOwners[cwd] ?? 'local') : 'local';
+    let where = null;
+    if (pi.devices && deviceList.length) {
+      where = document.createElement('button');
+      where.type = 'button'; where.className = 'folder-device' + (owner === 'local' ? ' on-hover' : '');
+      where.innerHTML = deviceIcons[owner === 'local' ? 'local' : 'server'];
+      where.title = (owner === 'local' ? 'On this computer' : 'On ' + deviceOf(owner).name) + ' · move this project';
+      where.setAttribute('aria-label', where.title); where.setAttribute('aria-haspopup', 'menu'); where.setAttribute('aria-expanded', 'false');
+      where.onclick = () => openFolderMenu(cwd, where);
+      if (menuFolder?.cwd === cwd) { where.setAttribute('aria-expanded', 'true'); menuFolder.button = where; } // its menu is open
+    }
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'folder-new'; add.innerHTML = $('cwd-new').innerHTML;
     add.title = 'New chat in ' + group.label; add.setAttribute('aria-label', add.title);
     add.onclick = () => newChatIn(cwd);
     const head = document.createElement('div'); head.className = 'folder-head';
-    head.append(toggle, add);
+    head.append(...[toggle, where, add].filter(Boolean));
+    head.onclick = event => { if (!event.target.closest('button')) foldFolder(cwd); };
     label.append(head);
     return [label, ...(open ? group.rows.map(historyItem) : [])];
   }));

@@ -270,13 +270,17 @@ const backupsDir = () => join(app.getPath('userData'), 'handoff-backups');
 const progress = text => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_handoff', text }); };
 let moving = false;
 
-// Moves this folder (its files, all its chats, and the right to work on it) from the device that has it to another
-// one; server to server goes through here. sessionFile is the chat in front: resolves where it is after the move
-// ({ session }), or null if you cancelled.
-handle('moveChat', async ({ sessionFile, to } = {}) => {
+// Moves a folder (its files, all its chats, and the right to work on it) from the device that has it to another one;
+// server to server goes through here. The folder is the open one, or folder: another of yours (from its heading in
+// the sidebar). sessionFile is the chat in front: resolves where it is after the move ({ session }), or null if you
+// cancelled.
+handle('moveChat', async ({ sessionFile, to, folder } = {}) => {
   await devicesReady;
   if (moving) throw Error('A project is already moving.');
-  const local = client.workspace, from = devices.ownerOf(local);
+  const elsewhere = folder != null && folder !== client.workspace;
+  if (elsewhere && (typeof folder !== 'string' || !isAbsolute(folder) || resolve(folder) !== folder || sessionFile != null)) throw Error('Unknown folder');
+  if (elsewhere && !(await stat(folder).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + folder);
+  const local = elsewhere ? folder : client.workspace, from = devices.ownerOf(local);
   if (!['local', ...devices.ids()].includes(to) || from === to) throw Error('Unknown device');
   if (sessionFile != null && typeof sessionFile !== 'string') throw Error('Invalid chat');
   if (from === 'local' && backend.busyIn(local)) throw Error('A chat is still working in this folder. Wait for it to finish, or stop it.');
@@ -309,7 +313,7 @@ handle('moveChat', async ({ sessionFile, to } = {}) => {
       await devices.setLink(local, to, { remote: link.remote, base: result.base });
       await devices.setOwner(local, to);
       session = result.session; chats += result.chats;
-      await serverFolder(to);
+      if (!elsewhere) await serverFolder(to);
     }
     return { session, chats };
   } finally { moving = false; progress(null); }

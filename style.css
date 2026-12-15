@@ -55,15 +55,14 @@ body.side-resizing iframe { pointer-events: none; }
 .history:has(> .history-folder:first-child) { margin-top: 1px; }
 /* Folder headings fold their chats away; which ones stay folded is remembered. */
 /* A folder heading: fold it, or (+, shown on hover) start a new chat in it. */
-.folder-head { position: relative; display: flex; align-items: center; }
-.folder-new { position: absolute; right: 4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); opacity: 0; }
+.folder-head { display: flex; align-items: center; gap: 2px; min-height: 36px; padding-right: 4px; border-radius: 8px; color: var(--muted); }
+.folder-head:hover { background: var(--line); color: var(--text); }
+.folder-new { margin-left: auto; display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); opacity: 0; }
 .folder-new svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 .folder-head:hover .folder-new, .folder-new:focus-visible { opacity: 1; }
-.folder-new:hover { background: var(--line); color: var(--text); }
-@media (pointer: coarse) { .folder-new { opacity: 1; width: 36px; height: 36px; } .folder-toggle { min-height: 44px; } .folder-head .folder-toggle { padding-right: 46px; } }
-.folder-head .folder-toggle { padding-right: 38px; }
-.folder-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 10px 6px 8px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; color: var(--muted); text-align: left; }
-.folder-toggle:hover { background: var(--line); color: var(--text); }
+.folder-new:hover, .folder-device:hover { background: color-mix(in srgb, var(--text) 12%, transparent); color: var(--text); }
+.folder-toggle { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; min-height: 36px; padding: 6px 4px 6px 8px; border: 0; border-radius: 8px; background: none; font: inherit; font-size: 14px; color: inherit; text-align: left; }
+@media (pointer: coarse) { .folder-new { opacity: 1; width: 36px; height: 36px; } .folder-head, .folder-toggle { min-height: 44px; } }
 .folder-toggle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-chevron { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
 .folder-toggle[aria-expanded="false"] .folder-chevron { transform: rotate(-90deg); }
@@ -383,8 +382,11 @@ dialog .actions { display: flex; gap: 8px; }
 .device-sep { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; }
 .device-add { width: 100%; color: var(--muted); }
 .device-add:hover { color: var(--text); }
-.folder-device { display: inline-flex; flex: none; color: var(--muted); }
+.folder-device { display: grid; place-items: center; flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted); }
 .folder-device svg { width: 15px; height: 15px; }
+/* This computer's icon only shows on hover (or while its menu is open): most folders are here. */
+.folder-device.on-hover { opacity: 0; }
+.folder-head:hover .folder-device.on-hover, .folder-device.on-hover:focus-visible, .folder-device[aria-expanded="true"] { opacity: 1; }
 .device-form { display: flex; flex-direction: column; gap: 12px; min-width: min(380px, 80vw); }
 .device-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .device-form label[hidden] { display: none; }
