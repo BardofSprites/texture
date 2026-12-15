@@ -338,14 +338,87 @@ function item(label, kind, chat = active) {
 
 // Pi adds a note to the text when it shrinks an attached image (for the model, about coordinates); not shown.
 const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.\]/g;
-// An attached image, full size over the chat; a click or Escape closes it.
+// An attached image, full size over the chat. It zooms with the wheel, a pinch, or a click / double tap on it (again
+// to zoom out), and moves with a drag while zoomed. A click beside it, × or Escape closes it.
+const viewer = { el: $('image-viewer'), img: $('image-viewer').querySelector('img'), scale: 1, x: 0, y: 0, pointers: new Map(), gesture: null };
 function showImage(src) {
-  const viewer = $('image-viewer');
-  viewer.querySelector('img').src = src;
-  viewer.showModal();
+  viewer.img.src = src;
+  viewer.scale = 1; viewer.x = 0; viewer.y = 0; placeImage();
+  viewer.el.showModal();
 }
-$('image-viewer').onclick = () => $('image-viewer').close();
-$('image-viewer').onclose = () => { $('image-viewer').querySelector('img').removeAttribute('src'); };
+// The image's untransformed box (centred by the dialog), and keeping it on screen: centred while it fits, else with
+// no empty space at its edges.
+function placeImage(animate) {
+  const { img, el } = viewer, w = img.offsetWidth, h = img.offsetHeight, vw = el.clientWidth, vh = el.clientHeight;
+  const left = (vw - w) / 2, top = (vh - h) / 2, s = viewer.scale;
+  const fit = (pos, size, view, start) => size * s <= view ? (view - size * s) / 2 - start : Math.min(-start, Math.max(view - start - size * s, pos));
+  viewer.x = fit(viewer.x, w, vw, left); viewer.y = fit(viewer.y, h, vh, top);
+  el.classList.toggle('animate', !!animate);
+  el.classList.toggle('zoomed', s > 1.01);
+  img.style.transform = 'translate(' + viewer.x + 'px, ' + viewer.y + 'px) scale(' + s + ')';
+}
+// Zooms to scale, keeping the point under (px, py) on the screen where it is.
+function zoomImage(scale, px, py, animate) {
+  const { img, el } = viewer;
+  const left = (el.clientWidth - img.offsetWidth) / 2, top = (el.clientHeight - img.offsetHeight) / 2;
+  scale = Math.min(8, Math.max(1, scale));
+  const ratio = scale / viewer.scale;
+  viewer.x = px - left - (px - left - viewer.x) * ratio;
+  viewer.y = py - top - (py - top - viewer.y) * ratio;
+  viewer.scale = scale;
+  placeImage(animate);
+}
+viewer.el.addEventListener('wheel', event => {
+  event.preventDefault();
+  zoomImage(viewer.scale * Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.002)), event.clientX, event.clientY);
+}, { passive: false });
+viewer.el.addEventListener('pointerdown', event => {
+  if (event.target.closest('.image-close')) return;
+  viewer.el.setPointerCapture(event.pointerId);
+  viewer.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const [a, b] = [...viewer.pointers.values()];
+  viewer.gesture = b ? { pinch: true, distance: Math.hypot(a.x - b.x, a.y - b.y), scale: viewer.scale, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, moved: true }
+    : { x: event.clientX, y: event.clientY, startX: viewer.x, startY: viewer.y, onImage: event.target === viewer.img, moved: false };
+});
+viewer.el.addEventListener('pointermove', event => {
+  if (!viewer.pointers.has(event.pointerId) || !viewer.gesture) return;
+  viewer.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  const g = viewer.gesture;
+  if (g.pinch) {
+    const [a, b] = [...viewer.pointers.values()];
+    if (!b) return;
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    viewer.x += mid.x - g.mid.x; viewer.y += mid.y - g.mid.y; g.mid = mid; // the fingers' middle drags the image along
+    zoomImage(g.scale * Math.hypot(a.x - b.x, a.y - b.y) / g.distance, mid.x, mid.y);
+    return;
+  }
+  if (Math.hypot(event.clientX - g.x, event.clientY - g.y) > 6) g.moved = true;
+  if (g.moved && viewer.scale > 1.01) {
+    viewer.el.classList.add('dragging');
+    viewer.x = g.startX + event.clientX - g.x; viewer.y = g.startY + event.clientY - g.y;
+    placeImage();
+  }
+});
+const endPointer = event => {
+  if (!viewer.pointers.delete(event.pointerId)) return;
+  viewer.el.classList.remove('dragging');
+  const g = viewer.gesture;
+  if (viewer.pointers.size) { // one finger of a pinch lifted: the other drags from here
+    const [p] = viewer.pointers.values();
+    viewer.gesture = { x: p.x, y: p.y, startX: viewer.x, startY: viewer.y, moved: true };
+    return;
+  }
+  viewer.gesture = null;
+  if (!g || g.moved || event.type === 'pointercancel') return;
+  // A tap: on the image it zooms in there (or back out); beside it, it closes.
+  if (g.onImage) viewer.scale > 1.01 ? zoomImage(1, event.clientX, event.clientY, true) : zoomImage(2.5, event.clientX, event.clientY, true);
+  else if (viewer.scale <= 1.01) viewer.el.close();
+};
+viewer.el.addEventListener('pointerup', endPointer);
+viewer.el.addEventListener('pointercancel', endPointer);
+viewer.el.querySelector('.image-close').onclick = () => viewer.el.close();
+addEventListener('resize', () => { if (viewer.el.open) placeImage(); });
+viewer.el.onclose = () => { viewer.img.removeAttribute('src'); viewer.pointers.clear(); viewer.gesture = null; };
 function textOf(content) {
   return (typeof content === 'string' ? content : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n\n')).replace(imageNote, '').trimEnd();
 }

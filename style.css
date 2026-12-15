@@ -187,9 +187,17 @@ footer { padding: 8px 0 10px; }
 .message-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .message-images:first-child { margin-top: 0; }
 .message-images img { max-width: 220px; max-height: 220px; border-radius: 8px; display: block; cursor: zoom-in; }
-dialog.image-viewer { width: fit-content; height: fit-content; margin: auto; max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; background: none; cursor: zoom-out; overflow: visible; }
-dialog.image-viewer::backdrop { background: rgb(0 0 0 / 85%); }
-.image-viewer img { display: block; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); border-radius: 8px; object-fit: contain; }
+/* Full screen: the image centred, zoomed and moved with a transform (see showImage). */
+dialog.image-viewer { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; overflow: hidden; touch-action: none; user-select: none; }
+dialog.image-viewer[open] { display: flex; align-items: center; justify-content: center; }
+dialog.image-viewer::backdrop { background: rgb(0 0 0 / 88%); }
+.image-viewer img { display: block; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); border-radius: 8px; transform-origin: 0 0; cursor: zoom-in; will-change: transform; }
+.image-viewer.zoomed img { border-radius: 0; cursor: grab; }
+.image-viewer.dragging img { cursor: grabbing; }
+.image-viewer.animate img { transition: transform .2s ease; }
+.image-close { position: absolute; top: max(12px, env(safe-area-inset-top)); right: 12px; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / 55%); color: #fff; }
+.image-close:hover { background: rgb(60 60 60 / 80%); }
+.image-close svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 #prompt { flex: 1; border: 0; outline: none; resize: none; min-height: 34px; max-height: 34vh; padding: 5px 0; color: var(--text); background: transparent; font: inherit; field-sizing: content; }
 #send { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: #1f1e1d; border: 0; }
 #send svg { width: 20px; height: 20px; }
