@@ -168,7 +168,7 @@ handle('putDevice', async (id, fields) => {
 });
 handle('removeDevice', async id => { await devicesReady; return devices.remove(id); });
 // What the window may ask a server for: the chat calls, and reading its chats for this folder.
-const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults']);
+const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions']);
 handle('deviceCall', async (id, method, args) => {
   await devicesReady;
   if (!deviceMethods.has(method) || !Array.isArray(args)) throw Error('Unknown request');

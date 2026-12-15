@@ -416,6 +416,39 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         client.listedFolders = new Map(sessions.filter(s => !s.here).map(s => [s.path, s.cwd]));
         return sessions;
       },
+      // Finds text in the chats this app has listed (the sidebar's): your messages and Pi's replies, not tool output.
+      // Each chat that has it, with how many times and a snippet around the first; most recent chats first.
+      searchSessions: async query => {
+        if (typeof query !== 'string' || !query.trim() || query.length > 200) return [];
+        const needle = query.trim().toLowerCase().replace(/\s+/g, ' ');
+        const paths = [...new Set([...(client.listedSessions ?? []), ...(client.listedElsewhere ?? [])])];
+        const found = await Promise.all(paths.map(async path => {
+          let text;
+          try { text = await readFile(path, 'utf8'); } catch { return null; }
+          if (!text.toLowerCase().includes(needle.split(' ')[0])) return null; // quick skip before parsing
+          let count = 0, snippet = null, role = null, last = 0;
+          for (const line of text.split('\n')) {
+            if (!line.includes('"role":"user"') && !line.includes('"role":"assistant"')) continue;
+            let entry;
+            try { entry = JSON.parse(line); } catch { continue; }
+            const message = entry.message;
+            if (entry.type !== 'message' || (message?.role !== 'user' && message?.role !== 'assistant')) continue;
+            const said = sessionText(message.content).replace(/\s+/g, ' ');
+            const lower = said.toLowerCase();
+            for (let at = lower.indexOf(needle); at !== -1; at = lower.indexOf(needle, at + needle.length)) {
+              count++;
+              if (snippet == null) {
+                const from = Math.max(0, at - 50), to = Math.min(said.length, at + needle.length + 70);
+                snippet = { before: (from ? '…' : '') + said.slice(from, at), match: said.slice(at, at + needle.length), after: said.slice(at + needle.length, to) + (to < said.length ? '…' : '') };
+                role = message.role;
+              }
+            }
+            last = Date.parse(entry.timestamp) || last;
+          }
+          return count ? { path, count, snippet, role, modified: last } : null;
+        }));
+        return found.filter(Boolean).sort((a, b) => b.modified - a.modified).slice(0, 50);
+      },
       // Another folder's chats, without switching to it: for the desktop app's list of a project kept on a server.
       folderSessions: async folder => {
         if (typeof folder !== 'string' || !isAbsolute(folder)) throw Error('Invalid folder');

@@ -75,6 +75,18 @@ body.side-resizing iframe { pointer-events: none; }
 .side-item:disabled { opacity: 1; cursor: default; }
 .history-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-when { flex: none; font-size: 12px; color: var(--muted); }
+/* Searching chats: a field at the top of the list (stays there as it scrolls); results show a line of what matched. */
+.chat-search { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; height: 34px; border-radius: 8px; background: var(--side); box-shadow: 0 -10px 0 var(--side), inset 0 0 0 1px var(--line); color: var(--muted); }
+.chat-search:focus-within { box-shadow: 0 -10px 0 var(--side), inset 0 0 0 1px color-mix(in srgb, var(--accent) 60%, var(--line)); color: var(--text); }
+.chat-search svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.chat-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.chat-search input::placeholder { color: var(--muted); }
+.side-item.with-snippet { flex-wrap: wrap; row-gap: 2px; }
+.search-snippet { flex-basis: 100%; min-width: 0; font-size: 12.5px; line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; }
+.search-snippet mark, .history-title mark { background: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--text); border-radius: 3px; padding: 0 1px; }
+.search-folder { color: color-mix(in srgb, var(--muted) 80%, var(--text)); }
+.search-empty { padding: 10px; font-size: 13px; color: var(--muted); }
+@media (pointer: coarse) { .chat-search { height: 40px; } .chat-search input { font-size: 16px; } }
 .history-working, .history-unread { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); }
 .history-working::before, .history-unread::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .history-working::before { animation: pulse 1.2s ease-in-out infinite; }

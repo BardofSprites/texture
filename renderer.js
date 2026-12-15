@@ -1203,7 +1203,7 @@ function api(device) {
   if (!device || device === 'local') return pi;
   if (!deviceApis.has(device)) {
     const call = method => (...args) => pi.deviceCall(device, method, args);
-    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults'].map(m => [m, call(m)])));
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
   }
   return deviceApis.get(device);
 }
@@ -1474,6 +1474,7 @@ function renderHistory() {
     li.append(button);
     return li;
   };
+  if (search.query) return renderSearch(rows, historyItem);
   const here = $('cwd').title;
   const groups = new Map([[here, { cwd: here, folder: $('cwd').textContent, rows: [] }]]);
   for (const row of rows) {
@@ -1521,6 +1522,78 @@ function renderHistory() {
   }));
   renderForks();
 }
+// Searching chats: titles match as you type; what was said in them (your messages and Pi's replies, on this computer
+// and on your servers) comes in a moment later, each with the line that matched.
+const search = { query: '', hits: new Map(), timer: null, run: 0, pending: false };
+const searchKey = (device, path) => (device ?? 'local') + '\n' + path;
+function markText(text, needle) {
+  const out = document.createDocumentFragment(), lower = text.toLowerCase();
+  let from = 0;
+  for (let at = lower.indexOf(needle); needle && at !== -1; at = lower.indexOf(needle, from)) {
+    out.append(text.slice(from, at), Object.assign(document.createElement('mark'), { textContent: text.slice(at, at + needle.length) }));
+    from = at + needle.length;
+  }
+  out.append(text.slice(from));
+  return out;
+}
+function renderSearch(rows, historyItem) {
+  const needle = search.query.toLowerCase().replace(/\s+/g, ' ');
+  const results = rows.filter(row => row.path || row.chat).map(row => {
+    const hit = row.path && search.hits.get(searchKey(row.device, row.path));
+    const inTitle = row.label.toLowerCase().includes(needle);
+    return (inTitle || hit) && { row, hit, inTitle };
+  }).filter(Boolean)
+    .sort((a, b) => (b.inTitle - a.inTitle) || ((b.row.modified ?? Infinity) - (a.row.modified ?? Infinity)));
+  const items = results.map(({ row, hit }) => {
+    const li = historyItem(row), button = li.querySelector('button'), title = button.querySelector('.history-title');
+    title.replaceChildren(markText(title.textContent, needle));
+    const folder = row.here === false ? (row.folder ?? row.cwd ?? '').split(/[\\/]/).filter(Boolean).pop() : $('cwd').textContent.split(/[\\/]/).filter(Boolean).pop();
+    if (hit || folder) {
+      const line = document.createElement('span'); line.className = 'search-snippet';
+      if (folder) line.append(Object.assign(document.createElement('span'), { className: 'search-folder', textContent: folder }), hit ? ' · ' : '');
+      if (hit) line.append(hit.role === 'user' ? 'You: ' : '', hit.snippet.before, Object.assign(document.createElement('mark'), { textContent: hit.snippet.match }), hit.snippet.after);
+      if (hit?.count > 1) line.append(' (' + hit.count + '×)');
+      button.classList.add('with-snippet'); button.append(line);
+    }
+    return li;
+  });
+  if (!items.length) items.push(Object.assign(document.createElement('li'), { className: 'search-empty', textContent: search.pending ? 'Searching…' : 'No chats match “' + search.query + '”' }));
+  $('history').replaceChildren(...items);
+  renderForks();
+}
+async function searchChats() {
+  const query = search.query, run = ++search.run;
+  if (query.length < 2) { search.hits.clear(); search.pending = false; return renderHistory(); }
+  search.pending = true; renderHistory();
+  const devicesListed = [...new Set(['local', ...sessions.map(s => s.device ?? 'local')])];
+  const found = await Promise.all(devicesListed.map(device => {
+    const call = device === 'local' ? pi.searchSessions : api(device).searchSessions;
+    return (call ? call(query) : Promise.resolve([])).then(list => list.map(hit => ({ ...hit, device })), () => []);
+  }));
+  if (run !== search.run) return; // a newer search started
+  search.hits = new Map(found.flat().map(hit => [searchKey(hit.device, hit.path), hit]));
+  search.pending = false;
+  renderHistory();
+}
+$('chat-search').addEventListener('input', () => {
+  search.query = $('chat-search').value.trim();
+  clearTimeout(search.timer);
+  if (!search.query) { search.hits.clear(); search.run++; search.pending = false; return renderHistory(); }
+  renderHistory(); // titles right away
+  search.timer = setTimeout(searchChats, 250);
+});
+$('chat-search').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('chat-search').value) { event.preventDefault(); event.stopPropagation(); $('chat-search').value = ''; $('chat-search').dispatchEvent(new Event('input')); }
+  if (event.key === 'Enter') { event.preventDefault(); $('history').querySelector('button.side-item:not(:disabled)')?.click(); }
+});
+// Ctrl+K (⌘K) jumps to the search field, opening the sidebar on a phone.
+addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+    event.preventDefault();
+    if (narrow.matches) setDrawer(true); else if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
+    $('chat-search').focus(); $('chat-search').select();
+  }
+});
 // Forks and their originals link to each other: a fork shows where it came from at the top, and the original lists
 // its forks where they branched off, before the message they replaced or at the end for a copy of the whole chat.
 const sessionName = s => s ? s.name || s.title || 'Untitled chat' : 'the original chat';

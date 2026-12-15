@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('pi', {
   openPath: target => ipcRenderer.invoke('pi:openPath', target),
   openExternal: url => ipcRenderer.invoke('pi:openExternal', url),
   sessions: () => ipcRenderer.invoke('pi:sessions'),
+  searchSessions: query => ipcRenderer.invoke('pi:searchSessions', query),
   rpc: (chatId, id, type, params) => ipcRenderer.invoke('pi:rpc', chatId, id, type, params),
   artifact: (source, name) => ipcRenderer.invoke('pi:artifact', source, name),
   openArtifact: (name, title) => ipcRenderer.invoke('pi:openArtifact', name, title),

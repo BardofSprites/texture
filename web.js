@@ -234,7 +234,7 @@
 
   const artifactURL = name => server.replace(/\/+$/, '') + '/artifact/' + encodeURIComponent(name);
   const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
-    'packages', 'togglePackageResource', 'saveDefaults', 'installPackage', 'removePackage', 'searchPackages', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder',
+    'packages', 'togglePackageResource', 'saveDefaults', 'installPackage', 'removePackage', 'searchPackages', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
     'reply', 'running', 'attachChat'];
   window.pi = {
     ...Object.fromEntries(passthrough.map(name => [name, (...args) => call(name, ...args)])),
