@@ -2132,6 +2132,17 @@ const setDrawer = open => {
   document.body.classList.toggle('side-open', open);
   if (open && document.activeElement === prompt) prompt.blur(); // the drawer covers the message box: no keyboard
 };
+// Android's Back button (MainActivity asks here first): closes what's on top (the image viewer or another dialog, the
+// device menu, the sidebar drawer), or leaves Packages / Usage for the chat. False: nothing to close, so the app goes
+// to the background as usual.
+window.textureBack = () => {
+  const open = [...document.querySelectorAll('dialog[open]')].pop();
+  if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
+  if (!$('device-menu').hidden) { closeDeviceMenu(); return true; }
+  if (document.body.classList.contains('side-open')) { setDrawer(false); return true; }
+  if (view) { showView(null); return true; }
+  return false;
+};
 function fitSidebar() {
   if (narrow.matches) $('expand').hidden = false; else { setDrawer(false); $('expand').hidden = !document.body.classList.contains('side-collapsed'); }
 }
