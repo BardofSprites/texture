@@ -1,4 +1,4 @@
-# Draws the logo into icon.svg. Run `npm run logo`, which also renders icon.png.
+# Draws the logo into icon.svg and the sidebar copy in index.html (shown on phones). Run `npm run logo`, which also renders icon.png.
 import math, re, sys
 C=128; ink='#9c5a1c'; pitch=58; w=30; ks=[-1,0,1]; n=14; amp=6; Ri=90; Ro=110; sw=4
 o=['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="512" height="512">',f'''<defs>

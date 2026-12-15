@@ -23,6 +23,10 @@ button:disabled { opacity: .5; cursor: default; }
 .sidebar { width: var(--side-width, 280px); flex: none; display: flex; flex-direction: column; background: var(--side); border-right: 1px solid var(--line); padding: 10px 8px; }
 .side-top { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 2px 4px 8px 0; }
 .side-top .chat-search { flex: 1; min-width: 0; margin: 0 4px 0 0; }
+/* The logo and name head the drawer on a phone, where search sits at the bottom; on the desktop search takes their place. */
+.side-brand { display: none; flex: 1; align-items: center; gap: 9px; min-width: 0; padding-left: 10px; }
+.mark { width: 22px; height: 22px; display: block; }
+@media (max-width: 700px) { .side-brand { display: flex; } .side-top { padding: 6px 4px 14px 0; } }
 /* Sidebar: hide it with the panel button or Ctrl+B, drag its edge to resize. */
 .panel-toggle { flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); }
 .panel-toggle:hover { background: var(--line); color: var(--text); }
