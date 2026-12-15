@@ -1105,11 +1105,6 @@ function renderHistory() {
       label.textContent = '↳ ' + (row.branch || row.label);
       button.title = 'Fork of ' + (from ? from.name || from.title || 'Untitled chat' : 'another chat');
     }
-    if (row.device && row.device !== 'local') {
-      const tag = document.createElement('span');
-      tag.className = 'history-device'; tag.innerHTML = deviceIcons.server; tag.title = 'On ' + deviceOf(row.device).name;
-      label.prepend(tag);
-    }
     const state = document.createElement('span');
     if (row.chat?.busy || (!row.chat && row.working)) { state.className = 'history-working'; state.textContent = 'Working'; }
     else if (unread.has(row.path)) { state.className = 'history-unread'; state.textContent = 'Done'; }
@@ -1137,6 +1132,14 @@ function renderHistory() {
     toggle.type = 'button'; toggle.className = 'folder-toggle'; toggle.setAttribute('aria-expanded', String(open));
     toggle.innerHTML = $('cwd-toggle').querySelector('svg').outerHTML;
     toggle.append(Object.assign(document.createElement('span'), { textContent: group.folder }));
+    // A folder kept on one of your servers says which (its chats run there).
+    const owner = pi.projectOwner ? (cwd === here ? project.owner : linkedOwners[cwd] ?? 'local') : 'local';
+    if (owner !== 'local') {
+      const tag = document.createElement('span');
+      tag.className = 'folder-device'; tag.innerHTML = deviceIcons.server;
+      tag.title = 'On ' + deviceOf(owner).name; tag.setAttribute('aria-label', tag.title);
+      toggle.append(tag);
+    }
     toggle.onclick = () => foldFolder(cwd);
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'folder-new'; add.innerHTML = $('cwd-new').innerHTML;

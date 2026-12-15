@@ -356,7 +356,7 @@ dialog .actions { display: flex; gap: 8px; }
 .device-wrap { position: relative; margin-left: auto; flex: none; }
 .device-button { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 9px; border-radius: 10px; background: var(--panel); color: var(--text); font-size: 13px; }
 .device-button:hover:not(:disabled) { background: color-mix(in srgb, var(--panel) 80%, var(--text) 8%); }
-.device-button svg, .device-menu svg, .history-device svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.device-button svg, .device-menu svg, .folder-device svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .device-icon { display: flex; }
 .device-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .device-chevron { width: 15px !important; height: 15px !important; color: var(--muted); }
@@ -379,8 +379,8 @@ dialog .actions { display: flex; gap: 8px; }
 .device-sep { border: 0; border-top: 1px solid var(--line); margin: 6px 8px; }
 .device-add { width: 100%; color: var(--muted); }
 .device-add:hover { color: var(--text); }
-.history-device { display: inline-flex; vertical-align: -3px; margin-right: 5px; color: var(--muted); }
-.history-device svg { width: 14px; height: 14px; }
+.folder-device { display: inline-flex; flex: none; color: var(--muted); }
+.folder-device svg { width: 15px; height: 15px; }
 .device-form { display: flex; flex-direction: column; gap: 12px; min-width: min(380px, 80vw); }
 .device-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .device-form label[hidden] { display: none; }
