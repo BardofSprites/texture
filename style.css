@@ -137,9 +137,9 @@ summary:hover { color: var(--text); }
 .work-block > summary:hover { background: var(--line); }
 .work-block > summary::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 2px 2px 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; opacity: .7; }
 .work-block[open] > summary::after { transform: rotate(45deg); margin-bottom: 4px; }
-.work-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-title { min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work.live .work-title { color: var(--text); }
-.work-meta { flex: none; font-variant-numeric: tabular-nums; opacity: .8; }
+.work-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; opacity: .8; }
 .work-failed { color: #e5806b; }
 .work-spin { display: none; flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: work-spin .8s linear infinite; }
 .work.live .work-spin, .work-waiting .work-spin { display: block; }

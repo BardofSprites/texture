@@ -214,6 +214,8 @@ handle('deviceSessions', async () => {
   });
   return { lists: [...lists, ...await Promise.all(others)].filter(Boolean), owner, ownerName: devices.name(owner), owners };
 });
+// Brings the window to the front (a click on a "Pi finished" notification).
+handle('focusWindow', () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
 // Switching to one of your folders that is linked to a server, for opening its chats there or starting one.
 handle('openLinkedFolder', async cwd => {
   await devicesReady;

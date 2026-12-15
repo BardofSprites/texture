@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('pi', {
   openListedFolder: cwd => ipcRenderer.invoke('pi:openListedFolder', cwd),
   openLinkedFolder: cwd => ipcRenderer.invoke('pi:openLinkedFolder', cwd),
   copyText: text => ipcRenderer.invoke('pi:copyText', text),
+  focusWindow: () => ipcRenderer.invoke('pi:focusWindow'),
   readTranscript: path => ipcRenderer.invoke('pi:readTranscript', path),
   // Pasted files: the ones copied in a file manager have a path and are attached like picked files; others (a
   // screenshot) are attached if they are images.

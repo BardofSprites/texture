@@ -782,24 +782,44 @@ function workBlock(chat) {
   article.innerHTML = '<details class="work-block"><summary><span class="work-spin"></span><span class="work-title"></span><span class="work-meta"></span></summary><ol class="work-steps"></ol></details><pre class="work-tail" hidden></pre>';
   chat.el.append(article);
   const work = { el: article, title: article.querySelector('.work-title'), meta: article.querySelector('.work-meta'), list: article.querySelector('.work-steps'),
-    tail: article.querySelector('.work-tail'), steps: 0, failed: 0, running: new Map(), started: null, ended: null, live: false, timer: null };
+    tail: article.querySelector('.work-tail'), steps: 0, failed: 0, running: new Map(), started: null, ended: null, live: false, timer: null,
+    read: new Set(), edited: new Set(), ran: 0, searched: 0, cost: 0 };
   chat.work = work;
   return work;
+}
+// What the steps did, counted: "4 files read · 2 edited · 1 command · 3 searches".
+function workTally(work) {
+  const n = (count, one, many) => count && count + ' ' + (count === 1 ? one : many);
+  return [n(work.read.size, 'file read', 'files read'), n(work.edited.size, 'edited', 'edited'), n(work.ran, 'command', 'commands'), n(work.searched, 'search', 'searches')].filter(Boolean);
+}
+function countStep(work, name, args) {
+  const path = typeof args?.path === 'string' ? args.path : '';
+  if (name === 'read') work.read.add(path);
+  else if (name === 'edit' || name === 'write') work.edited.add(path);
+  else if (name === 'bash') work.ran++;
+  else if (['grep', 'find', 'ls'].includes(name)) work.searched++;
+}
+// What this stretch cost: the replies in it, as Pi reported them.
+function addCost(work, message) {
+  const cost = message?.usage?.cost?.total;
+  if (work && Number.isFinite(cost) && cost > 0) work.cost += cost;
 }
 // Shows the block's top line: live while the chat works, a summary after.
 function workHeader(chat, work) {
   const now = work.live ? Date.now() : work.ended;
   const time = work.started && now ? now - work.started : 0;
   const failed = work.failed ? Object.assign(document.createElement('span'), { className: 'work-failed', textContent: work.failed + ' failed' }) : null;
-  const meta = (...parts) => work.meta.replaceChildren(...parts.filter(Boolean).flatMap((part, i) => i ? [' · ', part] : [part]));
+  const meta = (...parts) => work.meta.replaceChildren(...parts.flat().filter(Boolean).flatMap((part, i) => i ? [' · ', part] : [part]));
+  const tally = workTally(work), cost = work.cost >= 0.005 ? '$' + work.cost.toFixed(2) : null;
   work.el.classList.toggle('live', work.live);
   if (work.live) {
     const current = [...work.running.values()].pop();
     work.title.textContent = current ? (doing[current.name] ?? 'Using ' + current.name) + (current.step.what ? ' ' + current.step.what : '') : 'Thinking';
-    meta(work.steps && 'step ' + work.steps, clock(time), failed);
+    meta(clock(time), cost, failed, tally.length ? tally : work.steps && 'step ' + work.steps); // the tally trims first on a phone
   } else {
     work.title.textContent = 'Worked';
-    meta(work.steps + (work.steps === 1 ? ' step' : ' steps'), time >= 1000 && minutes(time), failed);
+    meta(work.steps + (work.steps === 1 ? ' step' : ' steps'), time >= 1000 && minutes(time), cost, failed);
+    work.el.querySelector('.work-block > summary').title = tally.join(' · ');
   }
   work.el.classList.toggle('has-failed', !!work.failed);
 }
@@ -845,6 +865,7 @@ function workStep(chat, { name, args, id, at }) {
   li.append(details);
   work.list.append(li);
   work.steps++;
+  countStep(work, name, args);
   const entry = { li, pre, stat, name, args, step, work };
   work.running.set(id, entry);
   chat.tools.set(id, entry);
@@ -2451,6 +2472,30 @@ if (matchMedia('(pointer: coarse)').matches) {
     }
   });
 }
+// When a longer run ends (8 seconds or more): a double tap of vibration on a phone, and on the desktop a notification
+// if the window isn't in front or another chat is; a click on it brings you to the chat.
+function finishedPing(chat) {
+  const took = Date.now() - (chat.runStarted ?? Date.now());
+  chat.runStarted = null;
+  if (took < 8000) return;
+  if (matchMedia('(pointer: coarse)').matches) {
+    const native = window.Capacitor?.nativePromise?.('Haptics', 'notification', { type: 'SUCCESS' });
+    if (native) native.catch(() => navigator.vibrate?.([30, 70, 30])); else navigator.vibrate?.([30, 70, 30]);
+    return;
+  }
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  if (document.visibilityState === 'visible' && document.hasFocus() && chat === active) return;
+  const answer = [...chat.el.querySelectorAll('.message.assistant .message-body')].pop()?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  const path = chat.sessionFile;
+  const note = new Notification('Pi finished' + (chat.title ? ' · ' + chat.title.slice(0, 60) : ''), { body: answer.slice(0, 140) || 'Took ' + minutes(took) + '.', tag: path || chat.id });
+  note.onclick = () => {
+    note.close();
+    pi.focusWindow?.().catch(() => {});
+    window.focus();
+    if (chats.get(chat.id) === chat) { if (active !== chat) activate(chat); } // still open here
+    else if (path && active?.sessionFile !== path) document.querySelector('#history button[data-path="' + CSS.escape(path) + '"]')?.click();
+  };
+}
 // A short, light vibration: the Android app's haptics plugin, or the browser's vibration where there is one.
 function buzz() {
   const native = window.Capacitor?.nativePromise?.('Haptics', 'impact', { style: 'LIGHT' });
@@ -2636,10 +2681,11 @@ function onEvent(event) {
         chat.busy = false; controls();
       }
       break;
-    case 'agent_start': chat.busy = true; showWaiting(chat); controls(); refreshHistory(); break;
+    case 'agent_start': chat.busy = true; chat.runStarted = Date.now(); showWaiting(chat); controls(); refreshHistory(); break;
     case 'agent_settled':
       chat.busy = false;
       dropWaiting(chat); endWork(chat);
+      finishedPing(chat);
       argCache.delete('files'); argCache.delete('fork');
       if (chat !== active) {
         if (chat.sessionFile) unread.add(chat.sessionFile);
@@ -2690,6 +2736,8 @@ function onEvent(event) {
       if (chat === active) follow();
       // Text on the way to tool calls is a note among the steps; a reply without them is the answer.
       const onTheWay = Array.isArray(event.message.content) && event.message.content.some(b => b.type === 'toolCall');
+      // Its cost counts towards the block it belongs to: the one its tool calls go into, or the one it ends.
+      addCost(onTheWay ? workBlock(chat) : chat.work, event.message);
       if (onTheWay) {
         if (text.trim()) workNote(chat, chat.partial?.node, text, event.at);
         else chat.partial?.node?.parentElement.remove();
