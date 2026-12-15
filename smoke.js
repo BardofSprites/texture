@@ -136,7 +136,10 @@
   await until(() => !active.opening, 'Fixture chat did not finish opening');
   if (active.el.querySelectorAll('.message.user').length !== 2 || active.el.textContent.split('Fixture reply.').length !== 2) throw Error('Opening the chat showed it twice: ' + active.el.textContent);
   const shown = document.querySelector('#transcript').textContent;
-  if (!shown.includes('List the files') || !shown.includes('Tool · bash') || !shown.includes('Finished')) throw Error('Saved chat was not fully shown: ' + shown);
+  if (!shown.includes('List the files') || !shown.includes('Worked') || !shown.includes('1 step') || !shown.includes('Ran ')) throw Error('Saved chat was not fully shown: ' + shown);
+  // Its tool call folds into one closed "Worked" block, which holds the step; no step is left running.
+  const block = active.el.querySelector('.message.work');
+  if (!block || block.querySelector('.work-block').open || block.classList.contains('live') || block.querySelector('.work-step.running')) throw Error('The tool call did not fold into a finished block: ' + block?.outerHTML);
   await until(() => document.querySelector('#history .active')?.textContent.includes('Fixture chat'), 'Opened chat is not highlighted in history');
   if (document.querySelector('#chat-title').textContent !== 'Fixture chat' || !document.title.startsWith('Fixture chat')) throw Error('Top bar does not name the chat: ' + document.querySelector('#chat-title').textContent);
   // Rename it from the top bar: Escape keeps the name, Enter saves the new one.

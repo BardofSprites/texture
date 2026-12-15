@@ -728,7 +728,205 @@ for (const input of [$('device-url'), $('device-key')]) input.addEventListener('
 });
 loadDevices();
 
+// Work: the steps Pi takes between your message and its answer (tool calls, and what it says between them) fold into
+// one block per stretch of work. While Pi works its top line is live (the step running, the count, the time) with the
+// running command's last lines under it; after, it reads "Worked · 14 steps · 2m 10s" and opens into one line a step.
+const stepIcons = {
+  read: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg>',
+  bash: '<svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5M12 18h7"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"/></svg>',
+  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+  list: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  tool: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L4 16.7V20h3.3l5.3-5.3a4 4 0 0 0 5.1-5.4l-2.4 2.4-2.6-.7-.7-2.6z"/></svg>',
+  note: '<svg viewBox="0 0 24 24"><path d="M5 5h14v10H9l-4 4z"/></svg>',
+};
+const minutes = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
+const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+// A path as you'd say it: relative to the open folder when it's inside.
+function shortPath(path) {
+  if (typeof path !== 'string') return '';
+  const folder = $('cwd').title;
+  if (folder && (path === folder || path === folder + '/' || path === '.')) return '';
+  return folder && path.startsWith(folder + '/') ? path.slice(folder.length + 1) : path;
+}
+const oneLine = (text, max = 90) => { const line = String(text ?? '').trim().split('\n')[0]; return line.length > max ? line.slice(0, max - 1) + '…' : line; };
+// What a step did, in a few words: { icon, verb, what (shown as code), extra }.
+function describeStep(name, args = {}) {
+  args ??= {};
+  switch (name) {
+    case 'read': {
+      const range = args.offset || args.limit ? ' · lines ' + (args.offset ?? 1) + (args.limit ? '–' + ((args.offset ?? 1) + args.limit - 1) : '+') : '';
+      return { icon: 'read', verb: 'Read', what: shortPath(args.path), extra: range };
+    }
+    case 'bash': return { icon: 'bash', verb: 'Ran', what: oneLine(args.command) };
+    case 'edit': return { icon: 'edit', verb: 'Edited', what: shortPath(args.path) };
+    case 'write': return { icon: 'edit', verb: 'Wrote', what: shortPath(args.path), extra: typeof args.content === 'string' ? ' · ' + args.content.split('\n').length + ' lines' : '' };
+    case 'grep': return { icon: 'search', verb: 'Searched for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
+    case 'find': return { icon: 'search', verb: 'Looked for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
+    case 'ls': return { icon: 'list', verb: 'Listed', what: shortPath(args.path) || '.' };
+    default: {
+      const first = Object.values(args).find(v => typeof v === 'string');
+      return { icon: 'tool', verb: name, what: first ? oneLine(first, 60) : '' };
+    }
+  }
+}
+// What's running now, for the live line: "Running npm test", "Reading renderer.js".
+const doing = { read: 'Reading', bash: 'Running', edit: 'Editing', write: 'Writing', grep: 'Searching for', find: 'Looking for', ls: 'Listing' };
+
+function workBlock(chat) {
+  if (chat.work) return chat.work;
+  dropWaiting(chat);
+  if (chat === active) { follow(); $('welcome').hidden = true; }
+  const article = document.createElement('article');
+  article.className = 'message work';
+  article.innerHTML = '<details class="work-block"><summary><span class="work-spin"></span><span class="work-title"></span><span class="work-meta"></span></summary><ol class="work-steps"></ol></details><pre class="work-tail" hidden></pre>';
+  chat.el.append(article);
+  const work = { el: article, title: article.querySelector('.work-title'), meta: article.querySelector('.work-meta'), list: article.querySelector('.work-steps'),
+    tail: article.querySelector('.work-tail'), steps: 0, failed: 0, running: new Map(), started: null, ended: null, live: false, timer: null };
+  chat.work = work;
+  return work;
+}
+// Shows the block's top line: live while the chat works, a summary after.
+function workHeader(chat, work) {
+  const now = work.live ? Date.now() : work.ended;
+  const time = work.started && now ? now - work.started : 0;
+  const failed = work.failed ? Object.assign(document.createElement('span'), { className: 'work-failed', textContent: work.failed + ' failed' }) : null;
+  const meta = (...parts) => work.meta.replaceChildren(...parts.filter(Boolean).flatMap((part, i) => i ? [' · ', part] : [part]));
+  work.el.classList.toggle('live', work.live);
+  if (work.live) {
+    const current = [...work.running.values()].pop();
+    work.title.textContent = current ? (doing[current.name] ?? 'Using ' + current.name) + (current.step.what ? ' ' + current.step.what : '') : 'Thinking';
+    meta(work.steps && 'step ' + work.steps, clock(time), failed);
+  } else {
+    work.title.textContent = 'Worked';
+    meta(work.steps + (work.steps === 1 ? ' step' : ' steps'), time >= 1000 && minutes(time), failed);
+  }
+  work.el.classList.toggle('has-failed', !!work.failed);
+}
+// at: when a replayed step happened; live events have none, and make the block live while the chat works.
+function startWork(chat, work, at) {
+  work.started ??= at || Date.now();
+  if (at == null && chat.busy) liveWork(chat, work);
+}
+function liveWork(chat, work) {
+  if (work.live) return;
+  work.live = true;
+  work.timer = setInterval(() => { if (!work.el.isConnected || !work.live) { clearInterval(work.timer); return; } workHeader(chat, work); }, 1000);
+  workHeader(chat, work);
+}
+// The stretch of work is over (an answer, your next message, or Pi stopping): its line becomes the summary.
+function endWork(chat, at) {
+  const work = chat.work;
+  if (!work) return;
+  work.live = false; clearInterval(work.timer);
+  work.ended = at || work.ended || Date.now();
+  work.tail.hidden = true; work.tail.textContent = '';
+  workHeader(chat, work);
+  chat.work = null;
+}
+function workStep(chat, { name, args, id, at }) {
+  const work = workBlock(chat);
+  startWork(chat, work, at);
+  const step = describeStep(name, args);
+  const li = document.createElement('li');
+  li.className = 'work-step running';
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.innerHTML = '<span class="step-icon">' + stepIcons[step.icon] + '</span>';
+  const label = document.createElement('span'); label.className = 'step-text';
+  label.append(step.verb + (step.what ? ' ' : ''));
+  if (step.what) label.append(Object.assign(document.createElement('code'), { textContent: step.what }));
+  if (step.extra) label.append(step.extra);
+  const stat = document.createElement('span'); stat.className = 'step-stat';
+  summary.append(label, stat);
+  const pre = document.createElement('pre'); pre.className = 'step-detail';
+  pre.textContent = name === 'bash' ? '$ ' + (args?.command ?? '') : name === 'edit' ? '' : JSON.stringify(args, null, 2) ?? '';
+  details.append(summary, pre);
+  li.append(details);
+  work.list.append(li);
+  work.steps++;
+  const entry = { li, pre, stat, name, args, step, work };
+  work.running.set(id, entry);
+  chat.tools.set(id, entry);
+  if (chat === active) follow();
+  workHeader(chat, work);
+}
+function workUpdate(chat, id, partial) {
+  const entry = chat.tools.get(id);
+  if (!entry || !entry.work.live) return;
+  const text = textOf(partial?.content);
+  const lines = text.replace(/\s+$/, '').split('\n').filter(l => l.trim()).slice(-3);
+  entry.work.tail.hidden = !lines.length;
+  entry.work.tail.textContent = lines.map(l => l.length > 200 ? l.slice(0, 200) + '…' : l).join('\n');
+  if (chat === active) follow();
+}
+// An edit's diff from Pi ("+12 new", "-12 old", " 12 same"), as coloured lines.
+function diffView(diff) {
+  const box = document.createElement('div'); box.className = 'step-diff';
+  let added = 0, removed = 0;
+  for (const line of diff.split('\n')) {
+    const row = document.createElement('div');
+    const sign = line[0];
+    row.className = sign === '+' ? 'add' : sign === '-' ? 'del' : 'same';
+    if (sign === '+') added++; else if (sign === '-') removed++;
+    row.textContent = line;
+    box.append(row);
+  }
+  return { box, added, removed };
+}
+function workStepEnd(chat, id, result, isError, at) {
+  const entry = chat.tools.get(id);
+  if (!entry) return;
+  chat.tools.delete(id);
+  const { li, pre, stat, name, work } = entry;
+  work.running.delete(id);
+  li.classList.remove('running');
+  if (isError) { li.classList.add('failed'); work.failed++; stat.textContent = 'failed'; }
+  const output = textOf(result?.content);
+  if (name === 'edit' && typeof result?.details?.diff === 'string' && !isError) {
+    const { box, added, removed } = diffView(result.details.diff);
+    pre.replaceWith(box);
+    stat.textContent = '+' + added + ' −' + removed;
+  } else {
+    if (output) pre.textContent += (pre.textContent ? '\n\n' : '') + output;
+    if (pre.textContent.length < 200_000) linkify(pre);
+  }
+  if (!work.running.size) { work.tail.hidden = true; work.tail.textContent = ''; }
+  if (at) work.ended = at;
+  workHeader(chat, work);
+}
+// Something Pi said on its way (a reply that goes on to call tools) joins the steps as a note.
+function workNote(chat, node, text, at) {
+  const work = workBlock(chat);
+  startWork(chat, work, at);
+  const li = document.createElement('li');
+  li.className = 'work-note';
+  li.innerHTML = '<span class="step-icon">' + stepIcons.note + '</span>';
+  const body = document.createElement('div'); body.className = 'note-body message-body';
+  if (node) { body.append(...node.childNodes); node.parentElement.remove(); } else { rich(body, text); linkify(body); }
+  li.append(body);
+  work.list.append(li);
+  workHeader(chat, work);
+}
+// Before anything shows, a quiet "Thinking · 0:04" line at the end of the chat.
+function showWaiting(chat) {
+  if (chat.waiting || chat.work) return;
+  const line = document.createElement('div');
+  line.className = 'work-waiting';
+  line.innerHTML = '<span class="work-spin"></span><span>Thinking</span><span class="work-meta"></span>';
+  const meta = line.querySelector('.work-meta'), from = Date.now();
+  chat.el.append(line);
+  chat.waiting = { line, timer: setInterval(() => { if (!line.isConnected) return dropWaiting(chat); meta.textContent = clock(Date.now() - from); }, 1000) };
+  if (chat === active) follow();
+}
+function dropWaiting(chat) {
+  if (!chat.waiting) return;
+  clearInterval(chat.waiting.timer); chat.waiting.line.remove(); chat.waiting = null;
+}
+
 function clear(chat = active) {
+  dropWaiting(chat);
+  if (chat.work) { clearInterval(chat.work.timer); chat.work = null; }
   chat.el.replaceChildren();
   if (chat === active) $('welcome').hidden = false;
   chat.partial = null;
@@ -1116,19 +1314,22 @@ function renderMessages(chat, messages) {
   chat.preview = null;
   clear(chat);
   const replay = event => onEvent({ ...event, chatId: chat.id });
+  // at: when it happened, so a replayed block's time is the real one.
   for (const message of messages) {
+    const at = message.timestamp ?? 0;
     if (message.role === 'user' || message.role === 'assistant') {
-      replay({ type: 'message_start', message });
-      replay({ type: 'message_end', message });
+      replay({ type: 'message_start', message, at });
+      replay({ type: 'message_end', message, at });
     }
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       for (const block of message.content) {
-        if (block.type === 'toolCall') replay({ type: 'tool_execution_start', toolCallId: block.id, toolName: block.name, args: block.arguments });
+        if (block.type === 'toolCall') replay({ type: 'tool_execution_start', toolCallId: block.id, toolName: block.name, args: block.arguments, at });
       }
     }
-    if (message.role === 'toolResult') replay({ type: 'tool_execution_end', toolCallId: message.toolCallId, result: { content: message.content }, isError: message.isError });
+    if (message.role === 'toolResult') replay({ type: 'tool_execution_end', toolCallId: message.toolCallId, result: { content: message.content, details: message.details }, isError: message.isError, at });
   }
-  chat.tools.clear();
+  // A chat still working keeps its last block live (its steps so far are in); otherwise it's done.
+  if (chat.busy && chat.work) liveWork(chat, chat.work); else { endWork(chat); chat.tools.clear(); }
   if (chat === active) { renderForks(); pinned = true; scroll.scrollTop = scroll.scrollHeight; }
 }
 // Reads the session a chat's Pi now has open, so the footer and history follow it.
@@ -2435,9 +2636,10 @@ function onEvent(event) {
         chat.busy = false; controls();
       }
       break;
-    case 'agent_start': chat.busy = true; controls(); refreshHistory(); break;
+    case 'agent_start': chat.busy = true; showWaiting(chat); controls(); refreshHistory(); break;
     case 'agent_settled':
       chat.busy = false;
+      dropWaiting(chat); endWork(chat);
       argCache.delete('files'); argCache.delete('fork');
       if (chat !== active) {
         if (chat.sessionFile) unread.add(chat.sessionFile);
@@ -2447,7 +2649,10 @@ function onEvent(event) {
       break;
     case 'message_start':
       if (event.message.role === 'user') {
+        endWork(chat, event.at);
+        const waiting = chat.waiting?.line; // stays after your message
         const body = item('You', 'user', chat);
+        if (waiting) chat.el.append(waiting);
         body.textContent = textOf(event.message.content);
         linkify(body);
         messageActions(body.parentElement, body.textContent, 'Start a new chat from here, with this message to edit');
@@ -2473,7 +2678,7 @@ function onEvent(event) {
       const delta = event.assistantMessageEvent;
       if (delta.type !== 'text_delta' && delta.type !== 'text_end') break;
       const partial = chat.partial ??= { blocks: [], node: null };
-      partial.node ??= item('Pi', 'assistant', chat);
+      if (!partial.node) { dropWaiting(chat); partial.node = item('Pi', 'assistant', chat); }
       if (chat === active) follow();
       partial.blocks[delta.contentIndex] = delta.type === 'text_end' ? delta.content : (partial.blocks[delta.contentIndex] ?? '') + delta.delta;
       partial.node.textContent = partial.blocks.filter(Boolean).join('\n\n');
@@ -2483,6 +2688,16 @@ function onEvent(event) {
       if (event.message.role !== 'assistant') break;
       const text = textOf(event.message.content);
       if (chat === active) follow();
+      // Text on the way to tool calls is a note among the steps; a reply without them is the answer.
+      const onTheWay = Array.isArray(event.message.content) && event.message.content.some(b => b.type === 'toolCall');
+      if (onTheWay) {
+        if (text.trim()) workNote(chat, chat.partial?.node, text, event.at);
+        else chat.partial?.node?.parentElement.remove();
+        chat.partial = null;
+        if (event.message.errorMessage && event.message.stopReason !== 'aborted') error(event.message.errorMessage, chat);
+        break;
+      }
+      if (text.trim() || event.message.errorMessage) endWork(chat, event.at);
       const node = chat.partial?.node ?? (text ? item('Pi', 'assistant', chat) : null);
       if (text) rich(node, text);
       for (const embed of node?.querySelectorAll('html-render:not([data-loaded])') ?? []) {
@@ -2497,27 +2712,12 @@ function onEvent(event) {
       if (event.message.errorMessage && event.message.stopReason !== 'aborted') error(event.message.errorMessage, chat);
       break;
     }
-    case 'tool_execution_start': {
-      const body = item('Tool · ' + event.toolName, 'tool', chat);
-      const details = document.createElement('details');
-      const summary = document.createElement('summary');
-      const pre = document.createElement('pre');
-      summary.textContent = 'Running…';
-      pre.textContent = JSON.stringify(event.args, null, 2) ?? '';
-      details.append(summary, pre); body.append(details);
-      chat.tools.set(event.toolCallId, { summary, pre });
+    case 'tool_execution_start':
+      if (event.parentToolCallId) break; // a tool's own nested calls
+      workStep(chat, { name: event.toolName, args: event.args, id: event.toolCallId, at: event.at });
       break;
-    }
-    case 'tool_execution_end': {
-      const tool = chat.tools.get(event.toolCallId);
-      if (!tool) break;
-      tool.summary.textContent = event.isError ? 'Failed · view details' : 'Finished · view details';
-      const result = textOf(event.result?.content);
-      if (result) tool.pre.textContent += '\n\n' + result;
-      if (tool.pre.textContent.length < 200_000) linkify(tool.pre);
-      chat.tools.delete(event.toolCallId);
-      break;
-    }
+    case 'tool_execution_update': workUpdate(chat, event.toolCallId, event.partialResult); break;
+    case 'tool_execution_end': workStepEnd(chat, event.toolCallId, event.result, event.isError, event.at); break;
     case 'extension_error': error(event.error, chat); break;
     case 'extension_ui_request':
       if (['select', 'confirm', 'input', 'editor'].includes(event.method)) {

@@ -130,6 +130,47 @@ body.side-open .bar { app-region: no-drag; } /* the narrow window's drawer and i
 summary { cursor: pointer; color: var(--muted); }
 summary:hover { color: var(--text); }
 
+/* Work: a stretch of tool calls folded into one line (see workBlock). Live while Pi works, a summary after. */
+.message.work { margin: -10px 0 22px; font-size: 14px; color: var(--muted); }
+.work-block > summary, .work-waiting { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; padding: 4px 10px 4px 8px; margin-left: -8px; border-radius: 8px; list-style: none; }
+.work-block > summary::-webkit-details-marker { display: none; }
+.work-block > summary:hover { background: var(--line); }
+.work-block > summary::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 2px 2px 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; opacity: .7; }
+.work-block[open] > summary::after { transform: rotate(45deg); margin-bottom: 4px; }
+.work-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work.live .work-title { color: var(--text); }
+.work-meta { flex: none; font-variant-numeric: tabular-nums; opacity: .8; }
+.work-failed { color: #e5806b; }
+.work-spin { display: none; flex: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: work-spin .8s linear infinite; }
+.work.live .work-spin, .work-waiting .work-spin { display: block; }
+@keyframes work-spin { to { transform: rotate(360deg); } }
+@keyframes work-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .work-spin { animation: work-pulse 1.6s ease-in-out infinite; } }
+.work-waiting { margin: 0 0 22px -8px; }
+.work-steps { list-style: none; margin: 4px 0 4px 6px; padding: 0 0 0 12px; border-left: 1px solid var(--line); }
+.work-step summary { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 3px 8px; border-radius: 6px; list-style: none; }
+.work-step summary::-webkit-details-marker { display: none; }
+.work-step summary:hover { background: var(--line); }
+.step-icon { display: grid; place-items: center; flex: none; width: 16px; }
+.step-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.step-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.step-text code { background: none; padding: 0; font-size: 12.5px; color: var(--text); opacity: .85; }
+.step-stat { flex: none; margin-left: auto; padding-left: 8px; font-size: 12px; font-variant-numeric: tabular-nums; opacity: .8; }
+.work-step.running .step-icon { color: var(--accent); animation: work-pulse 1.2s ease-in-out infinite; }
+.work-step.failed .step-icon, .work-step.failed .step-stat { color: #e5806b; opacity: 1; }
+.step-detail, .step-diff { max-height: 340px; overflow: auto; margin: 2px 0 8px 8px; padding: 8px 10px; font: 12px/1.5 ui-monospace, monospace; border-radius: 8px; background: #121110; }
+.step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-diff { white-space: pre; }
+.step-diff .add { color: #8fcf9a; background: rgb(76 175 106 / 12%); }
+.step-diff .del { color: #ee9a88; background: rgb(229 128 107 / 12%); }
+.step-diff div { min-width: max-content; padding: 0 4px; }
+.work-note { display: flex; gap: 8px; padding: 4px 8px; }
+.work-note .step-icon { padding-top: 2px; }
+.note-body { min-width: 0; flex: 1; font-size: 14px; color: color-mix(in srgb, var(--text) 80%, var(--muted)); }
+.note-body p { margin: 0 0 6px; }
+.note-body > :last-child { margin-bottom: 0; }
+.work-tail { margin: 2px 0 0 14px; padding: 6px 10px; max-width: calc(100% - 14px); font: 12px/1.5 ui-monospace, monospace; color: var(--muted); background: #121110; border-radius: 8px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+
 #quote { position: fixed; z-index: 20; padding: 4px 10px; font-size: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 14px #0007; }
 #quote:hover { border-color: var(--accent); }
 
