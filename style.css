@@ -48,7 +48,10 @@ body.side-resizing iframe { pointer-events: none; }
 .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; font-size: 15px; }
 .nav-item:hover:not(:disabled), .side-item:hover:not(:disabled) { background: var(--panel); }
 .icon { width: 18px; text-align: center; color: var(--muted); }
-.side-group { margin-top: 22px; flex: 1; min-height: 0; overflow: auto; }
+.side-group { margin-top: 22px; margin-right: -6px; flex: 1; min-height: 0; overflow: auto; }
+/* The chat list's scrollbar is thin and sits in the sidebar's edge padding, close to the rows. */
+.side-group::-webkit-scrollbar { width: 8px; }
+.side-group::-webkit-scrollbar-thumb { border-width: 2px; }
 .history-folder { padding: 0; }
 /* Room above a folder only after an open folder's chats; folded ones sit close together. */
 .history > li:not(.history-folder) + .history-folder { margin-top: 12px; }
