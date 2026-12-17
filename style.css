@@ -126,7 +126,7 @@ body.side-open .bar { app-region: no-drag; } /* the narrow window's drawer and i
 .edit-icon { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 @media (hover: hover) { .title-button:hover .edit-icon { stroke: var(--text); } }
 .title-input { flex: 1; min-width: 0; margin-left: -8px; padding: 3px 7px; font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--accent); border-radius: 8px; outline: none; }
-#scroll { flex: 1; min-height: 0; overflow: auto; }
+#scroll { flex: 1; min-height: 0; overflow: hidden auto; } /* never sideways: wide things scroll in boxes of their own */
 .column { width: min(100% - 32px, 780px); margin-inline: auto; }
 #welcome { padding: clamp(40px, 18vh, 160px) 0 20px; text-align: center; }
 #welcome h1 { margin: 0; font: 400 34px/1.2 Georgia, serif; }
@@ -147,6 +147,8 @@ body.side-open .bar { app-region: no-drag; } /* the narrow window's drawer and i
 .message-actions:focus-within { opacity: 1; }
 @media (hover: hover) { .message.user:hover .message-actions, .message.assistant:hover .message-actions { opacity: 1; } }
 .message-actions button { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--muted); background: none; border-color: transparent; }
+.message-actions .fork-button.armed { width: auto; padding: 0 10px; display: flex; gap: 6px; color: var(--accent); border-color: var(--accent); }
+.fork-again { font-size: 13px; }
 .message-actions svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .message-actions .copy-button[data-state="copied"] { color: var(--accent); }
 @media (hover: hover) { .message-actions button:hover { color: var(--text); border-color: var(--line); background: var(--panel); } }
@@ -228,7 +230,11 @@ details.notice-group[open] summary { margin-bottom: 6px; }
 .notice-list > div + div { border-top: 1px solid var(--line); padding-top: 6px; }
 
 /* Composer */
-footer { padding: 8px 0 10px; }
+footer { position: relative; padding: 8px 0 10px; }
+.to-bottom { position: absolute; z-index: 5; top: -46px; left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--panel); color: var(--text); box-shadow: 0 4px 14px #0006; }
+.to-bottom[hidden] { display: none; }
+.to-bottom svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+@media (hover: hover) { .to-bottom:hover { border-color: var(--muted); } }
 /* A chat of a project another device has: read here, continued there, or moved here first. */
 .owner-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; color: var(--muted); }
 .owner-bar > span { flex: 1; min-width: 0; }
@@ -340,6 +346,7 @@ blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-lef
 .table-scroll > table { border-collapse: collapse; margin: 0; }
 td, th { padding: 5px 10px; border: 1px solid var(--line); overflow-wrap: normal; word-break: normal; white-space: nowrap; text-align: start; vertical-align: top; }
 td.prose, th.prose { white-space: normal; min-width: 14em; }
+.message :is(p, li):has(.katex) { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; } /* a too-wide formula scrolls in its line */
 .katex-display { overflow-x: auto; overflow-y: hidden; padding-block: 5px; overscroll-behavior-x: contain; }
 dialog { color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; width: min(470px, calc(100% - 32px)); }
 dialog::backdrop { background: #0008; }

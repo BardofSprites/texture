@@ -160,11 +160,16 @@ marked.use({
   extensions: [...markupExtensions, {
     name: 'latex', level: 'inline',
     start: source => source.search(/\$|\\[([]/),
+    // Inline $…$ follows Pandoc's rule, so prices are not math: the opening $ has no space after it, and the closing
+    // one has no space before it and no digit after ("$3.5B now, $3.5B later" stays text). It is passed on as \(…\),
+    // the only inline form the math renderer looks for, so a lone $ is never picked up later.
     tokenizer(source) {
-      const match = /^(?:\$\$[\s\S]+?\$\$|\$(?!\$)[^\n$]+?\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/.exec(source);
+      const inline = /^\$(?=[^\s$])((?:\\[\s\S]|[^\n$\\])*?)(?<=[^\s\\])\$(?!\d)/.exec(source);
+      if (inline) return { type: 'latex', raw: inline[0], tex: '\\(' + inline[1] + '\\)' };
+      const match = /^(?:\$\$[\s\S]+?\$\$|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\])/.exec(source);
       if (match) return { type: 'latex', raw: match[0] };
     },
-    renderer: token => escapeHTML(token.raw),
+    renderer: token => escapeHTML(token.tex ?? token.raw),
   }],
   renderer: {
     code: token => {
@@ -188,7 +193,7 @@ function rich(node, text) {
   }
   renderMathInElement(node, {
     delimiters: [
-      { left: '$$', right: '$$', display: true }, { left: '$', right: '$', display: false },
+      { left: '$$', right: '$$', display: true }, // inline $…$ arrives as \(…\): see the latex extension
       { left: '\\[', right: '\\]', display: true }, { left: '\\(', right: '\\)', display: false },
     ],
     trust: false, throwOnError: false,
@@ -325,12 +330,20 @@ transcripts.addEventListener('click', event => {
 // Stay at the bottom while the user is there, including when content already shown grows (an HTML render fitting
 // its height, a tool result opening); scrolling up stops following until they scroll back down.
 let pinned = true;
-scroll.addEventListener('scroll', () => { pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140; });
+scroll.addEventListener('scroll', () => { pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140; showToBottom(); });
+// Scrolled well up from the latest message, a round button over the message box jumps back down to it.
+function showToBottom() { $('to-bottom').hidden = scroll.hidden || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 400; }
+$('to-bottom').addEventListener('mousedown', keepKeyboard);
+$('to-bottom').onclick = () => {
+  pinned = true;
+  scroll.scrollTo({ top: scroll.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+};
+addEventListener('resize', showToBottom);
 function follow() {
   if (scrollFrame || !pinned) return;
   scrollFrame = requestAnimationFrame(() => { scrollFrame = null; scroll.scrollTop = scroll.scrollHeight; });
 }
-new ResizeObserver(follow).observe(transcripts);
+new ResizeObserver(() => { follow(); showToBottom(); }).observe(transcripts);
 // And when the chat gets shorter (the keyboard opening on a phone, a smaller window): the bottom stays in view
 // rather than the top.
 new ResizeObserver(follow).observe(scroll);
@@ -1064,16 +1077,18 @@ $('status').addEventListener('mouseleave', () => { if (!touchScreen.matches) hid
 $('status').addEventListener('blur', () => { if (!touchScreen.matches) hideSessionCard(); });
 $('session-card').addEventListener('mouseenter', keepSessionCard);
 $('session-card').addEventListener('mouseleave', () => { if (!touchScreen.matches) hideSessionCardSoon(); });
-$('status').addEventListener('mousedown', event => { if (touchScreen.matches) event.preventDefault(); });
-// Android can still take focus from the message box on the tap, which puts the keyboard away: give it straight back.
-let typingOnTap = false;
-$('status').addEventListener('pointerdown', () => { typingOnTap = document.activeElement === prompt; });
-$('status').addEventListener('click', () => {
-  if (!touchScreen.matches) return;
-  if ($('session-card').hidden) showSessionCard(); else hideSessionCard();
-  if (typingOnTap && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
-  typingOnTap = false;
-});
+// Taps on the cost and on its card leave the keyboard up. Android can still take focus from the message box on the
+// tap, which puts the keyboard away, so if it did, the message box gets it straight back.
+for (const el of [$('status'), $('session-card')]) {
+  let typing = false;
+  el.addEventListener('pointerdown', () => { typing = touchScreen.matches && document.activeElement === prompt; });
+  el.addEventListener('mousedown', keepKeyboard);
+  el.addEventListener('click', () => {
+    if (typing && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
+    typing = false;
+  });
+}
+$('status').addEventListener('click', () => { if (touchScreen.matches) { if ($('session-card').hidden) showSessionCard(); else hideSessionCard(); } });
 document.addEventListener('mousedown', event => {
   if (!touchScreen.matches || $('session-card').hidden || event.target.closest('#status, #session-card')) return;
   hideSessionCard(); keepKeyboard(event);
@@ -1334,6 +1349,7 @@ function activate(chat) {
   argCache.delete('thinking'); argCache.delete('fork'); hideMenu();
   pinned = chat.pinned;
   scroll.scrollTop = chat.pinned ? scroll.scrollHeight : chat.scrollTop;
+  showToBottom();
   for (const other of [...chats.values()]) if (other !== chat && !other.busy) closeChat(other);
   controls();
   if (chat.ready) focusPrompt();
@@ -1815,9 +1831,26 @@ function messageActions(article, text, forkTitle) {
   actions.append(button('copy-button', 'Copy message', icons.copy), button('fork-button', forkTitle, icons.fork));
   article.append(actions);
 }
+// On a touch screen branching takes two taps, as a phone makes it easy to hit by accident: the first arms the button
+// ("Tap again") for a few seconds, and only a second tap then branches.
+function armFork(fork) {
+  for (const other of transcripts.querySelectorAll('.fork-button.armed')) disarmFork(other);
+  fork.classList.add('armed');
+  fork.append(Object.assign(document.createElement('span'), { className: 'fork-again', textContent: 'Tap again' }));
+  fork.disarmTimer = setTimeout(() => disarmFork(fork), 3000);
+}
+function disarmFork(fork) {
+  clearTimeout(fork.disarmTimer);
+  fork.classList.remove('armed');
+  fork.querySelector('.fork-again')?.remove();
+}
 transcripts.addEventListener('click', async event => {
   const fork = event.target.closest('.fork-button');
-  if (fork && active) return forkFromMessage(active, fork.closest('.message'));
+  if (fork && active) {
+    if (touchScreen.matches && !fork.classList.contains('armed')) return armFork(fork);
+    disarmFork(fork);
+    return forkFromMessage(active, fork.closest('.message'));
+  }
   const copy = event.target.closest('.copy-button');
   if (!copy) return;
   const show = (icon, title, state) => { copy.innerHTML = icon; copy.title = title; copy.setAttribute('aria-label', title); copy.dataset.state = state; };
@@ -2520,13 +2553,20 @@ $('side-backdrop').onclick = () => setDrawer(false);
   const ignore = target => target.closest('textarea, input, select, .picker, .device-menu, #command-menu, dialog');
   // Whether the touch is on something that can still scroll left (so a swipe right should scroll it, not the drawer).
   const scrolledSideways = target => { for (let el = target; el && el !== document.body; el = el.parentElement) if (el.scrollLeft > 0) return true; return false; };
+  // Whether the touch is on something inside the chat that scrolls up and down itself (a long code block, a tool's
+  // output): a swipe up there scrolls it, and must not bring up the keyboard.
+  const scrollsItself = target => {
+    for (let el = target; el && el !== scroll; el = el.parentElement)
+      if (el.scrollHeight > el.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+    return false;
+  };
   // target: the element touched (an embed's frame for its touches). scrolled: whether that can still scroll left.
   const start = (x, y, t, target, scrolled) => {
     drag = null;
     if (!narrow.matches || ignore(target) || document.querySelector('dialog[open]')) return;
     drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: t, speed: 0, scrolled,
       // Up only counts at the bottom of the chat; anywhere else a swipe up scrolls the chat.
-      up: !document.body.classList.contains('side-open') && !!target.closest('#scroll') && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
+      up: !document.body.classList.contains('side-open') && !!target.closest('#scroll') && !scrollsItself(target) && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
   };
   // Returns true when the drawer took the move, so the page should not scroll.
   const move = (x, y, t) => {
