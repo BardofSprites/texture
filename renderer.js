@@ -442,7 +442,8 @@ let handoffText = null; // a chat moving between devices: see Devices below
 function controls() {
   const chat = active ?? {};
   const held = active && heldElsewhere(active);
-  prompt.disabled = !chat.ready || chat.opening || !!held;
+  // You can write while the chat connects or opens; the send button (and Enter) waits until it is ready.
+  prompt.disabled = !active || !!held;
   prompt.placeholder = held ? 'Read only' : 'Ask Pi… or type / for commands';
   renderOwnerBar(held);
   // While Pi works, the send button is the stop button.
