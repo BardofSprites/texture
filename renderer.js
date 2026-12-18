@@ -2708,8 +2708,14 @@ $('side-backdrop').onclick = () => setDrawer(false);
     return true;
   };
   const release = lifted => {
-    // Android brings the keyboard up only for a new focus, so a box that had focus without it lets go first.
-    if (drag?.keyboard && lifted) { if (document.activeElement === prompt) prompt.blur(); prompt.focus(); }
+    // Android brings the keyboard up only for a new focus, so a box that had focus without it lets go first. In the
+    // Android app, right after launch that still shows only a cursor (the WebView hasn't had Android's input focus
+    // yet), so the app is asked for the keyboard too (KeyboardPlugin.java).
+    if (drag?.keyboard && lifted) {
+      if (document.activeElement === prompt) prompt.blur();
+      prompt.focus();
+      window.Capacitor?.nativePromise?.('TextureKeyboard', 'show')?.catch(() => {});
+    }
     if (!drag?.moving) { drag = null; return; }
     const flick = Math.abs(drag.speed) > 0.15 ? drag.speed > 0 : null;
     const pulled = drag.open ? -drag.offset : drag.width + drag.offset; // how far the finger moved the drawer
