@@ -279,8 +279,8 @@ async function linkify(root) {
     }
   }
 }
-// Reply: selecting text in the chat in front shows a Reply button (or press Ctrl/Cmd+Shift+Q; in the Android app it is
-// an item in the system's own selection menu instead). The text shows above the message box, and goes out as a
+// Reply: selecting text in the chat in front shows a Reply button in a browser (or press Ctrl/Cmd+Shift+Q). In the
+// desktop app it is in the right-click menu instead, and in the Android app in the system's own selection menu. The text shows above the message box, and goes out as a
 // Markdown quote before what you write.
 const quoteButton = $('quote');
 function chatSelection() {
@@ -337,8 +337,11 @@ keepsKeyboard($('reply-drop'));
 const withReplies = text => replies.map(reply => reply.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n') + '\n\n').join('') + text;
 // The Android app's selection menu calls this; it says whether there was chat text to reply to.
 window.textureReply = () => quoteSelection();
-// And this, once it has put Reply in that menu: from then on the page's own button stays away.
-let nativeSelectionMenu = false;
+// The desktop app's right-click menu asks this before it offers Reply.
+window.textureCanReply = () => !!chatSelection()?.text && !prompt.disabled;
+// And this, once it has put Reply in that menu: from then on the page's own button stays away. The desktop app has
+// Reply in its right-click menu, so it never shows the button; the web and phone pages keep it.
+let nativeSelectionMenu = !pi.remote;
 window.textureNativeReply = () => { nativeSelectionMenu = true; quoteButton.hidden = true; };
 document.addEventListener('selectionchange', () => requestAnimationFrame(placeQuoteButton));
 scroll.addEventListener('scroll', () => { if (!quoteButton.hidden) placeQuoteButton(); });

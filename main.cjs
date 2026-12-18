@@ -105,9 +105,10 @@ handle('attachPaths', paths => {
   if (!Array.isArray(paths) || paths.length > 100 || !paths.every(p => typeof p === 'string' && isAbsolute(p))) throw Error('Invalid paths');
   return Promise.all(paths.map(path => attachment(path, client.workspace)));
 });
-// Right-click in a window: the usual edit menu (Electron shows none by default), with spelling fixes in fields.
+// Right-click in a window: the usual edit menu (Electron shows none by default), with spelling fixes in fields. Text
+// selected in the chat gets Reply first (textureReply in renderer.js).
 function editMenu(contents) {
-  contents.on('context-menu', (_event, params) => {
+  contents.on('context-menu', async (_event, params) => {
     const { editFlags: can, isEditable, selectionText, misspelledWord, dictionarySuggestions } = params;
     const items = [];
     if (isEditable && misspelledWord) {
@@ -115,7 +116,12 @@ function editMenu(contents) {
       items.push({ label: 'Add to dictionary', click: () => contents.session.addWordToSpellCheckerDictionary(misspelledWord) }, { type: 'separator' });
     }
     if (isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { type: 'separator' }, { role: 'selectAll', enabled: can.canSelectAll });
-    else if (selectionText.trim()) items.push({ role: 'copy', enabled: can.canCopy });
+    else if (selectionText.trim()) {
+      const canReply = await contents.executeJavaScript('window.textureCanReply ? window.textureCanReply() : false').catch(() => false);
+      if (canReply === true) items.push({ label: 'Reply', accelerator: 'CmdOrCtrl+Shift+Q', registerAccelerator: false, click: () => contents.executeJavaScript('window.textureReply && window.textureReply()').catch(() => {}) }, { type: 'separator' });
+      items.push({ role: 'copy', enabled: can.canCopy });
+    }
+    if (contents.isDestroyed()) return;
     if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) ?? undefined });
   });
 }

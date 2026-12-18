@@ -251,7 +251,8 @@
   if (revealed.action !== 'reveal') throw Error('A runnable file was opened instead of shown in its folder: ' + JSON.stringify(revealed));
   if ((await pi.openExternal('https://example.com/page')).action !== 'external') throw Error('Web link did not open externally');
   clear();
-  // Reply: selecting reply text shows Reply, which puts it above the message box; it goes out as a Markdown quote.
+  // Reply: the right-click menu offers Reply for chat text (the floating button is for browsers), which puts it above
+  // the message box; it goes out as a Markdown quote.
   $$onEventForSmoke({ type: 'message_start', message: { role: 'assistant' } });
   $$onEventForSmoke({ type: 'message_end', message: { role: 'assistant', content: 'First line to quote.\n\nSecond line to quote.\n\nNot this one.' } });
   const paragraphs = active.el.querySelectorAll('.assistant p');
@@ -261,8 +262,10 @@
   range.setStart(paragraphs[0].firstChild, 0);
   range.setEnd(paragraphs[1].firstChild, paragraphs[1].textContent.length);
   getSelection().removeAllRanges(); getSelection().addRange(range);
-  await until(() => !document.querySelector('#quote').hidden, 'Quote button did not appear for a selection');
-  document.querySelector('#quote').click();
+  await new Promise(r => setTimeout(r, 100));
+  if (!document.querySelector('#quote').hidden) throw Error('The desktop app showed the floating Reply button');
+  if (window.textureCanReply() !== true) throw Error('The right-click menu would not offer Reply for chat text');
+  window.textureReply();
   const quoted = withReplies(document.querySelector('#prompt').value);
   if (document.querySelector('#reply-preview').hidden || !/^> First line to quote\.\n>\n> Second line to quote\.\n\nEarlier draft$/.test(quoted)) throw Error('Reply was not added as expected: ' + JSON.stringify(quoted));
   if (!document.querySelector('#quote').hidden || !getSelection().isCollapsed) throw Error('Quote button or selection was left behind');
