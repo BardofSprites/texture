@@ -321,7 +321,7 @@ function quoteSelection() {
   if (!text || prompt.disabled) return false;
   quoted = null; clearTimeout(quoteTimer);
   replies.push(text);
-  renderReplies();
+  renderReplies(); saveDraftSoon();
   getSelection().removeAllRanges();
   quoteButton.hidden = true;
   prompt.focus();
@@ -331,7 +331,7 @@ function renderReplies() {
   $('reply-preview').hidden = !replies.length;
   $('reply-text').replaceChildren(...replies.map(text => Object.assign(document.createElement('div'), { textContent: text })));
 }
-$('reply-drop').onclick = () => { replies = []; renderReplies(); prompt.focus(); };
+$('reply-drop').onclick = () => { replies = []; renderReplies(); saveDraftSoon(); prompt.focus(); };
 keepsKeyboard($('reply-drop'));
 // The replies as Markdown quotes, then what you wrote.
 const withReplies = text => replies.map(reply => reply.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n') + '\n\n').join('') + text;
@@ -1373,12 +1373,50 @@ async function resync(device = 'local') {
   controls(); refreshHistory();
 }
 let leaving = null; // the chat left on screen while a folder switch opens another one (see onEvent)
+// Unsent text (and what it replies to) is kept on this device as you type, per chat: by its saved session, or as "the
+// new chat" on its device before you have sent anything in it. It comes back after a quit, a crash or Android closing the app, and
+// goes once sent. A week-old draft is dropped. (Not in the smoke test, which must not touch your own drafts.)
+const draftStore = window.$$smokeDataDir ? new Map() : null;
+// Pi names a new chat's file at once, but writes it only with the first message; until then it is "new".
+const unsent = chat => !chat.sessionFile || !chat.opening && !chat.el.querySelector('.message.user') && !sessions.some(s => s.path === chat.sessionFile);
+const draftKey = chat => (chat.device ?? 'local') + '|' + (unsent(chat) ? 'new' : chat.sessionFile);
+function readDrafts() {
+  if (draftStore) return Object.fromEntries(draftStore);
+  try { return JSON.parse(localStorage.getItem('drafts')) ?? {}; } catch { return {}; }
+}
+function storeDraft(chat, text, quoted = []) {
+  if (!chat) return;
+  const all = readDrafts(), key = draftKey(chat), week = Date.now() - 7 * 864e5;
+  for (const [k, d] of Object.entries(all)) if (!(d.at > week)) delete all[k];
+  if (text.trim() || quoted.length) all[key] = { text, replies: quoted, at: Date.now() }; else delete all[key];
+  if (draftStore) { draftStore.clear(); for (const [k, d] of Object.entries(all)) draftStore.set(k, d); }
+  else try { localStorage.setItem('drafts', JSON.stringify(all)); } catch {}
+}
+// Puts a kept draft back into the chat in front, if nothing has been written there since. The new chat's draft comes
+// back only into the chat the app starts with, not into every new chat after it.
+function restoreDraft(chat, startup = false) {
+  if (chat !== active || prompt.value.trim() || replies.length || unsent(chat) && !startup) return;
+  const kept = readDrafts()[draftKey(chat)];
+  if (!kept) return;
+  prompt.value = kept.text ?? '';
+  replies = kept.replies ?? []; renderReplies();
+  prompt.dispatchEvent(new Event('input'));
+}
+let draftTimer;
+const saveDraftSoon = () => { clearTimeout(draftTimer); const chat = active; draftTimer = setTimeout(() => storeDraft(chat, prompt.value, replies), 300); };
+const saveDraftNow = () => { clearTimeout(draftTimer); storeDraft(active, prompt.value, replies); };
+prompt.addEventListener('input', saveDraftSoon);
+// Going to the background is often the last chance on a phone.
+addEventListener('pagehide', saveDraftNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveDraftNow(); });
+
 function activate(chat) {
   showView(null);
   if (leaving) { leaving.el.remove(); leaving = null; }
   if (active === chat) return;
   const first = !active;
   if (active) {
+    saveDraftNow();
     Object.assign(active, { draft: prompt.value, attachments, replies, scrollTop: scroll.scrollTop, pinned });
     active.el.hidden = true;
   }
@@ -1387,6 +1425,8 @@ function activate(chat) {
   prompt.value = first ? chat.draft || prompt.value : chat.draft; // what you typed while the app started up stays
   attachments = chat.attachments; renderAttachments();
   replies = chat.replies ?? []; renderReplies();
+  restoreDraft(chat, first);
+  saveDraftSoon(); // keeps what was typed while the app started up
   $('welcome').hidden = [...chat.el.children].some(el => !el.matches('.notice'));
   showModel(chat);
   argCache.delete('thinking'); argCache.delete('fork'); hideMenu();
@@ -1450,7 +1490,9 @@ function renderMessages(chat, messages) {
 // Reads the session a chat's Pi now has open, so the footer and history follow it.
 async function syncState(chat = active) {
   const state = await rpc('get_state', undefined, chat);
+  const unsaved = !chat.sessionFile;
   Object.assign(chat, { sessionFile: state.sessionFile, model: state.model, thinking: state.thinkingLevel });
+  if (unsaved && chat.sessionFile) restoreDraft(chat);
   showModel(chat);
   if (chat === active) { argCache.delete('thinking'); argCache.delete('fork'); }
   refreshHistory();
@@ -2050,7 +2092,7 @@ $('composer').addEventListener('submit', async event => {
   if (command) {
     const [, name, args = ''] = command;
     if (builtins.some(c => c.name === name)) {
-      prompt.value = '';
+      prompt.value = ''; saveDraftNow();
       const chat = active;
       try { await runBuiltin(name, args.trim(), chat); } catch (err) { error(err.message ?? String(err), chat); }
       return;
@@ -2072,11 +2114,13 @@ $('composer').addEventListener('submit', async event => {
   prompt.value = '';
   attachments = []; renderAttachments();
   replies = []; renderReplies();
+  saveDraftNow(); // sent: the kept copy goes (it comes back below if sending fails)
   try { await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))); } catch (err) {
     if (chat === active) {
       if (!prompt.value) prompt.value = typed;
       if (!attachments.length) { attachments = sent; renderAttachments(); }
       if (!replies.length) { replies = replied; renderReplies(); }
+      saveDraftNow();
     }
     chat.busy = false;
     controls();
