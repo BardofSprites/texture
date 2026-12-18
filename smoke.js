@@ -95,8 +95,9 @@
   for (const [message, notifyType] of [['Loaded: full', 'info'], ['\x1b[2mSession ID: 123\x1b[22m', 'info'], ['Tools ready', 'info']])
     onEvent({ type: 'extension_ui_request', method: 'notify', message, notifyType, chatId: active.id });
   const groups = active.el.querySelectorAll('details.notice-group');
-  if (groups.length !== 1 || groups[0].open || !groups[0].querySelector('summary').textContent.startsWith('Pi notices · 3 · Loaded: full')
-    || groups[0].textContent.includes('\x1b')) throw Error('Notices did not fold into one group: ' + active.el.innerHTML);
+  if (groups.length !== 1 || groups[0].open || groups[0].querySelector('.notice-title').textContent !== '3 Pi notices'
+    || groups[0].querySelector('.notice-meta').textContent !== 'Loaded: full' || groups[0].textContent.includes('\x1b')) throw Error('Notices did not fold into one group: ' + active.el.innerHTML);
+  if (document.querySelector('#welcome').hidden) throw Error('Notices hid the welcome screen of a new chat');
   onEvent({ type: 'extension_ui_request', method: 'notify', message: 'Broken', notifyType: 'error', chatId: active.id });
   if (active.el.querySelectorAll('details.notice-group').length !== 1 || !active.el.lastElementChild.textContent.includes('Broken') || active.el.lastElementChild.matches('details'))
     throw Error('Error notice was folded away');
@@ -250,7 +251,7 @@
   if (revealed.action !== 'reveal') throw Error('A runnable file was opened instead of shown in its folder: ' + JSON.stringify(revealed));
   if ((await pi.openExternal('https://example.com/page')).action !== 'external') throw Error('Web link did not open externally');
   clear();
-  // Quote selected: selecting reply text shows Quote, which adds it to the message box as a Markdown quote.
+  // Reply: selecting reply text shows Reply, which puts it above the message box; it goes out as a Markdown quote.
   $$onEventForSmoke({ type: 'message_start', message: { role: 'assistant' } });
   $$onEventForSmoke({ type: 'message_end', message: { role: 'assistant', content: 'First line to quote.\n\nSecond line to quote.\n\nNot this one.' } });
   const paragraphs = active.el.querySelectorAll('.assistant p');
@@ -262,15 +263,17 @@
   getSelection().removeAllRanges(); getSelection().addRange(range);
   await until(() => !document.querySelector('#quote').hidden, 'Quote button did not appear for a selection');
   document.querySelector('#quote').click();
-  const quoted = document.querySelector('#prompt').value;
-  if (!/^Earlier draft\n\n> First line to quote\.\n>\n> Second line to quote\.\n\n$/.test(quoted)) throw Error('Quote was not added as expected: ' + JSON.stringify(quoted));
+  const quoted = withReplies(document.querySelector('#prompt').value);
+  if (document.querySelector('#reply-preview').hidden || !/^> First line to quote\.\n>\n> Second line to quote\.\n\nEarlier draft$/.test(quoted)) throw Error('Reply was not added as expected: ' + JSON.stringify(quoted));
   if (!document.querySelector('#quote').hidden || !getSelection().isCollapsed) throw Error('Quote button or selection was left behind');
   document.querySelector('#prompt').value = '';
+  document.querySelector('#reply-drop').click();
+  if (!document.querySelector('#reply-preview').hidden || withReplies('x') !== 'x') throw Error('× did not drop the reply');
   document.activeElement.blur();
   range.selectNodeContents(paragraphs[2]); getSelection().removeAllRanges(); getSelection().addRange(range);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Q', ctrlKey: true, shiftKey: true, bubbles: true }));
-  if (document.querySelector('#prompt').value !== '> Not this one.\n\n') throw Error('Ctrl+Shift+Q did not quote: ' + JSON.stringify(document.querySelector('#prompt').value));
-  document.querySelector('#prompt').value = '';
+  if (withReplies('') !== '> Not this one.\n\n') throw Error('Ctrl+Shift+Q did not reply: ' + JSON.stringify(withReplies('')));
+  document.querySelector('#reply-drop').click();
   clear();
   // A working chat keeps running in the background while another chat is in front.
   const first = active;

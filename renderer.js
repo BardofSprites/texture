@@ -26,6 +26,18 @@ const touchScreen = matchMedia('(pointer: coarse)');
 function focusPrompt() { if (!touchScreen.matches || document.activeElement === prompt) prompt.focus(); }
 // A tap that only dismisses a popup (a picker, the chat's cost card) leaves the keyboard up: it does not take focus.
 const keepKeyboard = event => { if (touchScreen.matches && document.activeElement === prompt) event.preventDefault(); };
+// Taps on root (or, with a selector, on what matches it inside root) leave a phone's keyboard up. Android can still
+// take focus from the message box on the tap, which puts the keyboard away, so if it did, the box gets it straight back.
+function keepsKeyboard(root, selector) {
+  let typing = false;
+  const hit = event => !selector || !!event.target.closest(selector);
+  root.addEventListener('pointerdown', event => { typing = hit(event) && touchScreen.matches && document.activeElement === prompt; });
+  root.addEventListener('mousedown', event => { if (hit(event)) keepKeyboard(event); });
+  root.addEventListener('click', event => {
+    if (typing && hit(event) && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
+    typing = false;
+  });
+}
 const escapeHTML = text => text.replace(/[&<>]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[char]);
 const markupExtensions = [{
   name: 'page', level: 'block',
@@ -173,6 +185,7 @@ marked.use({
   }],
   renderer: {
     code: token => {
+      if (plainCode) return false; // a page being written (or in your own message) shows as code
       const match = /^(?:html|webpage)(?::(.+))?$/.exec(token.lang?.trim() ?? '');
       if (!match) return false;
       return '<html-render data-source="' + encodeURIComponent(token.text) + '" data-title="' + escapeHTML(match[1] ?? '') + '"></html-render>\n';
@@ -180,8 +193,16 @@ marked.use({
   },
 });
 
-function rich(node, text) {
-  node.replaceChildren(DOMPurify.sanitize(marked.parse(text), {
+let plainCode = false;
+// Markdown where a page's code shows as code rather than a live preview: replies still streaming in, your own messages.
+function richCode(node, text, options) {
+  plainCode = true;
+  try { rich(node, text, options); } finally { plainCode = false; }
+}
+// A reply as it streams in: rendered as Markdown about ten times a second rather than on every token.
+function renderPartial(partial) { richCode(partial.node, partial.text); }
+function rich(node, text, options) {
+  node.replaceChildren(DOMPurify.sanitize(marked.parse(text, options), {
     RETURN_DOM_FRAGMENT: true,
     ALLOWED_TAGS: ['html-render', 'a', 'article', 'aside', 'b', 'blockquote', 'br', 'caption', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'kbd', 'li', 'mark', 'ol', 'p', 'pre', 's', 'section', 'small', 'span', 'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'u', 'ul'],
     ALLOWED_ATTR: ['colspan', 'rowspan', 'start', 'open', 'data-source', 'data-title', 'href', 'title'],
@@ -258,8 +279,9 @@ async function linkify(root) {
     }
   }
 }
-// Quote selected: selecting text in the chat in front shows a Quote button (or press Ctrl/Cmd+Shift+Q), which adds
-// the text to the message box as a Markdown quote with the cursor below it.
+// Reply: selecting text in the chat in front shows a Reply button (or press Ctrl/Cmd+Shift+Q; in the Android app it is
+// an item in the system's own selection menu instead). The text shows above the message box, and goes out as a
+// Markdown quote before what you write.
 const quoteButton = $('quote');
 function chatSelection() {
   const selection = getSelection();
@@ -273,6 +295,7 @@ function chatSelection() {
 // and the button stays a moment after the selection goes.
 let quoted = null, quoteTimer = null;
 function placeQuoteButton() {
+  if (nativeSelectionMenu) return; // Reply is in the system's selection menu there
   const found = chatSelection();
   clearTimeout(quoteTimer);
   if (!found) {
@@ -292,20 +315,31 @@ function placeQuoteButton() {
   quoteButton.style.left = Math.max(8, Math.min(last.right - width / 2, innerWidth - width - 8)) + 'px';
   quoteButton.style.top = top + 'px';
 }
+let replies = []; // what the message being written replies to, in the chat in front (each chat keeps its own)
 function quoteSelection() {
   const text = chatSelection()?.text ?? quoted;
   if (!text || prompt.disabled) return false;
   quoted = null; clearTimeout(quoteTimer);
-  const quote = text.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n');
-  const before = prompt.value.replace(/\s+$/, '');
-  prompt.value = (before ? before + '\n\n' : '') + quote + '\n\n';
+  replies.push(text);
+  renderReplies();
   getSelection().removeAllRanges();
   quoteButton.hidden = true;
   prompt.focus();
-  prompt.setSelectionRange(prompt.value.length, prompt.value.length);
-  prompt.scrollTop = prompt.scrollHeight;
   return true;
 }
+function renderReplies() {
+  $('reply-preview').hidden = !replies.length;
+  $('reply-text').replaceChildren(...replies.map(text => Object.assign(document.createElement('div'), { textContent: text })));
+}
+$('reply-drop').onclick = () => { replies = []; renderReplies(); prompt.focus(); };
+keepsKeyboard($('reply-drop'));
+// The replies as Markdown quotes, then what you wrote.
+const withReplies = text => replies.map(reply => reply.split('\n').map(line => line.trim() ? '> ' + line : '>').join('\n') + '\n\n').join('') + text;
+// The Android app's selection menu calls this; it says whether there was chat text to reply to.
+window.textureReply = () => quoteSelection();
+// And this, once it has put Reply in that menu: from then on the page's own button stays away.
+let nativeSelectionMenu = false;
+window.textureNativeReply = () => { nativeSelectionMenu = true; quoteButton.hidden = true; };
 document.addEventListener('selectionchange', () => requestAnimationFrame(placeQuoteButton));
 scroll.addEventListener('scroll', () => { if (!quoteButton.hidden) placeQuoteButton(); });
 quoteButton.addEventListener('mousedown', event => event.preventDefault()); // keep the selection
@@ -333,7 +367,7 @@ let pinned = true;
 scroll.addEventListener('scroll', () => { pinned = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140; showToBottom(); });
 // Scrolled well up from the latest message, a round button over the message box jumps back down to it.
 function showToBottom() { $('to-bottom').hidden = scroll.hidden || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 400; }
-$('to-bottom').addEventListener('mousedown', keepKeyboard);
+keepsKeyboard($('to-bottom'));
 $('to-bottom').onclick = () => {
   pinned = true;
   scroll.scrollTo({ top: scroll.scrollHeight, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -341,7 +375,14 @@ $('to-bottom').onclick = () => {
 addEventListener('resize', showToBottom);
 function follow() {
   if (scrollFrame || !pinned) return;
-  scrollFrame = requestAnimationFrame(() => { scrollFrame = null; scroll.scrollTop = scroll.scrollHeight; });
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = null;
+    // While Pi replies, following stops once your latest message reaches the top, so a long reply stays at its start
+    // to be read from there; it never scrolls you back up.
+    const mine = active?.busy ? [...active.el.querySelectorAll('.message.user')].pop() : null;
+    const stop = mine ? mine.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 12 : Infinity;
+    scroll.scrollTop = Math.max(scroll.scrollTop, Math.min(scroll.scrollHeight, stop));
+  });
 }
 new ResizeObserver(() => { follow(); showToBottom(); }).observe(transcripts);
 // And when the chat gets shorter (the keyboard opening on a phone, a smaller window): the bottom stays in view
@@ -349,7 +390,7 @@ new ResizeObserver(() => { follow(); showToBottom(); }).observe(transcripts);
 new ResizeObserver(follow).observe(scroll);
 
 function item(label, kind, chat = active) {
-  if (chat === active) { follow(); $('welcome').hidden = true; }
+  if (chat === active) { follow(); if (!kind.startsWith('notice')) $('welcome').hidden = true; } // a notice leaves the welcome up
   const article = document.createElement('article');
   const title = document.createElement('div');
   const body = document.createElement('div');
@@ -455,8 +496,8 @@ let handoffText = null; // a chat moving between devices: see Devices below
 function controls() {
   const chat = active ?? {};
   const held = active && heldElsewhere(active);
-  // You can write while the chat connects or opens; the send button (and Enter) waits until it is ready.
-  prompt.disabled = !active || !!held;
+  // You can write while the app starts and the chat connects or opens; the send button (and Enter) waits until it is ready.
+  prompt.disabled = !!held; // even before the first chat exists, as the app starts up
   prompt.placeholder = held ? 'Read only' : 'Ask Pi… or type / for commands';
   renderOwnerBar(held);
   // While Pi works, the send button is the stop button.
@@ -955,7 +996,8 @@ function workNote(chat, node, text, at) {
   li.className = 'work-note';
   li.innerHTML = '<span class="step-icon">' + stepIcons.note + '</span>';
   const body = document.createElement('div'); body.className = 'note-body message-body';
-  if (node) { body.append(...node.childNodes); node.parentElement.remove(); } else { rich(body, text); linkify(body); }
+  if (node) { body.append(...node.childNodes); node.parentElement.remove(); } else rich(body, text);
+  linkify(body);
   li.append(body);
   work.list.append(li);
   workHeader(chat, work);
@@ -985,11 +1027,12 @@ function clear(chat = active) {
   chat.tools.clear();
 }
 
-function showError(error) { item('Pi notice', 'notice').textContent = error.message ?? String(error); }
-function error(message, chat = active) { item('Pi notice', 'notice', chat).textContent = message; }
+function showError(error) { item('Pi notice', 'notice failed').textContent = error.message ?? String(error); }
+function error(message, chat = active) { item('Pi notice', 'notice failed', chat).textContent = message; }
 function notice(message, chat = active) { item('Texture', 'notice', chat).textContent = message; }
-// Extensions announce themselves when Pi starts, often several at once. Consecutive notices fold into one closed group;
-// errors stay on their own so they are seen.
+// Extensions announce themselves when Pi starts, often several at once. Consecutive notices fold into one closed line,
+// like a work block: "3 notices" and where they came from; opened, one row each, its extension's name set apart.
+// Errors stay on their own so they are seen. Notices leave a new chat's welcome up.
 function piNotice(message, type, chat = active) {
   message = String(message ?? '').replace(/\x1b\[[0-9;]*m/g, '').trim();
   if (!message) return;
@@ -998,17 +1041,24 @@ function piNotice(message, type, chat = active) {
   if (chat.opening) return;
   let group = chat.el.lastElementChild;
   if (!group?.matches('details.notice-group')) {
-    if (chat === active) { follow(); $('welcome').hidden = true; }
+    if (chat === active) follow();
     group = document.createElement('details');
     group.className = 'message notice notice-group';
-    group.append(document.createElement('summary'), Object.assign(document.createElement('div'), { className: 'notice-list' }));
+    group.innerHTML = '<summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg>'
+      + '<span class="notice-title"></span><span class="notice-meta"></span></summary><ol class="notice-list"></ol>';
+    group.sources = [];
     chat.el.append(group);
   }
-  const line = document.createElement('div');
-  line.textContent = message;
-  group.lastElementChild.append(line);
-  const count = group.lastElementChild.childElementCount, first = group.lastElementChild.firstElementChild.textContent.split('\n')[0];
-  group.firstElementChild.textContent = count === 1 ? 'Pi notice · ' + first : 'Pi notices · ' + count + ' · ' + first;
+  // "[name] text", as extensions usually write it: the name becomes a label.
+  const [, source, text] = /^\[([^\]\n]{1,60})\]\s*([\s\S]*)$/.exec(message) ?? [, '', message];
+  const row = document.createElement('li');
+  if (source) row.append(Object.assign(document.createElement('span'), { className: 'notice-source', textContent: source }));
+  row.append(text || message);
+  group.lastElementChild.append(row);
+  if (source && !group.sources.includes(source)) group.sources.push(source);
+  const count = group.lastElementChild.childElementCount;
+  group.querySelector('.notice-title').textContent = count === 1 ? 'Pi notice' : count + ' Pi notices';
+  group.querySelector('.notice-meta').textContent = group.sources.length ? group.sources.join(', ') : group.lastElementChild.firstElementChild.textContent.split('\n')[0];
 }
 // Session cost and stats, from Pi's get_session_stats. Kept per chat and refreshed when a run ends or the chat changes.
 const money = cost => '$' + (cost ?? 0).toFixed(cost >= 1 || !cost ? 2 : 4);
@@ -1077,17 +1127,8 @@ $('status').addEventListener('mouseleave', () => { if (!touchScreen.matches) hid
 $('status').addEventListener('blur', () => { if (!touchScreen.matches) hideSessionCard(); });
 $('session-card').addEventListener('mouseenter', keepSessionCard);
 $('session-card').addEventListener('mouseleave', () => { if (!touchScreen.matches) hideSessionCardSoon(); });
-// Taps on the cost and on its card leave the keyboard up. Android can still take focus from the message box on the
-// tap, which puts the keyboard away, so if it did, the message box gets it straight back.
-for (const el of [$('status'), $('session-card')]) {
-  let typing = false;
-  el.addEventListener('pointerdown', () => { typing = touchScreen.matches && document.activeElement === prompt; });
-  el.addEventListener('mousedown', keepKeyboard);
-  el.addEventListener('click', () => {
-    if (typing && document.activeElement !== prompt) prompt.focus({ preventScroll: true });
-    typing = false;
-  });
-}
+keepsKeyboard($('status'));
+keepsKeyboard($('session-card'));
 $('status').addEventListener('click', () => { if (touchScreen.matches) { if ($('session-card').hidden) showSessionCard(); else hideSessionCard(); } });
 document.addEventListener('mousedown', event => {
   if (!touchScreen.matches || $('session-card').hidden || event.target.closest('#status, #session-card')) return;
@@ -1336,15 +1377,17 @@ function activate(chat) {
   showView(null);
   if (leaving) { leaving.el.remove(); leaving = null; }
   if (active === chat) return;
+  const first = !active;
   if (active) {
-    Object.assign(active, { draft: prompt.value, attachments, scrollTop: scroll.scrollTop, pinned });
+    Object.assign(active, { draft: prompt.value, attachments, replies, scrollTop: scroll.scrollTop, pinned });
     active.el.hidden = true;
   }
   active = chat;
   chat.el.hidden = false;
-  prompt.value = chat.draft;
+  prompt.value = first ? chat.draft || prompt.value : chat.draft; // what you typed while the app started up stays
   attachments = chat.attachments; renderAttachments();
-  $('welcome').hidden = chat.el.childElementCount > 0;
+  replies = chat.replies ?? []; renderReplies();
+  $('welcome').hidden = [...chat.el.children].some(el => !el.matches('.notice'));
   showModel(chat);
   argCache.delete('thinking'); argCache.delete('fork'); hideMenu();
   pinned = chat.pinned;
@@ -1844,6 +1887,11 @@ function disarmFork(fork) {
   fork.classList.remove('armed');
   fork.querySelector('.fork-again')?.remove();
 }
+// A tap anywhere else calls it off.
+document.addEventListener('pointerdown', event => {
+  for (const fork of transcripts.querySelectorAll('.fork-button.armed')) if (!fork.contains(event.target)) disarmFork(fork);
+}, true);
+keepsKeyboard(transcripts, '.message-actions button');
 transcripts.addEventListener('click', async event => {
   const fork = event.target.closest('.fork-button');
   if (fork && active) {
@@ -1995,10 +2043,10 @@ prompt.addEventListener('paste', event => {
 
 $('composer').addEventListener('submit', async event => {
   event.preventDefault();
-  const message = prompt.value;
-  if ((!message.trim() && !attachments.length) || $('send').disabled || $('send').classList.contains('stop')) return;
+  const typed = prompt.value;
+  if ((!typed.trim() && !attachments.length && !replies.length) || $('send').disabled || $('send').classList.contains('stop')) return;
   hideMenu();
-  const command = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(message.trim());
+  const command = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(typed.trim());
   if (command) {
     const [, name, args = ''] = command;
     if (builtins.some(c => c.name === name)) {
@@ -2014,19 +2062,21 @@ $('composer').addEventListener('submit', async event => {
       return error('Unknown command /' + name + '. Type / to see the commands Pi offers here.');
     }
   }
-  const chat = active, sent = attachments;
+  const chat = active, sent = attachments, replied = replies, message = withReplies(typed);
   if (sent.length && chat.model?.input && !chat.model.input.includes('image')) {
     return error((chat.model.name ?? chat.model.id) + " can't read images. Switch with /model or remove the images.");
   }
   chat.busy = true;
-  chat.title ||= message.replace(/\s+/g, ' ').trim().slice(0, 120);
+  chat.title ||= (typed.trim() ? typed : message).replace(/\s+/g, ' ').trim().slice(0, 120);
   controls();
   prompt.value = '';
   attachments = []; renderAttachments();
+  replies = []; renderReplies();
   try { await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))); } catch (err) {
     if (chat === active) {
-      if (!prompt.value) prompt.value = message;
+      if (!prompt.value) prompt.value = typed;
       if (!attachments.length) { attachments = sent; renderAttachments(); }
+      if (!replies.length) { replies = replied; renderReplies(); }
     }
     chat.busy = false;
     controls();
@@ -2631,18 +2681,21 @@ $('side-backdrop').onclick = () => setDrawer(false);
     else if (touch === 'end' || touch === 'cancel') release(touch === 'end');
   });
 }
+// The keyboard on a touch screen, seen as the view getting much shorter. While it is up, the page is marked
+// (keyboard-up): the model and cost line moves above the message box, so the send button sits right by the keys.
 // Android's back button puts the keyboard away but leaves the message box focused, with its text still selected. When
 // the view grows back to its height without the keyboard while the message box has focus, it lets go of it.
 if (matchMedia('(pointer: coarse)').matches) {
   const height = () => visualViewport?.height ?? innerHeight;
   let full = height(), width = innerWidth, shrunk = false;
+  const keyboard = up => { shrunk = up; document.body.classList.toggle('keyboard-up', up); placeSessionCard(); };
   (window.visualViewport ?? window).addEventListener('resize', () => {
-    if (innerWidth !== width) { width = innerWidth; full = height(); shrunk = false; return; } // turned: a new full height
+    if (innerWidth !== width) { width = innerWidth; full = height(); keyboard(false); return; } // turned: a new full height
     const now = height();
     if (now > full) full = now;
-    if (now < full - 120) shrunk = true; // the keyboard is up
+    if (now < full - 120) { if (!shrunk) keyboard(true); } // the keyboard is up
     else if (shrunk) {
-      shrunk = false;
+      keyboard(false);
       if (document.activeElement === prompt) { prompt.setSelectionRange(prompt.selectionEnd, prompt.selectionEnd); prompt.blur(); }
     }
   });
@@ -2893,10 +2946,11 @@ function onEvent(event) {
         const waiting = chat.waiting?.line; // stays after your message
         const body = item('You', 'user', chat);
         if (waiting) chat.el.append(waiting);
-        body.textContent = textOf(event.message.content);
+        const said = textOf(event.message.content);
+        richCode(body, said, { breaks: true }); // Markdown, keeping your line breaks
         linkify(body);
-        messageActions(body.parentElement, body.textContent, 'Start a new chat from here, with this message to edit');
-        chat.title ||= body.textContent.replace(/\s+/g, ' ').trim().slice(0, 120);
+        messageActions(body.parentElement, said, 'Start a new chat from here, with this message to edit');
+        chat.title ||= said.replace(/\s+/g, ' ').trim().slice(0, 120);
         const images = Array.isArray(event.message.content) ? event.message.content.filter(b => b.type === 'image' && /^image\/(?:png|jpeg|gif|webp)$/.test(b.mimeType)) : [];
         if (images.length) {
           const row = document.createElement('div');
@@ -2921,7 +2975,8 @@ function onEvent(event) {
       if (!partial.node) { dropWaiting(chat); partial.node = item('Pi', 'assistant', chat); }
       if (chat === active) follow();
       partial.blocks[delta.contentIndex] = delta.type === 'text_end' ? delta.content : (partial.blocks[delta.contentIndex] ?? '') + delta.delta;
-      partial.node.textContent = partial.blocks.filter(Boolean).join('\n\n');
+      partial.text = partial.blocks.filter(Boolean).join('\n\n');
+      partial.timer ??= setTimeout(() => { partial.timer = null; if (chat.partial === partial) renderPartial(partial); }, 100);
       break;
     }
     case 'message_end': {
@@ -2930,10 +2985,11 @@ function onEvent(event) {
       if (chat === active) follow();
       // Text on the way to tool calls is a note among the steps; a reply without them is the answer.
       const onTheWay = Array.isArray(event.message.content) && event.message.content.some(b => b.type === 'toolCall');
+      clearTimeout(chat.partial?.timer);
       // Its cost counts towards the block it belongs to: the one its tool calls go into, or the one it ends.
       addCost(onTheWay ? workBlock(chat) : chat.work, event.message);
       if (onTheWay) {
-        if (text.trim()) workNote(chat, chat.partial?.node, text, event.at);
+        if (text.trim()) { if (chat.partial?.node) rich(chat.partial.node, text); workNote(chat, chat.partial?.node, text, event.at); }
         else chat.partial?.node?.parentElement.remove();
         chat.partial = null;
         if (event.message.errorMessage && event.message.stopReason !== 'aborted') error(event.message.errorMessage, chat);

@@ -95,8 +95,9 @@
         <label class="sr-only" for="prompt">Message to Pi</label>
         <ul id="command-menu" role="listbox" aria-label="Commands" hidden></ul>
         <div id="attachments" aria-label="Attached images" hidden></div>
+        <div id="reply-preview" class="reply-preview" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><div id="reply-text" class="reply-text"></div><button id="reply-drop" type="button" title="Don’t reply to this" aria-label="Don’t reply to this">×</button></div>
         <button id="attach" type="button" class="plus" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-        <textarea id="prompt" rows="1" placeholder="Ask Pi… or type / for commands" aria-controls="command-menu" aria-autocomplete="list" disabled></textarea>
+        <textarea id="prompt" rows="1" placeholder="Ask Pi… or type / for commands" aria-controls="command-menu" aria-autocomplete="list"></textarea>
         <button id="send" type="submit" disabled aria-label="Send" title="Send"><svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg><svg class="stop-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/></svg></button>
       </form>
       <div class="footer-line"><span id="model"><button id="model-name" class="footer-pick" type="button" title="Change model" hidden></button><span id="model-sep" hidden> · </span><button id="thinking-level" class="footer-pick" type="button" title="Change thinking level" hidden></button></span>
@@ -104,7 +105,7 @@
       <div id="picker" class="picker" role="dialog" aria-label="Choose" hidden><input id="picker-filter" type="search" placeholder="Filter" aria-label="Filter"><ul id="picker-list" role="listbox"></ul></div><span id="status" role="status" tabindex="0" data-state="connecting">Connecting…</span></div>
     </footer>
   </div>
-  <button id="quote" type="button" title="Quote in your reply (Ctrl+Shift+Q)" hidden>❝ Quote</button>
+  <button id="quote" type="button" title="Reply to this (Ctrl+Shift+Q)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>Reply</button>
   <dialog id="image-viewer" class="image-viewer" aria-label="Image"><img alt="Attached image, full size" draggable="false"><button type="button" class="image-close" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></dialog>
   <dialog id="device-dialog">
     <form id="device-form" class="device-form">
