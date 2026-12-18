@@ -2662,8 +2662,12 @@ $('side-backdrop').onclick = () => setDrawer(false);
     drag = null;
     if (!narrow.matches || ignore(target) || document.querySelector('dialog[open]')) return;
     drag = { x, y, open: document.body.classList.contains('side-open'), moving: false, width: side.offsetWidth, offset: 0, lastX: x, lastT: t, speed: 0, scrolled,
-      // Up only counts at the bottom of the chat; anywhere else a swipe up scrolls the chat.
-      up: !document.body.classList.contains('side-open') && !!target.closest('#scroll') && !scrollsItself(target) && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4 && !prompt.disabled && document.activeElement !== prompt };
+      // Up only counts at the bottom of the chat, or on the welcome alone (a new chat, or the app still starting, when
+      // nothing has scrolled it down yet); anywhere else a swipe up scrolls the chat. It works whether or not the
+      // message box already has focus, as long as the keyboard isn't up.
+      up: !document.body.classList.contains('side-open') && !!target.closest('#scroll') && !scrollsItself(target)
+        && (!$('welcome').hidden || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 4) && !prompt.disabled
+        && !document.body.classList.contains('keyboard-up') };
   };
   // Returns true when the drawer took the move, so the page should not scroll.
   const move = (x, y, t) => {
@@ -2696,7 +2700,8 @@ $('side-backdrop').onclick = () => setDrawer(false);
     return true;
   };
   const release = lifted => {
-    if (drag?.keyboard && lifted) prompt.focus();
+    // Android brings the keyboard up only for a new focus, so a box that had focus without it lets go first.
+    if (drag?.keyboard && lifted) { if (document.activeElement === prompt) prompt.blur(); prompt.focus(); }
     if (!drag?.moving) { drag = null; return; }
     const flick = Math.abs(drag.speed) > 0.15 ? drag.speed > 0 : null;
     const pulled = drag.open ? -drag.offset : drag.width + drag.offset; // how far the finger moved the drawer
