@@ -2622,6 +2622,14 @@ addEventListener('keydown', event => {
   showView(null);
   if (!narrow.matches) $('prompt').focus();
 });
+// Escape drops what the message is replying to, once nothing else open (the command menu, a picker, the image
+// viewer, a dialog) has taken it.
+addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || event.defaultPrevented || !replies.length || view || document.querySelector('dialog[open]')
+    || !$('picker').hidden) return;
+  event.preventDefault();
+  $('reply-drop').click();
+});
 window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }

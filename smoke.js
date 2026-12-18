@@ -276,7 +276,8 @@
   range.selectNodeContents(paragraphs[2]); getSelection().removeAllRanges(); getSelection().addRange(range);
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Q', ctrlKey: true, shiftKey: true, bubbles: true }));
   if (withReplies('') !== '> Not this one.\n\n') throw Error('Ctrl+Shift+Q did not reply: ' + JSON.stringify(withReplies('')));
-  document.querySelector('#reply-drop').click();
+  document.querySelector('#prompt').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  if (replies.length || !document.querySelector('#reply-preview').hidden) throw Error('Escape did not drop the reply');
   clear();
   // A working chat keeps running in the background while another chat is in front.
   const first = active;
