@@ -39,6 +39,15 @@
         <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
       </div>
+      <button id="find-toggle" class="panel-toggle find-toggle" type="button" title="Search this chat (Ctrl+F)" aria-label="Search this chat" aria-controls="find-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg></button>
+      <div id="find-bar" class="find-bar" role="search" hidden>
+        <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="find-input" type="search" placeholder="Search this chat" aria-label="Search this chat" enterkeyhint="search" autocomplete="off" spellcheck="false">
+        <span id="find-count" class="find-count" aria-live="polite"></span>
+        <button id="find-prev" class="panel-toggle" type="button" title="Previous (Shift+Enter)" aria-label="Previous match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg></button>
+        <button id="find-next" class="panel-toggle" type="button" title="Next (Enter)" aria-label="Next match"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        <button id="find-close" class="panel-toggle" type="button" title="Close (Esc)" aria-label="Close search"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </div>
       <button id="app-menu" class="panel-toggle app-menu" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
       <div id="window-controls" class="window-controls" hidden>
         <button id="window-minimize" type="button" title="Minimize" aria-label="Minimize"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>

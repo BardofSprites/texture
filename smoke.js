@@ -6,7 +6,7 @@
       if (await condition()) return;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
-    throw Error(label + ': ' + document.querySelector('#transcript').textContent);
+    throw Error((typeof label === 'function' ? label() : label) + ': ' + document.querySelector('#transcript').textContent);
   };
   await until(() => document.querySelector('#status').dataset.state === 'ready', 'Pi RPC get_state never became ready');
   // Idle, the status shows the session's cost; hovering shows the session details.
@@ -329,7 +329,8 @@
   const menuText = () => document.querySelector('#command-menu').hidden ? '' : document.querySelector('#command-menu').textContent;
   const typeIn = value => { box.value = value; box.setSelectionRange(value.length, value.length); box.dispatchEvent(new Event('input')); };
   typeIn('/thinking ');
-  await until(() => menuText().includes('off'), '/thinking levels were not suggested');
+  // Which levels depends on the model (one that always reasons has no "off"); any of Pi's levels will do.
+  await until(() => /off|minimal|low|medium|high/.test(menuText()), () => '/thinking levels were not suggested: ' + JSON.stringify(menuText()));
   typeIn('/model ');
   await until(() => menuText().includes('current'), '/model did not suggest models with the current one marked');
   typeIn('Look at @mai');

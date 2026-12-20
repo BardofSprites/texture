@@ -42,6 +42,21 @@ button:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) { .window-controls button.close:hover { background: #c4423a; color: #fff; } }
 .window-controls svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .bar .app-menu svg { stroke-linecap: round; }
+/* Search in the open chat: the button at the top right, and while searching a field in place of the chat's name. */
+.bar .find-toggle { margin: 0 -6px 0 -4px; }
+.find-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; margin-left: -6px; padding: 0 2px 0 10px; height: 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.find-bar[hidden] { display: none; }
+.find-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.find-icon { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 1.9; stroke-linecap: round; }
+.find-bar input { flex: 1; min-width: 0; padding: 0 4px; border: 0; outline: none; background: none; color: var(--text); font: inherit; font-size: 14px; }
+.find-bar input::-webkit-search-cancel-button { display: none; }
+.find-count { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.find-bar .panel-toggle { margin: 0; width: 28px; height: 28px; }
+.find-bar .panel-toggle svg { width: 16px; height: 16px; }
+.find-bar .panel-toggle:disabled { opacity: .35; }
+body.finding .bar :is(#rename, #fork-banner, .device-wrap, #find-toggle) { display: none; }
+::highlight(find) { background-color: color-mix(in srgb, var(--accent) 30%, transparent); }
+::highlight(find-current) { background-color: var(--accent); color: #fff; }
 body.side-collapsed .sidebar, body.side-collapsed .side-resize { display: none; }
 .side-resize { flex: none; width: 7px; margin: 0 -4px 0 -3px; z-index: 5; cursor: col-resize; position: relative; }
 .side-resize::after { content: ''; position: absolute; inset: 0 3px; transition: background .12s; }
@@ -320,13 +335,29 @@ body.keyboard-up .footer-line { order: -1; margin: 0 0 8px; }
 .picker li { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border-radius: 7px; font-size: 13px; cursor: pointer; }
 .picker li .picker-note { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .picker li.selected { background: var(--line); }
-.picker li[aria-checked="true"]::after { content: '✓'; order: 1; color: var(--accent); }
+/* The current choice: the usual highlight, its name in the accent colour. */
+.picker li[aria-checked="true"] { background: var(--line); color: var(--accent); }
 /* Stars in the model picker (pickFrom's star): starred models first. */
-.picker-star { flex: none; display: grid; place-items: center; width: 22px; height: 22px; order: 2; margin: -3px -5px -3px 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; opacity: .35; } /* at the end, after the ✓ */
+.picker-star { flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: -3px -5px -3px 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; opacity: .35; } /* at the end */
 .picker-star svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
 .picker-star.on { color: var(--accent); opacity: 1; }
 .picker-star.on svg { fill: currentColor; }
-@media (hover: hover) { .picker li:not(.selected) .picker-star:not(.on) { opacity: 0; } .picker-star:hover { opacity: 1; } .picker-star:not(.on):hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); } }
+@media (hover: hover) { .picker li:not(.selected):not([aria-checked="true"]) .picker-star:not(.on) { opacity: 0; } .picker-star:hover { opacity: 1; } .picker-star:not(.on):hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); } }
+/* The current model shows an orange ✓ where its star goes; pointing at the row brings the star back to toggle. On a
+   touch screen the ✓ is the star's button: a tap stars it, and its star shows until the picker closes (.reveal). */
+.picker-check { display: none; font-size: 14px; line-height: 1; }
+.picker li[aria-checked="true"] .picker-star { opacity: 1; color: var(--accent); }
+.picker li[aria-checked="true"] .picker-star svg { display: none; }
+.picker li[aria-checked="true"] .picker-check { display: block; }
+.picker li[aria-checked="true"].reveal .picker-star svg { display: block; }
+.picker li[aria-checked="true"].reveal .picker-check { display: none; }
+.picker li[aria-checked="true"].reveal .picker-star:not(.on) { color: var(--muted); }
+@media (hover: hover) {
+  .picker li[aria-checked="true"]:hover .picker-star svg { display: block; }
+  .picker li[aria-checked="true"]:hover .picker-check { display: none; }
+  .picker li[aria-checked="true"]:hover .picker-star:not(.on) { color: var(--muted); }
+  .picker li[aria-checked="true"]:hover .picker-star:not(.on):hover { color: var(--text); }
+}
 #status { color: var(--muted); padding: 1px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 #status[data-state="ready"] { cursor: default; }
 #status[data-state="ready"]:focus-visible { background: var(--line); color: var(--text); }

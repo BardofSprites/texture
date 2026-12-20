@@ -342,8 +342,11 @@ window.textureReply = () => quoteSelection();
 // The desktop app's right-click menu asks this before it offers Reply.
 window.textureCanReply = () => !!chatSelection()?.text && !prompt.disabled;
 // And this, once it has put Reply in that menu: from then on the page's own button stays away. The desktop app has
-// Reply in its right-click menu, so it never shows the button; the web and phone pages keep it.
-let nativeSelectionMenu = !pi.remote;
+// Reply in its right-click menu and the Android app in the system one, so neither shows the button; a browser keeps it.
+// The Android app is known from the start (its bridge is there before this page runs), so its first selection doesn't
+// flash the page's button before the system menu takes over.
+const androidApp = !!window.Capacitor?.isNativePlatform?.() && window.Capacitor.getPlatform?.() === 'android';
+let nativeSelectionMenu = !pi.remote || androidApp;
 window.textureNativeReply = () => { nativeSelectionMenu = true; quoteButton.hidden = true; };
 document.addEventListener('selectionchange', () => requestAnimationFrame(placeQuoteButton));
 scroll.addEventListener('scroll', () => { if (!quoteButton.hidden) placeQuoteButton(); });
@@ -1194,7 +1197,8 @@ let closePicker;
 function pickFrom(anchor, items, { filter = false, star } = {}) {
   closePicker?.(null);
   const box = $('picker'), list = $('picker-list'), input = $('picker-filter');
-  const sort = () => { if (star) items = [...items.filter(item => item.starred), ...items.filter(item => !item.starred)]; };
+  const original = items; // starred ones keep the list's own order, however they were starred
+  const sort = () => { if (star) items = [...original.filter(item => item.starred), ...original.filter(item => !item.starred)]; };
   sort();
   let shown = items, selected = Math.max(0, items.findIndex(item => item.current));
   return new Promise(resolve => {
@@ -1218,14 +1222,16 @@ function pickFrom(anchor, items, { filter = false, star } = {}) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'picker-star' + (item.starred ? ' on' : '');
+          if (item.revealed) li.classList.add('reveal');
           button.title = item.starred ? 'Unstar' : 'Star: keep it at the top';
           button.setAttribute('aria-label', button.title);
           button.setAttribute('aria-pressed', String(!!item.starred));
-          button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+          button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg><span class="picker-check" aria-hidden="true">✓</span>';
           // Toggles in place: the row stays highlighted where the list moves it, and the picker stays open.
           button.onmousedown = event => {
             event.preventDefault(); event.stopPropagation();
             item.starred = !item.starred;
+            item.revealed = true; // its star stays in view (over the current model's ✓) until the picker closes
             star(item);
             sort();
             const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
@@ -1466,6 +1472,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveD
 
 function activate(chat) {
   showView(null);
+  if (active !== chat) closeFind(false); // a search belongs to the chat it was made in
   if (leaving) { leaving.el.remove(); leaving = null; }
   if (active === chat) return;
   const first = !active;
@@ -2333,6 +2340,7 @@ const viewTitles = { packages: 'Packages', usage: 'Usage' };
 function showView(name) {
   if (view === name) return;
   view = name;
+  if (name) closeFind(false);
   for (const other of Object.keys(viewTitles)) {
     $(other).hidden = other !== name;
     $(other + '-nav').classList.toggle('active', other === name);
@@ -2684,9 +2692,113 @@ addEventListener('keydown', event => {
   event.preventDefault();
   $('reply-drop').click();
 });
+// Search in the open chat: Ctrl/Cmd+F or the button at the top right. Matches are marked with the browser's highlight
+// API (the chat itself isn't changed), the current one stronger; Enter and Shift+Enter (or the arrows) move between
+// them, scrolling each into view and opening a folded work block it is in. Escape, × or Back closes it. It searches
+// what the chat shows, so a reply still streaming in is found as far as it has come; typing searches again.
+const find = { ranges: [], index: -1, timer: null };
+const findSupported = 'highlights' in CSS;
+function openFind() {
+  if (!active || view) return;
+  document.body.classList.add('finding');
+  $('find-bar').hidden = false;
+  $('find-input').focus();
+  $('find-input').select();
+  if ($('find-input').value) runFind(false);
+}
+function closeFind(refocus = true) {
+  if ($('find-bar').hidden) return false;
+  $('find-bar').hidden = true;
+  document.body.classList.remove('finding');
+  clearTimeout(find.timer);
+  find.ranges = []; find.index = -1;
+  if (findSupported) { CSS.highlights.delete('find'); CSS.highlights.delete('find-current'); }
+  if (refocus) focusPrompt();
+  return true;
+}
+// Every match in the chat in front, as ranges. A match may run across formatting (a bold word, a link), as the text
+// of each message is searched as one.
+function findRanges(query) {
+  const ranges = [];
+  if (!query || !active) return ranges;
+  const needle = query.toLowerCase();
+  const skip = 'button, .message-actions, .message-label, .katex-mathml, svg, style, script, iframe, textarea';
+  for (const block of active.el.children) {
+    const nodes = [], walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    });
+    let text = '';
+    for (let node; (node = walker.nextNode());) { nodes.push({ node, at: text.length }); text += node.data; }
+    const lower = text.toLowerCase();
+    // The node a position falls in, and where in it.
+    const locate = (pos, end) => {
+      let lo = 0, hi = nodes.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (nodes[mid].at < pos || (!end && nodes[mid].at === pos)) lo = mid; else hi = mid - 1; }
+      return [nodes[lo].node, pos - nodes[lo].at];
+    };
+    for (let i = lower.indexOf(needle); i !== -1; i = lower.indexOf(needle, i + needle.length)) {
+      const range = new Range();
+      range.setStart(...locate(i, false));
+      range.setEnd(...locate(i + needle.length, true));
+      ranges.push(range);
+    }
+  }
+  return ranges;
+}
+function runFind(keepPlace = true) {
+  const query = $('find-input').value.trim();
+  const before = find.ranges[find.index];
+  find.ranges = findRanges(query);
+  // Start at the first match from where you are reading, not the top of the chat.
+  const top = scroll.getBoundingClientRect().top;
+  find.index = !find.ranges.length ? -1 : keepPlace && before ? Math.max(0, find.ranges.findIndex(r => r.compareBoundaryPoints(Range.START_TO_START, before) >= 0))
+    : Math.max(0, find.ranges.findIndex(r => r.getBoundingClientRect().bottom > top));
+  showFind(true);
+}
+function showFind(move) {
+  const count = find.ranges.length, query = $('find-input').value.trim();
+  $('find-count').textContent = !query ? '' : count ? (find.index + 1) + ' of ' + count : 'No matches';
+  $('find-prev').disabled = $('find-next').disabled = count < 2;
+  if (!findSupported) return;
+  CSS.highlights.set('find', new Highlight(...find.ranges));
+  const current = find.ranges[find.index];
+  if (current) CSS.highlights.set('find-current', new Highlight(current)); else CSS.highlights.delete('find-current');
+  if (!move || !current) return;
+  for (let el = current.startContainer.parentElement; el && el !== active.el; el = el.parentElement) if (el.matches('details:not([open])')) el.open = true;
+  const box = current.getBoundingClientRect(), area = scroll.getBoundingClientRect();
+  if (box.top < area.top + 40 || box.bottom > area.bottom - 40) scroll.scrollTop += box.top - area.top - scroll.clientHeight / 3;
+  current.startContainer.parentElement.scrollIntoView({ block: 'nearest', inline: 'nearest' }); // a wide code block or table
+}
+function stepFind(by) {
+  if (!find.ranges.length) return;
+  find.index = (find.index + by + find.ranges.length) % find.ranges.length;
+  showFind(true);
+}
+$('find-toggle').onclick = openFind;
+$('find-close').onclick = () => closeFind();
+$('find-next').onclick = () => stepFind(1);
+$('find-prev').onclick = () => stepFind(-1);
+// The arrows leave focus (and a phone's keyboard) in the field.
+for (const id of ['find-next', 'find-prev']) $(id).addEventListener('mousedown', event => event.preventDefault());
+$('find-input').addEventListener('input', () => { clearTimeout(find.timer); find.timer = setTimeout(() => { find.timer = null; runFind(false); }, 150); });
+$('find-input').addEventListener('keydown', event => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    if (find.timer) { clearTimeout(find.timer); find.timer = null; runFind(false); } // typed just now: search first
+    else stepFind(event.shiftKey ? -1 : 1);
+  } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
+});
+addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && active && !view && !document.querySelector('dialog[open]')) {
+    event.preventDefault();
+    openFind();
+  }
+});
+
 window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
+  if (closeFind(false)) return true;
   if (!$('device-menu').hidden) { closeDeviceMenu(); return true; }
   if (document.body.classList.contains('side-open')) { setDrawer(false); return true; }
   if (view) { showView(null); return true; }
