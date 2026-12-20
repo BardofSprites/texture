@@ -1,9 +1,12 @@
 name: Release
 
+# Pushing a version tag (git tag v0.4.0 && git push origin v0.4.0) publishes its release straight away, with notes
+# from the commits since the last one; the .deb and the APK are attached as they finish. Versions before 1.0.0 (and
+# ones like 1.0.0-rc.1) are pre-releases.
 on:
-  release:
-    types: [published]
-  # Build for an existing release by hand: Actions → Release → Run workflow.
+  push:
+    tags: ['v*']
+  # Again for a tag already pushed (a failed build, say): Actions → Release → Run workflow.
   workflow_dispatch:
     inputs:
       tag:
@@ -14,10 +17,28 @@ permissions:
   contents: write
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  # Publishes the release for the tag, unless it is there already (a rerun, or one made by hand).
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ ! "$TAG" =~ ^v?([0-9]+)(\.[0-9]+)?(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag is not a version: $TAG"; exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "The release for $TAG is already there."; exit 0; fi
+          prerelease=()
+          if [ "${BASH_REMATCH[1]}" = 0 ] || [ -n "${BASH_REMATCH[4]}" ]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes "${prerelease[@]}"
+
   deb:
+    needs: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -43,6 +64,7 @@ jobs:
   # The Android app. Signed with the key in the repository secrets (see docs/android.md), so each release installs
   # over the last one; without them it is signed with a throwaway debug key instead.
   apk:
+    needs: release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -71,10 +93,11 @@ jobs:
           TEXTURE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           TEXTURE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          export TEXTURE_VERSION=$(node -e '
+          TEXTURE_VERSION=$(node -e '
             const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(-[0-9A-Za-z.-]+)?$/.exec(process.env.TAG);
             if (!m) { console.error("Tag is not a version: " + process.env.TAG); process.exit(1); }
             console.log(`${m[1]}.${m[2] ?? 0}.${m[3] ?? 0}${m[4] ?? ""}`);')
+          export TEXTURE_VERSION
           cd android
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/texture.jks"
