@@ -99,14 +99,25 @@ jobs:
             console.log(`${m[1]}.${m[2] ?? 0}.${m[3] ?? 0}${m[4] ?? ""}`);')
           export TEXTURE_VERSION
           cd android
+          # Maven Central sometimes turns GitHub's machines away for a while ("429 Too Many Requests") as Gradle
+          # downloads its tools: a failed download is tried again, after a minute and then two. Any other failure
+          # (a compile error) stops the build straight away.
+          gradle() {
+            for wait in 60 120 0; do
+              if ./gradlew --no-daemon "$@" 2>&1 | tee "$RUNNER_TEMP/gradle.log"; then return 0; fi
+              if [ "$wait" = 0 ] || ! grep -qE 'status code (429|5[0-9][0-9])|Could not GET|Could not resolve' "$RUNNER_TEMP/gradle.log"; then return 1; fi
+              echo "::warning::Gradle could not download everything; trying again in ${wait}s."
+              sleep "$wait"
+            done
+          }
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/texture.jks"
             export TEXTURE_KEYSTORE="$RUNNER_TEMP/texture.jks"
-            ./gradlew --no-daemon assembleRelease
+            gradle assembleRelease
             cp app/build/outputs/apk/release/app-release.apk "../texture_${TEXTURE_VERSION}.apk"
           else
             echo "::warning::No signing key in the repository secrets: the APK is debug-signed and will not install over a differently signed one."
-            ./gradlew --no-daemon assembleDebug
+            gradle assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk "../texture_${TEXTURE_VERSION}.apk"
           fi
       - run: gh release upload "$TAG" texture_*.apk --clobber
