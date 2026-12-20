@@ -24,6 +24,12 @@
 
         </activity>
 
+        <!-- Keeps the app connected while Pi works with the app out of sight (WorkService.java). -->
+        <service
+            android:name=".WorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -40,4 +46,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- "Pi finished" notifications (NotifyPlugin). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Staying connected while Pi works in the background (WorkService). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 </manifest>

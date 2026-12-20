@@ -117,6 +117,26 @@ public class NotifyPlugin extends Plugin {
         }
     }
 
+    // While Pi works: keeps the app running out of sight (WorkService), with text for its notification. Started while
+    // the app is on screen, as Android allows it only then; calling it again just updates the text.
+    @PluginMethod
+    public void working(PluginCall call) {
+        Intent intent = new Intent(getContext(), WorkService.class).putExtra(WorkService.EXTRA_TEXT, call.getString("text", ""));
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(getContext(), intent);
+            call.resolve();
+        } catch (RuntimeException err) {
+            call.reject("Android did not let Texture keep running: " + err.getMessage());
+        }
+    }
+
+    // Nothing is working any more: the app may be frozen in the background again.
+    @PluginMethod
+    public void idle(PluginCall call) {
+        getContext().stopService(new Intent(getContext(), WorkService.class));
+        call.resolve();
+    }
+
     // Takes a chat's notification away (you opened that chat yourself).
     @PluginMethod
     public void clear(PluginCall call) {

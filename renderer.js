@@ -498,7 +498,20 @@ function textOf(content) {
 }
 
 let handoffText = null; // a chat moving between devices: see Devices below
+// In the Android app: while any chat works, the app is kept running out of sight (WorkService.java), so it stays
+// connected and can say when Pi finishes; it is let go as soon as nothing is working.
+let workingText = null;
+function keepRunning() {
+  const busy = [...chats.values()].filter(c => c.busy);
+  const text = !busy.length ? null : busy.length === 1 ? busy[0].title || 'New chat' : busy.length + ' chats';
+  if (text === workingText) return;
+  // A new title for the notification only while you're here: Android won't let it be started again from the background.
+  if (text !== null && workingText !== null && document.hidden) return;
+  workingText = text;
+  androidNotify(text === null ? 'idle' : 'working', { text: text ?? '' })?.catch(() => {});
+}
 function controls() {
+  keepRunning();
   const chat = active ?? {};
   const held = active && heldElsewhere(active);
   // You can write while the app starts and the chat connects or opens; the send button (and Enter) waits until it is ready.
