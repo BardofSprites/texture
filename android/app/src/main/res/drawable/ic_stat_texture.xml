@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The status bar's notification icon: the logo's lattice pie in one colour (Android tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- The rim. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M12,2a10,10 0,1 1,0 20a10,10 0,1 1,0 -20z M12,4a8,8 0,1 0,0 16a8,8 0,1 0,0 -16z" />
+    <!-- The lattice: two strips each way across the filling, at 45 degrees. -->
+    <group
+        android:pivotX="12"
+        android:pivotY="12"
+        android:rotation="45">
+        <clip-path android:pathData="M12,4a8,8 0,1 1,0 16a8,8 0,1 1,0 -16z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M2,7.6h20v2.6h-20z M2,13.8h20v2.6h-20z M7.6,2h2.6v20h-2.6z M13.8,2h2.6v20h-2.6z" />
+    </group>
+</vector>

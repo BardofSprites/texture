@@ -38,4 +38,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "Pi finished" notifications (NotifyPlugin). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 </manifest>

@@ -25,6 +25,8 @@ const argCache = new Map();
 const touchScreen = matchMedia('(pointer: coarse)');
 function focusPrompt() { if (!touchScreen.matches || document.activeElement === prompt) prompt.focus(); }
 // A tap that only dismisses a popup (a picker, the chat's cost card) leaves the keyboard up: it does not take focus.
+// The Android app's notifications (NotifyPlugin.java; see finishedPing). Null outside the app.
+const androidNotify = (method, options) => window.Capacitor?.isNativePlatform?.() ? window.Capacitor.nativePromise?.('TextureNotify', method, options) : null;
 const keepKeyboard = event => { if (touchScreen.matches && document.activeElement === prompt) event.preventDefault(); };
 // Taps on root (or, with a selector, on what matches it inside root) leave a phone's keyboard up. Android can still
 // take focus from the message box on the tap, which puts the keyboard away, so if it did, the box gets it straight back.
@@ -1425,6 +1427,7 @@ function activate(chat) {
   }
   active = chat;
   chat.el.hidden = false;
+  androidNotify('clear', { tag: chat.sessionFile || chat.id })?.catch(() => {}); // you're here now
   prompt.value = first ? chat.draft || prompt.value : chat.draft; // what you typed while the app started up stays
   attachments = chat.attachments; renderAttachments();
   replies = chat.replies ?? []; renderReplies();
@@ -2108,6 +2111,8 @@ $('composer').addEventListener('submit', async event => {
     }
   }
   const chat = active, sent = attachments, replied = replies, message = withReplies(typed);
+  const askNotify = !localStorage.getItem('notifyAsked') && androidNotify('requestPermission');
+  if (askNotify) { localStorage.setItem('notifyAsked', '1'); askNotify.catch(() => {}); }
   if (sent.length && chat.model?.input && !chat.model.input.includes('image')) {
     return error((chat.model.name ?? chat.model.id) + " can't read images. Switch with /model or remove the images.");
   }
@@ -2768,28 +2773,48 @@ if (matchMedia('(pointer: coarse)').matches) {
 }
 // When a longer run ends (8 seconds or more): a double tap of vibration on a phone, and on the desktop a notification
 // if the window isn't in front or another chat is; a click on it brings you to the chat.
+// In the Android app, a notification too when you are elsewhere (the app in the background, or another chat in
+// front): Android's own, through NotifyPlugin.java, as its WebView has no web notifications. Permission is asked once,
+// when you first send a message (Android can't ask while the app is in the background).
 function finishedPing(chat) {
   const took = Date.now() - (chat.runStarted ?? Date.now());
   chat.runStarted = null;
   if (took < 8000) return;
+  const elsewhere = document.visibilityState !== 'visible' || !document.hasFocus() || chat !== active;
+  const answer = [...chat.el.querySelectorAll('.message.assistant .message-body')].pop()?.textContent.replace(/\s+/g, ' ').trim() ?? '';
+  const title = 'Pi finished' + (chat.title ? ' · ' + chat.title.slice(0, 60) : ''), body = answer.slice(0, 300) || 'Took ' + minutes(took) + '.';
+  const path = chat.sessionFile;
   if (matchMedia('(pointer: coarse)').matches) {
+    const shown = elsewhere && androidNotify('show', { title, body, tag: path || chat.id, chatId: chat.id, path: path ?? '' });
+    if (shown) { shown.catch(() => {}); return; } // the notification buzzes itself
     const native = window.Capacitor?.nativePromise?.('Haptics', 'notification', { type: 'SUCCESS' });
     if (native) native.catch(() => navigator.vibrate?.([30, 70, 30])); else navigator.vibrate?.([30, 70, 30]);
     return;
   }
-  if (!('Notification' in window) || Notification.permission !== 'granted') return;
-  if (document.visibilityState === 'visible' && document.hasFocus() && chat === active) return;
-  const answer = [...chat.el.querySelectorAll('.message.assistant .message-body')].pop()?.textContent.replace(/\s+/g, ' ').trim() ?? '';
-  const path = chat.sessionFile;
-  const note = new Notification('Pi finished' + (chat.title ? ' · ' + chat.title.slice(0, 60) : ''), { body: answer.slice(0, 140) || 'Took ' + minutes(took) + '.', tag: path || chat.id });
+  if (!('Notification' in window) || Notification.permission !== 'granted' || !elsewhere) return;
+  const note = new Notification(title, { body: body.slice(0, 140), tag: path || chat.id });
   note.onclick = () => {
     note.close();
     pi.focusWindow?.().catch(() => {});
     window.focus();
-    if (chats.get(chat.id) === chat) { if (active !== chat) activate(chat); } // still open here
-    else if (path && active?.sessionFile !== path) document.querySelector('#history button[data-path="' + CSS.escape(path) + '"]')?.click();
+    openFinished({ chatId: chat.id, path });
   };
 }
+// From a "Pi finished" notification: its chat, if it is still open here, or else the saved one from the list.
+function openFinished({ chatId, path }) {
+  const chat = chats.get(chatId);
+  if (chat) { if (active !== chat) activate(chat); }
+  else if (path && active?.sessionFile !== path) document.querySelector('#history button[data-path="' + CSS.escape(path) + '"]')?.click();
+}
+window.textureOpenChat = openFinished;
+// A tap on one that started the app: once the list of chats is there to open it from.
+const takeOpened = androidNotify('takeOpened');
+if (takeOpened) (async () => {
+  const { opened } = await takeOpened.catch(() => ({}));
+  if (!opened) return;
+  for (let i = 0; i < 40 && !document.querySelector('#history button[data-path]'); i++) await new Promise(r => setTimeout(r, 250));
+  openFinished(opened);
+})();
 // A short, light vibration: the Android app's haptics plugin, or the browser's vibration where there is one.
 function buzz() {
   const native = window.Capacitor?.nativePromise?.('Haptics', 'impact', { style: 'LIGHT' });
