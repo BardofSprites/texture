@@ -1189,9 +1189,13 @@ async function setThinking(chat, level) {
 
 // The picker: a small menu above the footer, with a filter for long lists. Resolves with the chosen item or null.
 let closePicker;
-function pickFrom(anchor, items, { filter = false } = {}) {
+// star: when given, each row has a star (item.starred) that toggles without choosing; star(item) saves it. Starred
+// rows come first, in their own order.
+function pickFrom(anchor, items, { filter = false, star } = {}) {
   closePicker?.(null);
   const box = $('picker'), list = $('picker-list'), input = $('picker-filter');
+  const sort = () => { if (star) items = [...items.filter(item => item.starred), ...items.filter(item => !item.starred)]; };
+  sort();
   let shown = items, selected = Math.max(0, items.findIndex(item => item.current));
   return new Promise(resolve => {
     // Highlight an item; scroll it into view only for the keyboard, so hovering a half-visible row doesn't scroll the list under the mouse.
@@ -1210,6 +1214,28 @@ function pickFrom(anchor, items, { filter = false } = {}) {
         const label = document.createElement('span'); label.textContent = item.label;
         li.append(label);
         if (item.note) { const note = document.createElement('span'); note.className = 'picker-note'; note.textContent = item.note; li.append(note); }
+        if (star) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'picker-star' + (item.starred ? ' on' : '');
+          button.title = item.starred ? 'Unstar' : 'Star: keep it at the top';
+          button.setAttribute('aria-label', button.title);
+          button.setAttribute('aria-pressed', String(!!item.starred));
+          button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>';
+          // Toggles in place: the row stays highlighted where the list moves it, and the picker stays open.
+          button.onmousedown = event => {
+            event.preventDefault(); event.stopPropagation();
+            item.starred = !item.starred;
+            star(item);
+            sort();
+            const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+            shown = items.filter(it => words.every(word => (it.label + ' ' + (it.note ?? '')).toLowerCase().includes(word)));
+            selected = Math.max(0, shown.indexOf(item));
+            render();
+          };
+          button.onclick = event => event.stopPropagation();
+          li.append(button);
+        }
         li.onmousedown = event => { event.preventDefault(); done(item); };
         li.onmousemove = () => { if (selected !== i) select(i, false); };
         return li;
@@ -1273,15 +1299,25 @@ function pickFrom(anchor, items, { filter = false } = {}) {
 // message box, and afterwards the message box gets focus back only if it had it (elsewhere it always does).
 const keepFocus = () => !matchMedia('(pointer: coarse)').matches || document.activeElement === prompt;
 for (const id of ['model-name', 'thinking-level']) $(id).addEventListener('mousedown', event => event.preventDefault());
+// Starred models, kept on this device as "provider/id": they come first in the model picker.
+function starredModels() {
+  try { return new Set(JSON.parse(localStorage.getItem('starredModels')) ?? []); } catch { return new Set(); }
+}
+function starModel(model, on) {
+  const all = starredModels(), key = model.provider + '/' + model.id;
+  if (on) all.add(key); else all.delete(key);
+  localStorage.setItem('starredModels', JSON.stringify([...all]));
+}
 $('model-name').onclick = async () => {
   const chat = active, refocus = keepFocus();
   if (closePicker) return closePicker(null);
   try {
     const { models } = await rpc('get_available_models', undefined, chat);
+    const starred = starredModels();
     const choice = await pickFrom($('model-name'), models.map(m => ({
-      label: m.name ?? m.id, note: m.provider, model: m,
+      label: m.name ?? m.id, note: m.provider, model: m, starred: starred.has(m.provider + '/' + m.id),
       current: chat.model?.provider === m.provider && chat.model?.id === m.id,
-    })), { filter: models.length > 8 });
+    })), { filter: models.length > 8, star: item => starModel(item.model, item.starred) });
     if (choice && !choice.current) await setModel(chat, choice.model.provider, choice.model.id);
   } catch (err) { error(err.message ?? String(err), chat); }
   if (chat === active && refocus) prompt.focus();

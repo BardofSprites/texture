@@ -317,10 +317,16 @@ body.keyboard-up .footer-line { order: -1; margin: 0 0 8px; }
 .picker.narrow { width: 180px; }
 .picker input { margin: 0 0 6px; padding: 6px 9px; font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; outline: none; }
 .picker ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
-.picker li { display: flex; gap: 8px; align-items: baseline; padding: 6px 9px; border-radius: 7px; font-size: 13px; cursor: pointer; }
+.picker li { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border-radius: 7px; font-size: 13px; cursor: pointer; }
 .picker li .picker-note { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .picker li.selected { background: var(--line); }
-.picker li[aria-checked="true"]::after { content: '✓'; color: var(--accent); }
+.picker li[aria-checked="true"]::after { content: '✓'; order: 1; color: var(--accent); }
+/* Stars in the model picker (pickFrom's star): starred models first. */
+.picker-star { flex: none; display: grid; place-items: center; width: 22px; height: 22px; order: 2; margin: -3px -5px -3px 0; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); cursor: pointer; opacity: .35; } /* at the end, after the ✓ */
+.picker-star svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.picker-star.on { color: var(--accent); opacity: 1; }
+.picker-star.on svg { fill: currentColor; }
+@media (hover: hover) { .picker li:not(.selected) .picker-star:not(.on) { opacity: 0; } .picker-star:hover { opacity: 1; } .picker-star:not(.on):hover { color: var(--text); background: color-mix(in srgb, var(--text) 8%, transparent); } }
 #status { color: var(--muted); padding: 1px 6px; border-radius: 6px; font-variant-numeric: tabular-nums; }
 #status[data-state="ready"] { cursor: default; }
 #status[data-state="ready"]:focus-visible { background: var(--line); color: var(--text); }
