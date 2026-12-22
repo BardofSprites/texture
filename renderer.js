@@ -2414,6 +2414,7 @@ function showView(name) {
   for (const other of Object.keys(viewTitles)) {
     $(other).hidden = other !== name;
     $(other + '-nav').classList.toggle('active', other === name);
+    other === name ? $(other + '-nav').setAttribute('aria-current', 'page') : $(other + '-nav').removeAttribute('aria-current');
   }
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
   if ($('catalog-dialog').open) $('catalog-dialog').close();
