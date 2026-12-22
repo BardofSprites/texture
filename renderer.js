@@ -2418,7 +2418,8 @@ function showView(name) {
   }
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
   if ($('catalog-dialog').open) $('catalog-dialog').close();
-  if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); $('installed-filter').focus(); }
+  // With a keyboard the search is ready to type in; on a touch screen focusing it would pop up the keyboard unasked.
+  if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); if (!touchScreen.matches) $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
   if (name === 'settings') { renderThemes(); document.querySelector('.theme-card[aria-pressed="true"]')?.focus(); }
   renderHistory();
@@ -2637,12 +2638,15 @@ function removePackage(pkg) {
 // Browse catalog: a floating window over the list, with popular packages until you search. Esc or × closes it.
 function openCatalog(query) {
   const dialog = $('catalog-dialog');
+  // A dialog focuses its first field (the search) on opening; on a touch screen that brings up the keyboard, so
+  // there it starts on the close button instead.
+  $('catalog-close').autofocus = touchScreen.matches;
   if (!dialog.open) dialog.showModal();
   showCatalogGrid();
   if (query !== undefined && query !== catalogQuery) { $('catalog-query').value = query; searchCatalog(query); }
   else if (catalogQuery === undefined) searchCatalog('');
   else renderCatalog();
-  $('catalog-query').focus();
+  if (!touchScreen.matches) $('catalog-query').focus();
 }
 $('browse-catalog').onclick = () => openCatalog();
 $('catalog-close').onclick = () => $('catalog-dialog').close();
@@ -2863,7 +2867,8 @@ function closePackagePage({ focus = true } = {}) {
   $('packages-home').hidden = false;
   if (!focus) return;
   const key = from?.source ? 'open:' + from.source : null;
-  ([...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === key) ?? $('installed-filter')).focus();
+  // Back to the card you came from; failing that the search, but not on a touch screen, where that brings up the keyboard.
+  ([...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === key) ?? (touchScreen.matches ? null : $('installed-filter')))?.focus();
 }
 $('package-back').onclick = () => closePackagePage();
 // README links open outside Texture; a relative one is resolved against the package's GitHub repository.
