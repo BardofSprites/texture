@@ -52,6 +52,49 @@ function renderThemes() {
   };
   list.replaceChildren(...group('Dark', THEMES.filter(t => t.note !== 'Light')), ...group('Light', THEMES.filter(t => t.note === 'Light')));
 }
+// Keyboard shortcuts: each action's keys, which Settings lets you change (kept on this device). A shortcut is written
+// as its modifiers and then the key, as in 'Mod+Shift+Q', where Mod is Ctrl (⌘ on a Mac). Keys are read by where they
+// are on the keyboard (event.code), so a shortcut works the same in any keyboard layout.
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
+const SHORTCUTS = [
+  { id: 'new', label: 'New chat', group: 'Chats', keys: 'Mod+N' },
+  { id: 'folder', label: 'Open folder', group: 'Chats', keys: 'Mod+O' },
+  { id: 'search', label: 'Search chats', group: 'Chats', keys: 'Mod+K' },
+  { id: 'find', label: 'Search this chat', group: 'Chats', keys: 'Mod+F' },
+  { id: 'reply', label: 'Reply to selected text', group: 'Chats', keys: 'Mod+Shift+Q' },
+  { id: 'packages', label: 'Packages', group: 'Go to', keys: 'Mod+P' },
+  { id: 'usage', label: 'Usage', group: 'Go to', keys: 'Mod+U' },
+  { id: 'settings', label: 'Settings', group: 'Go to', keys: 'Mod+,' },
+  { id: 'sidebar', label: 'Show or hide the sidebar', group: 'Window', keys: 'Mod+B' },
+];
+const shortcutDefaults = Object.fromEntries(SHORTCUTS.map(item => [item.id, item.keys]));
+let shortcutKeys = { ...shortcutDefaults };
+try {
+  for (const [id, keys] of Object.entries(JSON.parse(localStorage.getItem('shortcuts') || '{}')))
+    if (id in shortcutDefaults && typeof keys === 'string') shortcutKeys[id] = keys;
+} catch {}
+let recordingShortcut = null; // the action whose new keys Settings is waiting for
+const namedCodes = { Comma: ',', Period: '.', Slash: '/', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Backslash: '\\',
+  Minus: '-', Equal: '=', Backquote: '`', Space: 'Space', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete', Tab: 'Tab',
+  Escape: 'Escape', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Home: 'Home', End: 'End',
+  PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert' };
+const keyOf = event => {
+  const code = event.code || '';
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  if (/^F\d{1,2}$/.test(code) || namedCodes[code]) return namedCodes[code] ?? code;
+  return /^[a-z0-9]$/i.test(event.key ?? '') ? event.key.toUpperCase() : null; // no code (some on-screen keyboards)
+};
+// The pressed keys, written the way shortcuts are; null for a modifier alone or a key Texture can't name.
+function comboOf(event) {
+  const key = keyOf(event);
+  return key && [(event.ctrlKey || event.metaKey) && 'Mod', event.altKey && 'Alt', event.shiftKey && 'Shift', key].filter(Boolean).join('+');
+}
+const shortcutIs = (event, id) => !recordingShortcut && !!shortcutKeys[id] && comboOf(event) === shortcutKeys[id];
+const keyNames = { Mod: isMac ? '⌘' : 'Ctrl', Alt: isMac ? '⌥' : 'Alt', Shift: isMac ? '⇧' : 'Shift', Up: '↑', Down: '↓', Left: '←', Right: '→' };
+const keyParts = keys => keys ? keys.split('+').map(part => keyNames[part] ?? part) : [];
+const keysText = keys => keyParts(keys).join(isMac ? '' : '+');
+const shortcutText = id => keysText(shortcutKeys[id]);
 const transcripts = $('transcript'), prompt = $('prompt'), scroll = $('scroll');
 let scrollFrame;
 // Pi's built-in CLI commands are not in get_commands; Texture runs the ones RPC supports itself.
@@ -416,7 +459,7 @@ scroll.addEventListener('scroll', () => { if (!quoteButton.hidden) placeQuoteBut
 quoteButton.addEventListener('mousedown', event => event.preventDefault()); // keep the selection
 quoteButton.addEventListener('click', quoteSelection);
 document.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'q' && quoteSelection()) event.preventDefault();
+  if (shortcutIs(event, 'reply') && quoteSelection()) event.preventDefault();
 });
 
 // Every link in the chat opens outside Texture: web links in the browser, paths in their app.
@@ -1881,9 +1924,9 @@ $('chat-search').addEventListener('keydown', event => {
   }
   if (event.key === 'Enter') { event.preventDefault(); $('history').querySelector('button.side-item:not(:disabled)')?.click(); }
 });
-// Ctrl+K (⌘K) jumps to the search field, opening the sidebar on a phone.
+// Ctrl+K (⌘K, or what Settings changed it to) jumps to the search field, opening the sidebar on a phone.
 addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+  if (shortcutIs(event, 'search')) {
     event.preventDefault();
     if (narrow.matches) setDrawer(true); else if (document.body.classList.contains('side-collapsed')) setSideCollapsed(false);
     $('chat-search').focus(); $('chat-search').select();
@@ -2428,7 +2471,7 @@ $('rename').onclick = () => {
 // Packages: what Pi loads for you, each extension, skill and prompt switchable, and the catalog to add more.
 // The sidebar's Packages and Usage open in place of the chat; picking a chat or New chat goes back.
 let view = null, installed, catalogQuery;
-const viewTitles = { packages: 'Packages', usage: 'Usage', settings: 'Settings' };
+const viewTitles = { packages: 'Packages', usage: 'Usage' };
 function showView(name) {
   if (view === name) return;
   view = name;
@@ -2440,15 +2483,155 @@ function showView(name) {
   }
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
   if ($('catalog-dialog').open) $('catalog-dialog').close();
+  if ($('settings-dialog').open) $('settings-dialog').close();
   // With a keyboard the search is ready to type in; on a touch screen focusing it would pop up the keyboard unasked.
   if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); if (!touchScreen.matches) $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
-  if (name === 'settings') { renderThemes(); document.querySelector('.theme-card[aria-pressed="true"]')?.focus(); }
   renderHistory();
 }
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
-$('settings-nav').onclick = () => showView('settings');
+// Settings: a floating window over whatever is open, with Themes and Shortcuts as tabs. The gear (or its shortcut)
+// opens it and closes it again; so do Esc, the close button and a click outside it.
+const settingsDialog = $('settings-dialog');
+const settingsTabs = { themes: 'Themes', shortcuts: 'Keyboard shortcuts' };
+let settingsTab = 'themes';
+function showSettingsTab(tab) {
+  settingsTab = tab;
+  for (const name of Object.keys(settingsTabs)) {
+    const on = name === tab;
+    $('settings-tab-' + name).setAttribute('aria-selected', String(on));
+    $('settings-tab-' + name).tabIndex = on ? 0 : -1;
+    $('settings-' + name).hidden = !on;
+  }
+  $('settings-section-title').textContent = settingsTabs[tab];
+  stopRecording();
+  shortcutNote('');
+  if (tab === 'themes') renderThemes(); else renderShortcuts();
+}
+function openSettings(tab = settingsTab) {
+  if ($('catalog-dialog').open) $('catalog-dialog').close();
+  showSettingsTab(tab);
+  settingsDialog.showModal();
+  $('settings-nav').classList.add('active');
+  $('settings-nav').setAttribute('aria-expanded', 'true');
+  // With a keyboard, straight to the theme in use (arrows then move through them); on a touch screen nothing is focused.
+  if (touchScreen.matches) document.activeElement?.blur();
+  else (tab === 'themes' ? document.querySelector('.theme-card[aria-pressed="true"]') : $('settings-tab-' + tab))?.focus();
+}
+settingsDialog.addEventListener('close', () => {
+  stopRecording();
+  $('settings-nav').classList.remove('active');
+  $('settings-nav').setAttribute('aria-expanded', 'false');
+});
+settingsDialog.addEventListener('click', event => { if (event.target === settingsDialog) settingsDialog.close(); }); // the backdrop
+$('settings-close').onclick = () => settingsDialog.close();
+$('settings-nav').onclick = () => settingsDialog.open ? settingsDialog.close() : openSettings();
+for (const name of Object.keys(settingsTabs)) $('settings-tab-' + name).onclick = () => showSettingsTab(name);
+// Arrow keys move between the tabs, as in any tab list.
+document.querySelector('.settings-tablist').addEventListener('keydown', event => {
+  if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  const names = Object.keys(settingsTabs);
+  const next = names[(names.indexOf(settingsTab) + (event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1) + names.length) % names.length];
+  showSettingsTab(next);
+  $('settings-tab-' + next).focus();
+});
+
+// Shortcuts: each action with its keys. Clicking the keys records new ones: press them (Esc cancels, Backspace
+// leaves the action without a shortcut). Keys another action had move over, and that one is left without.
+// Editing keys (copy, paste, undo, select all), the window's own (quit, close, zoom) and keys without Ctrl, ⌘ or Alt
+// (they'd take over typing) are refused; F1–F12 work alone.
+const reservedKeys = new Set(['Mod+C', 'Mod+V', 'Mod+X', 'Mod+A', 'Mod+Z', 'Mod+Shift+Z', 'Mod+Y', 'Mod+Q', 'Mod+W', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+I']);
+const shortcutNote = (text, error = false) => { $('shortcut-note').textContent = text; $('shortcut-note').classList.toggle('error', error); };
+const resetIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4.5H9"/></svg>';
+function keysContent(keys) {
+  if (!keys) { const none = document.createElement('span'); none.className = 'shortcut-none'; none.textContent = 'None'; return [none]; }
+  return keyParts(keys).map(part => { const kbd = document.createElement('kbd'); kbd.textContent = part; return kbd; });
+}
+function renderShortcuts(focusId) {
+  const rows = [];
+  for (const group of [...new Set(SHORTCUTS.map(item => item.group))]) {
+    const head = document.createElement('h4'); head.className = 'shortcut-group'; head.textContent = group;
+    rows.push(head, ...SHORTCUTS.filter(item => item.group === group).map(item => {
+      const row = document.createElement('div');
+      row.className = 'shortcut-row' + (shortcutKeys[item.id] !== item.keys ? ' changed' : '');
+      row.dataset.id = item.id;
+      const label = document.createElement('span'); label.className = 'shortcut-label'; label.textContent = item.label;
+      const keys = document.createElement('button'); keys.type = 'button'; keys.className = 'shortcut-keys';
+      keys.setAttribute('aria-label', 'Change the shortcut for ' + item.label + ': ' + (shortcutText(item.id) || 'none'));
+      keys.append(...keysContent(shortcutKeys[item.id]));
+      keys.onclick = () => recordingShortcut === item.id ? stopRecording(item.id) : startRecording(item.id);
+      const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'pkg-icon shortcut-reset';
+      reset.innerHTML = resetIcon;
+      reset.title = 'Back to ' + keysText(item.keys);
+      reset.setAttribute('aria-label', 'Reset ' + item.label + ' to ' + keysText(item.keys));
+      reset.onclick = () => setShortcut(item.id, item.keys);
+      row.append(label, keys, reset);
+      return row;
+    }));
+  }
+  $('shortcut-list').replaceChildren(...rows);
+  $('shortcuts-reset').disabled = SHORTCUTS.every(item => shortcutKeys[item.id] === item.keys);
+  if (focusId) $('shortcut-list').querySelector('[data-id="' + focusId + '"] .shortcut-keys')?.focus();
+}
+function startRecording(id) {
+  stopRecording();
+  recordingShortcut = id;
+  const button = $('shortcut-list').querySelector('[data-id="' + id + '"] .shortcut-keys');
+  button.classList.add('recording');
+  button.textContent = 'Press keys…';
+  button.focus();
+  shortcutNote('Press the new keys for ' + SHORTCUTS.find(item => item.id === id).label + '. Esc cancels, Backspace removes it.');
+}
+function stopRecording(focusId) {
+  if (!recordingShortcut) return;
+  recordingShortcut = null;
+  renderShortcuts(focusId);
+}
+function saveShortcuts() {
+  const changed = Object.fromEntries(SHORTCUTS.filter(item => shortcutKeys[item.id] !== item.keys).map(item => [item.id, shortcutKeys[item.id]]));
+  try { Object.keys(changed).length ? localStorage.setItem('shortcuts', JSON.stringify(changed)) : localStorage.removeItem('shortcuts'); } catch {}
+  showShortcutHints();
+}
+function setShortcut(id, keys) {
+  const item = SHORTCUTS.find(entry => entry.id === id);
+  const other = keys && SHORTCUTS.find(entry => entry.id !== id && shortcutKeys[entry.id] === keys);
+  shortcutKeys[id] = keys;
+  if (other) shortcutKeys[other.id] = '';
+  recordingShortcut = null;
+  saveShortcuts();
+  renderShortcuts(id);
+  shortcutNote(!keys ? item.label + ' has no shortcut now.'
+    : other ? keysText(keys) + ' is ' + item.label + ' now; ' + other.label + ' has no shortcut.'
+    : item.label + ': ' + keysText(keys) + '.');
+}
+$('shortcuts-reset').onclick = () => {
+  stopRecording();
+  shortcutKeys = { ...shortcutDefaults };
+  saveShortcuts();
+  renderShortcuts();
+  shortcutNote('All shortcuts are back to their defaults.');
+};
+// While recording, every key goes to the recorder (before any shortcut, and before Esc can close the window).
+document.addEventListener('keydown', event => {
+  if (!recordingShortcut) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (['Control', 'Meta', 'Alt', 'Shift', 'AltGraph', 'CapsLock', 'OS'].includes(event.key)) return; // wait for the key itself
+  const id = recordingShortcut, plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+  if (event.key === 'Escape' && plain) { stopRecording(id); shortcutNote(''); return; }
+  if ((event.key === 'Backspace' || event.key === 'Delete') && plain) return setShortcut(id, '');
+  const keys = comboOf(event);
+  if (!keys) return shortcutNote('Texture can’t use that key. Try another.', true);
+  if (!/(^|\+)(Mod|Alt)\+/.test(keys) && !/^(Shift\+)?F\d{1,2}$/.test(keys)) return shortcutNote(keysText(keys) + ' would take over typing: add Ctrl' + (isMac ? ' or ⌘' : '') + ' or Alt.', true);
+  if (reservedKeys.has(keys)) return shortcutNote(keysText(keys) + ' is kept for editing or the window. Try another.', true);
+  setShortcut(id, keys);
+}, true);
+// Clicking anywhere else while recording calls it off (the shortcut buttons themselves handle their own clicks).
+document.addEventListener('pointerdown', event => {
+  if (recordingShortcut && !event.target.closest?.('#shortcut-list button, #shortcuts-reset')) { stopRecording(); shortcutNote(''); }
+}, true);
 // Switches are staged: flip as many as you like, then Save writes them to Pi's settings together (Discard drops them).
 // Each package also has a page with its README, read from its folder or, for one on npm, from the npm registry.
 const pkgChanges = new Map(); // resource path -> { type, path, enabled }
@@ -3369,7 +3552,7 @@ $('find-input').addEventListener('keydown', event => {
   } else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeFind(); }
 });
 addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f' && active && !view && !document.querySelector('dialog[open]')) {
+  if (shortcutIs(event, 'find') && active && !view && !document.querySelector('dialog[open]')) {
     event.preventDefault();
     openFind();
   }
@@ -3598,26 +3781,37 @@ function menuAction(action) {
   ({ new: () => $('new').click(), folder: () => $('folder').click(), packages: () => $('packages-nav').click(), usage: () => $('usage-nav').click(),
     settings: () => $('settings-nav').click(), sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')) })[action]?.();
 }
-// Shortcuts for the sidebar's tabs, shown beside each one on hover. The page handles them, so they work in the
-// browser too; the app menu only lists them.
-const modKey = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
-const tabKeys = { n: 'new', o: 'folder', p: 'packages-nav', u: 'usage-nav' };
-for (const [key, id] of Object.entries(tabKeys)) {
+// Shortcuts for the sidebar's tabs and Settings, shown beside each tab on hover and in the buttons' tooltips. The page
+// handles them, so they work in the browser too; the app menu only lists them (and is told when they change).
+const navShortcuts = { new: 'new', folder: 'folder', packages: 'packages-nav', usage: 'usage-nav', settings: 'settings-nav' };
+for (const id of ['new', 'folder', 'packages', 'usage']) {
   const hint = document.createElement('kbd');
   hint.className = 'nav-key';
-  hint.textContent = modKey + key.toUpperCase();
-  $(id).append(hint);
+  $(navShortcuts[id]).append(hint);
 }
 const searchHint = document.createElement('kbd');
 searchHint.className = 'search-key';
-searchHint.textContent = modKey + 'K';
 document.querySelector('.chat-search').append(searchHint);
+const shortcutTitles = { 'settings-nav': ['Settings', 'settings'], collapse: ['Hide sidebar', 'sidebar'], expand: ['Show sidebar', 'sidebar'],
+  'find-toggle': ['Search this chat', 'find'], quote: ['Reply to this', 'reply'] };
+function showShortcutHints() {
+  for (const id of ['new', 'folder', 'packages', 'usage']) {
+    const hint = $(navShortcuts[id]).querySelector('.nav-key');
+    hint.textContent = shortcutText(id);
+    hint.hidden = !shortcutKeys[id];
+  }
+  searchHint.textContent = shortcutText('search');
+  searchHint.hidden = !shortcutKeys.search;
+  for (const [id, [title, action]] of Object.entries(shortcutTitles)) $(id).title = title + (shortcutKeys[action] ? ' (' + shortcutText(action) + ')' : '');
+  // The desktop app's menu shows them too, written as Electron accelerators.
+  window.pi?.setShortcuts?.(Object.fromEntries(SHORTCUTS.map(({ id }) => [id, shortcutKeys[id] ? shortcutKeys[id].replace('Mod', 'CmdOrCtrl') : null])));
+}
+showShortcutHints();
 addEventListener('keydown', event => {
-  if (event.key === ',' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); $('settings-nav').click(); return; }
-  const id = tabKeys[event.key.toLowerCase()];
-  if (!id || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+  const id = Object.keys(navShortcuts).find(action => shortcutIs(event, action));
+  if (!id) return;
   event.preventDefault();
-  if (!$(id).disabled) $(id).click();
+  if (!$(navShortcuts[id]).disabled) $(navShortcuts[id]).click();
 });
 // On a phone, picking something in the drawer (a chat, New chat, Packages, Usage, the Settings gear) closes it, so
 // what you picked is in view.
@@ -3627,7 +3821,7 @@ if (pi.remote) {
   $('disconnect').onclick = () => { if (confirm('Disconnect from this server? You will need the access key to connect again.')) pi.disconnect(); };
 }
 document.addEventListener('keydown', event => {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'b') {
+  if (shortcutIs(event, 'sidebar')) {
     event.preventDefault();
     setSideCollapsed(!document.body.classList.contains('side-collapsed'));
   }

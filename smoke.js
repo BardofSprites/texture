@@ -129,14 +129,48 @@
   document.querySelector('#new').click();
   await until(() => active.ready, 'New chat did not become ready');
   if (document.querySelector('#usage-controls').checkVisibility() || !document.querySelector('#find-toggle').checkVisibility()) throw Error('Back in a chat, the top bar still shows Usage\'s controls or hides search');
-  // Settings (the sidebar's gear) lists the themes; a click switches to one and remembers it.
+  // Settings (the sidebar's gear) opens as a window over the page; its Themes tab lists the themes, and a click
+  // switches to one and remembers it.
   document.querySelector('#settings-nav').click();
-  if (document.querySelector('#settings').hidden || document.querySelectorAll('.theme-card').length < 10) throw Error('Settings does not list the themes');
+  if (!document.querySelector('#settings-dialog').open || document.querySelector('#settings-themes').hidden || document.querySelectorAll('.theme-card').length < 10) throw Error('Settings does not open with the themes');
   const startTheme = document.documentElement.dataset.theme;
   const nord = document.querySelector('.theme-card[data-theme="nord"]');
   nord.click();
   if (document.documentElement.dataset.theme !== 'nord' || localStorage.getItem('theme') !== 'nord' || document.querySelector('.theme-card[data-theme="nord"]').getAttribute('aria-pressed') !== 'true') throw Error('Picking a theme in Settings did not apply it');
   document.querySelector('.theme-card[data-theme="' + startTheme + '"]').click();
+  // Shortcuts: click one, press new keys, and they work at once and show in the sidebar; keys already taken move over,
+  // and Reset all brings the defaults back. The test shares the app's saved settings, so it puts yours back.
+  const savedShortcuts = localStorage.getItem('shortcuts');
+  document.querySelector('#settings-tab-shortcuts').click();
+  if (document.querySelector('#settings-shortcuts').hidden || document.querySelectorAll('.shortcut-row').length < 8) throw Error('The Shortcuts tab does not list the shortcuts');
+  document.querySelector('#shortcuts-reset').click();
+  const press = init => document.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }));
+  const keysOf = id => document.querySelector('.shortcut-row[data-id="' + id + '"] .shortcut-keys');
+  keysOf('search').click();
+  if (!keysOf('search').classList.contains('recording')) throw Error('Clicking a shortcut did not start recording');
+  press({ key: 'Escape', code: 'Escape' });
+  if (!document.querySelector('#settings-dialog').open || keysOf('search').classList.contains('recording')) throw Error('Esc while recording should cancel it, not close Settings');
+  keysOf('search').click();
+  press({ key: 'c', code: 'KeyC', ctrlKey: true });
+  if (!document.querySelector('#shortcut-note').classList.contains('error')) throw Error('Ctrl+C was accepted as a shortcut');
+  press({ key: 'j', code: 'KeyJ', ctrlKey: true });
+  if (JSON.parse(localStorage.getItem('shortcuts') || '{}').search !== 'Mod+J' || !document.querySelector('.search-key').textContent.endsWith('J')) throw Error('The new shortcut for Search chats was not saved or shown');
+  keysOf('usage').click();
+  press({ key: 'j', code: 'KeyJ', ctrlKey: true });
+  if (!keysOf('search').textContent.includes('None') || !document.querySelector('.shortcut-row[data-id="usage"]').classList.contains('changed')) throw Error('Taking keys from another shortcut did not move them');
+  document.querySelector('#shortcuts-reset').click();
+  if (localStorage.getItem('shortcuts') || !document.querySelector('.search-key').textContent.endsWith('K')) throw Error('Reset all did not bring the default shortcuts back');
+  keysOf('search').click();
+  press({ key: 'j', code: 'KeyJ', ctrlKey: true });
+  document.querySelector('#settings-close').click();
+  if (document.querySelector('#settings-dialog').open) throw Error('Settings did not close');
+  press({ key: 'j', code: 'KeyJ', ctrlKey: true });
+  if (document.activeElement !== document.querySelector('#chat-search')) throw Error('The changed shortcut (Ctrl+J) did not search chats');
+  press({ key: ',', code: 'Comma', ctrlKey: true });
+  if (!document.querySelector('#settings-dialog').open) throw Error('Ctrl+, did not open Settings');
+  document.querySelector('#shortcuts-reset').click();
+  if (savedShortcuts) localStorage.setItem('shortcuts', savedShortcuts); else localStorage.removeItem('shortcuts');
+  document.querySelector('#settings-dialog').close();
   document.querySelector('#new').click();
   // The in-chat search stays open while used, and ends with a click anywhere else.
   document.querySelector('#find-toggle').click();

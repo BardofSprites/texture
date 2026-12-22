@@ -22,9 +22,10 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Model and thinking pickers.** Your last pick is the default for new chats.
 - **Pi packages.** Browse, install and toggle extensions, skills and prompts.
 - **Usage.** See what you've spent.
+- **Themes and shortcuts.** 14 colour themes, and every keyboard shortcut can be changed in Settings.
 - **Home server.** Chats keep running while your laptop sleeps. Add as many servers as you like.
 - **Move chats between devices.** Laptop to server and back; files sync along.
-- **Copy your Pi setup** to a server in one click.
+- **Copy your Pi setup** to a server, or a server's setup to this computer, in one click.
 
 ## Run
 

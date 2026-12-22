@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('pi', {
   usage: () => ipcRenderer.invoke('pi:usage'),
   appMenu: (x, y) => ipcRenderer.invoke('pi:appMenu', x, y),
   setTheme: (bg, id) => ipcRenderer.invoke('pi:setTheme', bg, id),
+  setShortcuts: keys => ipcRenderer.invoke('pi:setShortcuts', keys),
   windowControl: action => ipcRenderer.invoke('pi:windowControl', action),
   saveDefaults: defaults => ipcRenderer.invoke('pi:saveDefaults', defaults),
   openSessionFile: path => ipcRenderer.invoke('pi:openSessionFile', path),

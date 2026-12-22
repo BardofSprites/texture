@@ -115,16 +115,33 @@
         <button id="pkg-save" class="pkg-button primary" type="button">Save</button>
       </div>
     </main>
-    <main id="settings" class="view" hidden>
-      <div class="column">
-        <h1 class="visually-hidden">Settings</h1>
-        <section class="settings-section" aria-labelledby="theme-heading">
-          <h2 id="theme-heading">Theme</h2>
+    <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+      <nav class="settings-tabs" aria-label="Settings sections">
+        <h2 id="settings-title" class="settings-title">Settings</h2>
+        <div class="settings-tablist" role="tablist" aria-orientation="vertical">
+          <button id="settings-tab-themes" class="settings-tab" type="button" role="tab" aria-controls="settings-themes" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.8-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4C21 6.6 17 3 12 3z"/><circle cx="7.5" cy="11" r="1.2"/><circle cx="10.5" cy="7.5" r="1.2"/><circle cx="15" cy="7.5" r="1.2"/></svg>Themes</button>
+          <button id="settings-tab-shortcuts" class="settings-tab" type="button" role="tab" aria-controls="settings-shortcuts" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M7.5 14h9"/></svg>Shortcuts</button>
+        </div>
+      </nav>
+      <div class="settings-main">
+        <header class="settings-head">
+          <h3 id="settings-section-title">Themes</h3>
+          <button id="settings-close" class="pkg-icon" type="button" title="Close (Esc)" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+        </header>
+        <section id="settings-themes" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-themes">
           <p class="muted">Texture's colours on this device.</p>
           <div id="theme-list" class="theme-list"></div>
         </section>
+        <section id="settings-shortcuts" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-shortcuts" hidden>
+          <p class="muted">Click a shortcut, then press the keys you want. Saved on this device.</p>
+          <div id="shortcut-list" class="shortcut-list"></div>
+          <div class="shortcut-foot">
+            <p id="shortcut-note" class="shortcut-note" role="status"></p>
+            <button id="shortcuts-reset" class="pkg-button" type="button">Reset all</button>
+          </div>
+        </section>
       </div>
-    </main>
+    </dialog>
     <main id="usage" class="view" hidden>
       <div class="column">
         <h1 class="visually-hidden">Usage</h1>

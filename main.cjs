@@ -118,7 +118,7 @@ function editMenu(contents) {
     if (isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { type: 'separator' }, { role: 'selectAll', enabled: can.canSelectAll });
     else if (selectionText.trim()) {
       const canReply = await contents.executeJavaScript('window.textureCanReply ? window.textureCanReply() : false').catch(() => false);
-      if (canReply === true) items.push({ label: 'Reply', accelerator: 'CmdOrCtrl+Shift+Q', registerAccelerator: false, click: () => contents.executeJavaScript('window.textureReply && window.textureReply()').catch(() => {}) }, { type: 'separator' });
+      if (canReply === true) items.push({ label: 'Reply', accelerator: keyFor('reply', 'CmdOrCtrl+Shift+Q'), registerAccelerator: false, click: () => contents.executeJavaScript('window.textureReply && window.textureReply()').catch(() => {}) }, { type: 'separator' });
       items.push({ role: 'copy', enabled: can.canCopy });
     }
     if (contents.isDestroyed()) return;
@@ -266,6 +266,15 @@ handle('deviceSessions', async () => {
 handle('setTheme', bg => {
   if (win && !win.isDestroyed() && typeof bg === 'string' && /^#[0-9a-f]{6}$/i.test(bg)) win.setBackgroundColor(bg);
 });
+// The shortcuts as Settings has them (the page handles the keys; the menus only show them): action -> accelerator,
+// or null for none. Anything that isn't a plain accelerator is left off rather than trusted.
+let menuKeys = {};
+handle('setShortcuts', keys => {
+  if (!keys || typeof keys !== 'object') return;
+  const valid = value => typeof value === 'string' && /^(CmdOrCtrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F\d{1,2}|[,./;'[\]\\\-=`]|Space|Enter|Backspace|Delete|Tab|Escape|Up|Down|Left|Right|Home|End|PageUp|PageDown|Insert)$/.test(value);
+  menuKeys = Object.fromEntries(Object.entries(keys).map(([id, value]) => [id, valid(value) ? value : null]));
+  appMenu();
+});
 // Brings the window to the front (a click on a "Pi finished" notification).
 handle('focusWindow', () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
 // Switching to one of your folders that is linked to a server, for opening its chats there or starting one.
@@ -402,24 +411,26 @@ async function freeFolder(server, local) {
 // the ☰ button in its top corner opens this menu, which also minimizes, maximizes and closes the window, and the
 // app's top bar moves it. (macOS keeps its own title bar and shows the menu in the system's menu bar.)
 const tell = action => () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_menu', action }); };
+// An action's keys for the menus: what Settings set, or the default until the page has said.
+const keyFor = (id, fallback) => (id in menuKeys ? menuKeys[id] : fallback) ?? undefined;
 function appMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: 'File', submenu: [
       // The page handles these shortcuts itself (so the browser app has them too); the menu only shows them.
-      { label: 'New chat', accelerator: 'CmdOrCtrl+N', registerAccelerator: false, click: tell('new') },
-      { label: 'Open folder…', accelerator: 'CmdOrCtrl+O', registerAccelerator: false, click: tell('folder') },
+      { label: 'New chat', accelerator: keyFor('new', 'CmdOrCtrl+N'), registerAccelerator: false, click: tell('new') },
+      { label: 'Open folder…', accelerator: keyFor('folder', 'CmdOrCtrl+O'), registerAccelerator: false, click: tell('folder') },
       { type: 'separator' },
-      { label: 'Packages', accelerator: 'CmdOrCtrl+P', registerAccelerator: false, click: tell('packages') },
-      { label: 'Usage', accelerator: 'CmdOrCtrl+U', registerAccelerator: false, click: tell('usage') },
-      { label: 'Settings', accelerator: 'CmdOrCtrl+,', registerAccelerator: false, click: tell('settings') },
+      { label: 'Packages', accelerator: keyFor('packages', 'CmdOrCtrl+P'), registerAccelerator: false, click: tell('packages') },
+      { label: 'Usage', accelerator: keyFor('usage', 'CmdOrCtrl+U'), registerAccelerator: false, click: tell('usage') },
+      { label: 'Settings', accelerator: keyFor('settings', 'CmdOrCtrl+,'), registerAccelerator: false, click: tell('settings') },
       { type: 'separator' },
       process.platform === 'darwin' ? { role: 'close' } : { role: 'quit' },
     ] },
     { role: 'editMenu' },
     { label: 'View', submenu: [
       // Ctrl+B is the page's own shortcut; the menu shows it without taking it over.
-      { label: 'Toggle sidebar', accelerator: 'CmdOrCtrl+B', registerAccelerator: false, click: tell('sidebar') },
+      { label: 'Toggle sidebar', accelerator: keyFor('sidebar', 'CmdOrCtrl+B'), registerAccelerator: false, click: tell('sidebar') },
       { type: 'separator' },
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
       { type: 'separator' },
