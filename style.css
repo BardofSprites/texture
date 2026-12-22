@@ -414,6 +414,8 @@ body.finding .bar :is(#rename, #fork-banner, .device-wrap, #find-toggle) { displ
 body.in-view .bar #find-toggle { display: none; }
 /* Its picker hides, but its place stays (empty) so the menu and window buttons keep to the right. */
 body.in-view .bar .device-wrap { visibility: hidden; width: 0; overflow: hidden; }
+/* …except on Packages with a server to switch to, where it picks whose packages show. */
+body.in-view.pkg-devices .bar .device-wrap { visibility: visible; width: auto; overflow: visible; }
 ::highlight(find) { background-color: color-mix(in srgb, var(--accent) 30%, transparent); }
 ::highlight(find-current) { background-color: var(--accent); color: var(--on-accent); }
 body.side-collapsed .sidebar, body.side-collapsed .side-resize { display: none; }

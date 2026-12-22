@@ -651,6 +651,9 @@ function controls() {
 // Picking another device moves the chat there, with this folder's files (see moveChat in main.cjs); its gear changes
 // a device's name, address or key, and Add device adds a server. Each server is one more device: add as many as you like.
 let deviceList = [];
+// Whose packages the Packages tab shows: this computer's or a server's (picked with the same button, see renderDevice).
+let pkgDevice = 'local';
+const pkgServers = () => pi.devices && !pi.remote ? deviceList.filter(d => d.kind === 'server') : [];
 const deviceIcons = {
   local: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4.5" y="5" width="15" height="10.5" rx="1.5"/><path d="M2.5 19h19"/></svg>',
   server: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>',
@@ -707,16 +710,22 @@ async function loadDevices() {
   }
   controls();
   if (!$('device-menu').hidden) renderDeviceMenu();
+  if (pkgDevice !== 'local' && !deviceList.some(d => d.id === pkgDevice)) switchPkgDevice('local'); // a removed server
+  renderDevice();
 }
 function renderDevice() {
   const button = $('device');
-  if (!pi.devices || !deviceList.length || view) { button.hidden = true; return; }
-  const device = deviceOf(active?.device ?? 'local');
+  // On the Packages tab (with a server to switch to) it picks whose packages the tab shows instead.
+  const packages = view === 'packages' && pkgServers().length > 0;
+  document.body.classList.toggle('pkg-devices', packages);
+  if (!pi.devices || !deviceList.length || (view && !packages)) { button.hidden = true; return; }
+  const device = deviceOf(packages ? pkgDevice : active?.device ?? 'local');
   button.hidden = false;
   button.disabled = !!handoffText;
   $('device-icon').innerHTML = deviceIcons[device.kind];
   $('device-name').textContent = device.name;
   $('device-dot').dataset.status = device.status;
+  if (packages) { button.disabled = false; button.title = 'Packages on ' + device.name + '. Click to see another device’s.'; return; }
   button.title = (device.kind === 'local' ? 'This chat runs on this computer' : 'This chat runs on ' + device.name + ' · ' + statusText[device.status]) + '. Click to move this project or manage devices.';
 }
 // The menu opens from the top bar (the open folder, and the chat in front), or from a folder's heading in the sidebar
@@ -751,8 +760,10 @@ async function openFolderMenu(cwd, button) {
   if (box.bottom > innerHeight - 8) menu.style.top = Math.max(8, at.top - 6 - box.height) + 'px';
 }
 function renderDeviceMenu() {
+  const packages = view === 'packages' && !menuFolder;
+  $('device-menu').setAttribute('aria-label', packages ? 'Packages on' : 'Where this chat runs');
   const open = !menuFolder || menuFolder.cwd === $('cwd').title;
-  const chat = active, here = open ? project.owner : linkedOwners[menuFolder.cwd] ?? 'local';
+  const chat = active, here = packages ? pkgDevice : open ? project.owner : linkedOwners[menuFolder.cwd] ?? 'local';
   const movable = open ? !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(c => c.busy) : !handoffText;
   const rows = deviceList.map(device => {
     const row = document.createElement('div');
@@ -764,8 +775,12 @@ function renderDeviceMenu() {
     const name = document.createElement('span'); name.className = 'device-option-name'; name.textContent = device.name;
     const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = device.status;
     pick.append(name, dot);
-    if (device.id === here) { pick.title = 'This project is here'; pick.onclick = closeDeviceMenu; }
-    else {
+    if (device.id === here) { pick.title = packages ? 'Showing these packages' : 'This project is here'; pick.onclick = closeDeviceMenu; }
+    else if (packages) {
+      pick.disabled = device.status !== 'online';
+      pick.title = device.status !== 'online' ? device.problem || device.name + ' is ' + statusText[device.status].toLowerCase() : 'Show the packages on ' + device.name;
+      pick.onclick = () => { closeDeviceMenu(); switchPkgDevice(device.id); };
+    } else {
       pick.disabled = !movable || device.status !== 'online';
       pick.title = device.status !== 'online' ? device.problem || device.name + ' is ' + statusText[device.status].toLowerCase()
         : !movable ? 'Wait until Pi finishes, then move the project.' : 'Move this project, its files and all its chats to ' + device.name;
@@ -2506,7 +2521,9 @@ function showView(name) {
   // With a keyboard the search is ready to type in; on a touch screen focusing it would pop up the keyboard unasked.
   if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); if (!touchScreen.matches) $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
+  if (!$('device-menu').hidden) closeDeviceMenu();
   renderHistory();
+  renderDevice();
 }
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
@@ -2679,35 +2696,63 @@ async function packageTask(label, task) {
     packageControls().forEach(el => { el.disabled = false; });
   }
 }
+// Package calls go to the device the Packages tab shows (on the desktop app, picked with the top bar's device button);
+// a server running an older Texture lacks the newer ones.
+async function pkgCall(method, ...args) {
+  if (pkgDevice === 'local') return pi[method](...args);
+  const name = deviceOf(pkgDevice).name;
+  try { return await pi.deviceCall(pkgDevice, method, args); }
+  catch (err) {
+    const message = cleanError(err);
+    throw Error(/Unknown request/.test(message) ? name + ' runs an older Texture without this. Update the server to use it.' : message);
+  }
+}
+function switchPkgDevice(id) {
+  if (id === pkgDevice) return;
+  if (packageBusy) return packageStatus('Wait for the package change to finish first.', true);
+  if (pkgChanges.size && !confirm('Discard ' + plural(pkgChanges.size, 'unsaved change') + ' to ' + (pkgDevice === 'local' ? 'this computer' : deviceOf(pkgDevice).name) + '’s packages?')) return;
+  pkgDevice = id;
+  pkgChanges.clear(); pkgUpdates = {}; updatesFor = ''; installed = null;
+  if (pagePackage) closePackagePage({ focus: false });
+  $('installed-list').replaceChildren(); $('pkg-chips').hidden = true; $('pkg-savebar').hidden = true; $('update-all').hidden = true;
+  renderDevice();
+  packageStatus(id === 'local' ? '' : 'Loading ' + deviceOf(id).name + '’s packages…');
+  loadInstalled().then(() => { if (pkgDevice === id && id !== 'local' && installed) packageStatus(''); });
+}
 async function loadInstalled() {
+  const device = pkgDevice;
   try {
-    installed = await pi.packages();
+    const list = await pkgCall('packages');
+    if (device !== pkgDevice) return; // switched meanwhile
+    installed = list;
     // A staged change for something gone, or that now matches what Pi has, is dropped.
     const now = new Map(Object.values(installed.resources).flat().map(r => [r.path, r.enabled]));
     for (const [path, change] of pkgChanges) if (!now.has(path) || now.get(path) === change.enabled) pkgChanges.delete(path);
     renderInstalled(); renderCatalog();
     checkUpdates();
   }
-  catch (err) { packageStatus(err.message ?? String(err), true); }
+  catch (err) { if (device === pkgDevice) packageStatus(err.message ?? String(err), true); }
 }
 // Updates: npm is asked which of your npm packages have a newer version out (again after 5 minutes, or straight away
 // after an install, update or removal). Those cards say so and get an Update icon; Update all updates every package.
 let pkgUpdates = {}, updatesChecked = 0, updatesFor = '';
 async function checkUpdates({ force = false } = {}) {
-  const list = installed && installed.packages.map(p => p.source + '@' + p.version).join('\n');
+  const device = pkgDevice, list = installed && device + '\n' + installed.packages.map(p => p.source + '@' + p.version).join('\n');
   if (!installed || !pi.packageUpdates || (!force && list === updatesFor && Date.now() - updatesChecked < 5 * 60_000)) return;
   updatesChecked = Date.now(); updatesFor = list;
   try {
-    pkgUpdates = await pi.packageUpdates(installed.packages.map(({ source, version }) => ({ source, version: version ?? null })));
+    const found = await pkgCall('packageUpdates', installed.packages.map(({ source, version }) => ({ source, version: version ?? null })));
+    if (device !== pkgDevice) return;
+    pkgUpdates = found;
     renderInstalled();
     if (pagePackage) renderPageActions(pagePackage, pagePackage.info ?? {});
-  } catch { updatesChecked = 0; updatesFor = ''; } // offline, say: no labels, and another try next time
+  } catch { if (device === pkgDevice) { updatesChecked = 0; updatesFor = ''; } } // offline, say: no labels, and another try next time
 }
 const updateFor = pkg => pkg && pkgUpdates[pkg.source];
 function updatePackage(pkg) {
   const label = packageLabel(pkg.source), to = updateFor(pkg);
   return packageTask('Updating ' + label + (to ? ' to v' + to : '') + '…', async () => {
-    await pi.updatePackage(pkg.source);
+    await pkgCall('updatePackage', pkg.source);
     delete pkgUpdates[pkg.source];
     await loadInstalled();
     const now = installed.packages.find(p => p.source === pkg.source)?.version;
@@ -2717,7 +2762,7 @@ function updatePackage(pkg) {
 $('update-all').onclick = () => {
   const count = Object.keys(pkgUpdates).length;
   packageTask('Updating every package' + (count ? ' (' + plural(count, 'newer version') + ' on npm)' : '') + '… This can take a few minutes.', async () => {
-    await pi.updatePackages();
+    await pkgCall('updatePackages');
     pkgUpdates = {};
     await loadInstalled();
     packageStatus('Updated your packages. Chats you start next use them.');
@@ -2842,7 +2887,7 @@ function renderInstalled() {
     if (newer) head.append(iconButton('update', 'Update to v' + newer, () => updatePackage(group.pkg)));
     if (group.pkg) head.append(iconButton('page', 'Page: README and details', () => openPackagePage({ source: group.pkg.source })));
     const folder = group.pkg?.installedPath ?? group.note;
-    if (folder && !pi.remote) head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
+    if (folder && !pi.remote && pkgDevice === 'local') head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
     if (group.pkg) head.append(iconButton('remove', 'Remove ' + group.title, () => removePackage(group.pkg)));
     if (group.resources.length) {
       const all = switchInput(on === group.resources.length, 'Everything in ' + group.title, 'all:' + group.key);
@@ -2892,7 +2937,7 @@ $('pkg-save').onclick = () => {
   const changes = [...pkgChanges.values()];
   if (!changes.length) return;
   packageTask('Saving ' + plural(changes.length, 'change') + '…', async () => {
-    await pi.togglePackageResources(changes);
+    await pkgCall('togglePackageResources', changes);
     pkgChanges.clear();
     await loadInstalled();
     packageStatus('Saved ' + plural(changes.length, 'change') + '. Chats you start next use them.');
@@ -2904,7 +2949,7 @@ function removePackage(pkg) {
   return packageTask('Removing ' + label + '…', async () => {
     // Pi saves a local package's path relative to its settings file, and removes it by its full path.
     const local = /^[./~]/.test(pkg.source) && pkg.installedPath;
-    await pi.removePackage(local || pkg.source);
+    await pkgCall('removePackage', local || pkg.source);
     if (pagePackage) closePackagePage(); // its page offered Remove: back to where it was opened from
     await loadInstalled();
     packageStatus('Removed ' + label + '. Chats you start next go without it.');
@@ -2971,7 +3016,7 @@ const catalogObserver = new IntersectionObserver(entries => {
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
 async function installSource(source, label = source) {
   await packageTask('Installing ' + label + '… (npm can take a minute)', async () => {
-    await pi.installPackage(source);
+    await pkgCall('installPackage', source);
     await loadInstalled();
     packageStatus('Installed ' + label + '. Chats you start next load it.');
   });
@@ -3095,7 +3140,7 @@ async function openPackagePage(target) {
   readme.classList.add('empty'); readme.textContent = 'Loading the README…';
   $('package-back').focus();
   try {
-    const info = await pi.packageReadme(target.source ? { source: target.source } : { name: target.name });
+    const info = await pkgCall('packageReadme', target.source ? { source: target.source } : { name: target.name });
     if (pagePackage !== target) return;
     const pkg = installed?.packages.find(p => p.source === target.source);
     $('package-meta').textContent = [
@@ -3122,7 +3167,7 @@ function renderPageActions(target, info) {
   if (name) actions.push(button('npm', 'pkg-button', () => pi.openExternal('https://www.npmjs.com/package/' + name).catch(err => packageStatus(err.message, true))));
   const site = webURL(info.homepage) ?? webURL(info.repository) ?? (target.source && webURL(target.source));
   if (site) actions.push(button(/github\.com|gitlab\.com|codeberg\.org/.test(site) ? 'Repository' : 'Homepage', 'pkg-button', () => pi.openExternal(site).catch(err => packageStatus(err.message, true))));
-  if (pkg?.installedPath && !pi.remote) actions.push(button('Open folder', 'pkg-button', () => pi.showPackagePath(pkg.installedPath).catch(err => packageStatus(err.message, true))));
+  if (pkg?.installedPath && !pi.remote && pkgDevice === 'local') actions.push(button('Open folder', 'pkg-button', () => pi.showPackagePath(pkg.installedPath).catch(err => packageStatus(err.message, true))));
   if (updateFor(pkg)) actions.unshift(button('Update to v' + updateFor(pkg), 'pkg-button primary', () => updatePackage(pkg).then(() => renderPageActions(target, info))));
   if (pkg) actions.push(button('Remove', 'pkg-button danger', () => removePackage(pkg)));
   $('package-actions').replaceChildren(...actions);
