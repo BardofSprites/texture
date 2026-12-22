@@ -96,6 +96,15 @@
   document.querySelector('#new').click();
   await until(() => active.ready, 'New chat did not become ready');
   if (document.querySelector('#usage-controls').checkVisibility() || !document.querySelector('#find-toggle').checkVisibility()) throw Error('Back in a chat, the top bar still shows Usage\'s controls or hides search');
+  // Settings (the sidebar's gear) lists the themes; a click switches to one and remembers it.
+  document.querySelector('#settings-nav').click();
+  if (document.querySelector('#settings').hidden || document.querySelectorAll('.theme-card').length < 10) throw Error('Settings does not list the themes');
+  const startTheme = document.documentElement.dataset.theme;
+  const nord = document.querySelector('.theme-card[data-theme="nord"]');
+  nord.click();
+  if (document.documentElement.dataset.theme !== 'nord' || localStorage.getItem('theme') !== 'nord' || document.querySelector('.theme-card[data-theme="nord"]').getAttribute('aria-pressed') !== 'true') throw Error('Picking a theme in Settings did not apply it');
+  document.querySelector('.theme-card[data-theme="' + startTheme + '"]').click();
+  document.querySelector('#new').click();
   // The in-chat search stays open while used, and ends with a click anywhere else.
   document.querySelector('#find-toggle').click();
   const pointer = target => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));

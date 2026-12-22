@@ -30,13 +30,27 @@ function applyTheme(id, { save = false } = {}) {
 }
 activeTheme = themeById((() => { try { return localStorage.getItem('theme'); } catch { return null; } })()).id;
 applyTheme(activeTheme);
-function openThemePicker(anchor = $('app-menu')) {
-  if (!anchor || anchor.hidden || !anchor.offsetParent) anchor = $('find-toggle');
-  const previous = activeTheme;
-  pickFrom(anchor, THEMES.map(theme => ({ ...theme, value: theme.id, current: theme.id === activeTheme })), {
-    filter: true,
-    onPreview: item => applyTheme(item.value),
-  }).then(choice => applyTheme(choice ? choice.value : previous, { save: !!choice }));
+// Settings lists every theme as a card with its colours, dark ones first; a click switches to it at once.
+function renderThemes() {
+  const list = document.getElementById('theme-list');
+  if (!list) return;
+  const card = theme => {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'theme-card'; button.dataset.theme = theme.id;
+    button.setAttribute('aria-pressed', String(theme.id === activeTheme));
+    const swatch = document.createElement('span'); swatch.className = 'theme-swatch'; swatch.setAttribute('aria-hidden', 'true');
+    for (const color of theme.swatch) { const dot = document.createElement('i'); dot.style.background = color; swatch.append(dot); }
+    const label = document.createElement('span'); label.className = 'theme-name'; label.textContent = theme.label;
+    button.append(swatch, label);
+    button.onclick = () => { applyTheme(theme.id, { save: true }); renderThemes(); };
+    return button;
+  };
+  const group = (title, themes) => {
+    const head = document.createElement('h3'); head.className = 'theme-group'; head.textContent = title;
+    const grid = document.createElement('div'); grid.className = 'theme-grid'; grid.append(...themes.map(card));
+    return [head, grid];
+  };
+  list.replaceChildren(...group('Dark', THEMES.filter(t => t.note !== 'Light')), ...group('Light', THEMES.filter(t => t.note === 'Light')));
 }
 const transcripts = $('transcript'), prompt = $('prompt'), scroll = $('scroll');
 let scrollFrame;
@@ -2392,7 +2406,7 @@ $('rename').onclick = () => {
 // Packages: what Pi loads for you, each extension, skill and prompt switchable, and the catalog to add more.
 // The sidebar's Packages and Usage open in place of the chat; picking a chat or New chat goes back.
 let view = null, installed, catalogQuery;
-const viewTitles = { packages: 'Packages', usage: 'Usage' };
+const viewTitles = { packages: 'Packages', usage: 'Usage', settings: 'Settings' };
 function showView(name) {
   if (view === name) return;
   view = name;
@@ -2404,10 +2418,12 @@ function showView(name) {
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
   if (name === 'packages') { loadInstalled(); if ($('catalog').hidden) $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
+  if (name === 'settings') { renderThemes(); document.querySelector('.theme-card[aria-pressed="true"]')?.focus(); }
   renderHistory();
 }
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
+$('settings-nav').onclick = () => showView('settings');
 function packageTab(name) {
   for (const tab of ['installed', 'catalog']) {
     $(tab).hidden = tab !== name;
@@ -3214,9 +3230,8 @@ if (pi.appMenu && !/Mac/.test(navigator.platform)) {
   $('window-close').onclick = () => pi.windowControl('close');
 }
 function menuAction(action) {
-  if (typeof action === 'string' && action.startsWith('theme:')) return applyTheme(action.slice(6), { save: true });
   ({ new: () => $('new').click(), folder: () => $('folder').click(), packages: () => $('packages-nav').click(), usage: () => $('usage-nav').click(),
-    sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')), theme: () => openThemePicker() })[action]?.();
+    settings: () => $('settings-nav').click(), sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')) })[action]?.();
 }
 // Shortcuts for the sidebar's tabs, shown beside each one on hover. The page handles them, so they work in the
 // browser too; the app menu only lists them.
@@ -3233,6 +3248,7 @@ searchHint.className = 'search-key';
 searchHint.textContent = modKey + 'K';
 document.querySelector('.chat-search').append(searchHint);
 addEventListener('keydown', event => {
+  if (event.key === ',' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) { event.preventDefault(); $('settings-nav').click(); return; }
   const id = tabKeys[event.key.toLowerCase()];
   if (!id || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
   event.preventDefault();
