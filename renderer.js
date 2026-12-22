@@ -2985,6 +2985,15 @@ $('find-next').onclick = () => stepFind(1);
 $('find-prev').onclick = () => stepFind(-1);
 // The arrows leave focus (and a phone's keyboard) in the field.
 for (const id of ['find-next', 'find-prev']) $(id).addEventListener('mousedown', event => event.preventDefault());
+// Clicking or tabbing anywhere else ends the search (but not dragging a scrollbar to look through the matches, nor
+// the window losing focus).
+addEventListener('pointerdown', event => {
+  if ($('find-bar').hidden || $('find-bar').contains(event.target)) return;
+  const el = event.target;
+  if (el instanceof Element && el.clientWidth && (event.offsetX > el.clientWidth || event.offsetY > el.clientHeight)) return;
+  closeFind(false);
+}, true);
+$('find-bar').addEventListener('focusout', event => { if (event.relatedTarget && !$('find-bar').contains(event.relatedTarget)) closeFind(false); });
 $('find-input').addEventListener('input', () => { clearTimeout(find.timer); find.timer = setTimeout(() => { find.timer = null; runFind(false); }, 150); });
 $('find-input').addEventListener('keydown', event => {
   if (event.key === 'Enter') {

@@ -96,6 +96,13 @@
   document.querySelector('#new').click();
   await until(() => active.ready, 'New chat did not become ready');
   if (document.querySelector('#usage-controls').checkVisibility() || !document.querySelector('#find-toggle').checkVisibility()) throw Error('Back in a chat, the top bar still shows Usage\'s controls or hides search');
+  // The in-chat search stays open while used, and ends with a click anywhere else.
+  document.querySelector('#find-toggle').click();
+  const pointer = target => target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+  pointer(document.querySelector('#find-input'));
+  if (document.querySelector('#find-bar').hidden) throw Error('A click in the search field closed the search');
+  pointer(document.querySelector('#prompt'));
+  if (!document.querySelector('#find-bar').hidden) throw Error('Clicking outside the search did not close it');
   // Startup notices from extensions fold into one closed group; an error notice stays on its own.
   for (const [message, notifyType] of [['Loaded: full', 'info'], ['\x1b[2mSession ID: 123\x1b[22m', 'info'], ['Tools ready', 'info']])
     onEvent({ type: 'extension_ui_request', method: 'notify', message, notifyType, chatId: active.id });
