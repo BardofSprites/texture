@@ -879,7 +879,9 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .install-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .install-menu { z-index: 50; }
 .install-menu .device-option { width: 100%; }
-.install-menu .device-option.current { background: var(--panel); } /* no row around them, as in the device menu: they fill it themselves */
+.install-menu .device-option.current { background: var(--panel); }
+/* The current device's icon in the accent colour, as the sidebar marks the open tab: the device menu and this one. */
+.device-row.current .device-option > svg, .install-menu .device-option.current > svg { color: var(--accent); } /* no row around them, as in the device menu: they fill it themselves */
 .catalog-more { grid-column: 1 / -1; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .catalog-empty { grid-column: 1 / -1; margin: 24px 0; text-align: center; color: var(--muted); font-size: 14px; }
 /* A package's page opened from the catalog shows inside the window, scrolling on its own. */
