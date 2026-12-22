@@ -2659,22 +2659,35 @@ $('source-toggle').onclick = () => {
 };
 
 // The catalog: npm packages marked pi-package, the same list pi.dev/packages shows. Popular ones until you search.
-let catalog = [], catalogLoading = false;
-async function searchCatalog(query) {
-  catalogQuery = query; catalogLoading = true;
-  $('catalog-count').textContent = query ? 'Searching…' : 'Loading popular packages…';
+// The catalog loads 48 packages at a time, most weekly downloads first, and the next 48 as you near the end.
+let catalog = [], catalogLoading = false, catalogMore = false, catalogTotal = null, catalogFailed = false;
+function searchCatalog(query) {
+  catalogQuery = query; catalog = []; catalogMore = false; catalogTotal = null;
+  $('catalog-list').scrollTop = 0;
+  return loadCatalogPage();
+}
+async function loadCatalogPage() {
+  const query = catalogQuery, offset = catalog.length;
+  catalogLoading = true; catalogFailed = false;
+  renderCatalog();
   try {
-    const found = await pi.searchPackages(query);
-    if (catalogQuery !== query) return;
-    catalog = found; catalogLoading = false;
-    renderCatalog();
+    const page = await pi.catalogPage(query, offset, 48);
+    if (catalogQuery !== query || catalog.length !== offset) return;
+    catalog.push(...page.items);
+    catalogMore = page.more; catalogTotal = page.total;
+    packageStatus('');
   } catch (err) {
     if (catalogQuery !== query) return;
-    catalogLoading = false;
-    $('catalog-count').textContent = '';
+    catalogFailed = true; // the sentinel becomes a Try again button, rather than retrying by itself
     packageStatus(err.message ?? String(err), true);
+  } finally {
+    if (catalogQuery === query) { catalogLoading = false; renderCatalog(); }
   }
 }
+// Watches the end of the list: once it is within a screen of view, the next page loads.
+const catalogObserver = new IntersectionObserver(entries => {
+  if (entries.some(entry => entry.isIntersecting) && catalogMore && !catalogLoading && !catalogFailed) loadCatalogPage();
+}, { root: $('catalog-list'), rootMargin: '0px 0px 800px 0px' });
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
 async function installSource(source, label = source) {
   await packageTask('Installing ' + label + '… (npm can take a minute)', async () => {
@@ -2712,9 +2725,12 @@ function catalogLine(icon, text) {
 function renderCatalog() {
   const onlyInstalled = $('catalog-installed-only').checked;
   const shown = catalog.filter(pkg => !onlyInstalled || isInstalled(pkg.name));
-  if (!catalogLoading && catalogQuery !== undefined) {
-    $('catalog-count').textContent = 'Showing ' + plural(shown.length, 'package') + (catalogQuery ? ' for “' + catalogQuery + '”' : ' · most popular first');
-  }
+  const list = $('catalog-list'), scroll = list.scrollTop;
+  const focused = document.activeElement?.closest('#catalog-list') && document.activeElement.closest('.catalog-card')?.querySelector('.catalog-name')?.textContent;
+  const of = catalogTotal != null && catalogTotal > shown.length ? ' of ' + catalogTotal.toLocaleString() : '';
+  $('catalog-count').textContent = catalogQuery === undefined || (catalogLoading && !catalog.length) ? (catalogQuery ? 'Searching…' : 'Loading packages…')
+    : onlyInstalled ? plural(shown.length, 'installed package') + ' among the ' + catalog.length.toLocaleString() + ' loaded'
+    : 'Showing ' + shown.length.toLocaleString() + of + ' ' + (shown.length === 1 && !of ? 'package' : 'packages') + (catalogQuery ? ' for “' + catalogQuery + '”' : '') + ' · most downloaded first';
   const cards = shown.map(pkg => {
     const li = document.createElement('li'); li.className = 'catalog-card';
     const open = () => openPackagePage({ name: pkg.name, catalog: pkg, inCatalog: true });
@@ -2739,12 +2755,25 @@ function renderCatalog() {
     }
     return li;
   });
-  if (!cards.length && catalogQuery !== undefined && !catalogLoading) {
+  if (!cards.length && catalogQuery !== undefined && !catalogLoading && !catalogFailed) {
     const p = document.createElement('li'); p.className = 'catalog-empty';
     p.textContent = onlyInstalled ? 'None of these packages are installed.' : catalogQuery ? 'No packages in the catalog match “' + catalogQuery + '”.' : 'The catalog is empty.';
     cards.push(p);
   }
-  $('catalog-list').replaceChildren(...cards);
+  // The end of the list: loading more, a Try again after a failure, or nothing once all are shown. Showing installed
+  // only filters what is loaded, without loading the rest of the catalog.
+  if (!onlyInstalled && (catalogLoading || catalogFailed || catalogMore)) {
+    const end = document.createElement('li'); end.className = 'catalog-more';
+    if (catalogFailed) end.append(button('Try again', 'pkg-button', () => loadCatalogPage()));
+    else end.textContent = catalogLoading ? (catalog.length ? 'Loading more…' : '') : '';
+    cards.push(end);
+  }
+  list.replaceChildren(...cards);
+  list.scrollTop = scroll;
+  if (focused) [...list.querySelectorAll('.catalog-name')].find(b => b.textContent === focused)?.focus({ preventScroll: true });
+  const end = list.querySelector('.catalog-more');
+  catalogObserver.disconnect();
+  if (end && !catalogLoading && !catalogFailed) catalogObserver.observe(end); // fires at once if the end is already near
 }
 // Searching as you type, a moment after you stop; Enter searches straight away.
 let catalogTimer;

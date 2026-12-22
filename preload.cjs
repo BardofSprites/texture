@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('pi', {
   installPackage: source => ipcRenderer.invoke('pi:installPackage', source),
   removePackage: source => ipcRenderer.invoke('pi:removePackage', source),
   searchPackages: query => ipcRenderer.invoke('pi:searchPackages', query),
+  catalogPage: (query, offset, limit) => ipcRenderer.invoke('pi:catalogPage', query, offset, limit),
   showPackagePath: path => ipcRenderer.invoke('pi:showPackagePath', path),
   usage: () => ipcRenderer.invoke('pi:usage'),
   appMenu: (x, y) => ipcRenderer.invoke('pi:appMenu', x, y),

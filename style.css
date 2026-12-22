@@ -860,6 +860,7 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .catalog-line svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .catalog-description { margin: 10px 0 0; font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .catalog-card-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 10px; }
+.catalog-more { grid-column: 1 / -1; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .catalog-empty { grid-column: 1 / -1; margin: 24px 0; text-align: center; color: var(--muted); font-size: 14px; }
 /* A package's page opened from the catalog shows inside the window, scrolling on its own. */
 .catalog-dialog .package-page { flex: 1; min-height: 0; overflow: auto; padding: 18px 28px 28px; }

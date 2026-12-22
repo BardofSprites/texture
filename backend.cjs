@@ -248,6 +248,62 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       }));
   }
 
+  // The catalog: npm packages marked pi-package, the same list pi.dev/packages shows, most weekly downloads first.
+  // npm's search cannot sort by downloads and pages only so deep (past about 5,000 results it repeats its first page),
+  // so results are fetched 1,000 at a time, each batch sorted by downloads, and kept for 10 minutes per search.
+  // npm's own order already follows popularity, so the top of the first batch is the most downloaded overall.
+  // A search ranks every package by relevance, so only those whose name, description or keywords hold every word
+  // are kept (then sorted by downloads); matches are near the top of npm's ranking, so a search reads 2,000 at most.
+  const catalogCache = new Map(); // query -> { at, items, names, from, total, done, pending }
+  const catalogEntry = pkg => ({
+    name: pkg.package.name, version: pkg.package.version, description: pkg.package.description ?? '', downloads: pkg.downloads?.weekly ?? 0,
+    // The publisher is often CI (npm's trusted publishing shows "GitHub Actions"), so the maintainers come first.
+    author: pkg.package.author?.name || pkg.package.maintainers?.[0]?.username || (pkg.package.publisher?.trustedPublisher ? '' : pkg.package.publisher?.username) || '',
+    date: pkg.package.date ?? '', url: pkg.package.links?.npm || 'https://www.npmjs.com/package/' + pkg.package.name,
+    homepage: pkg.package.links?.homepage || pkg.package.links?.repository,
+    text: [pkg.package.name, pkg.package.description, ...(pkg.package.keywords ?? [])].join(' ').toLowerCase(),
+  });
+  async function catalogBatch(query, entry) {
+    const pages = await Promise.all([0, 1, 2, 3].map(async page => {
+      const url = 'https://registry.npmjs.org/-/v1/search?size=250&from=' + (entry.from + page * 250) + '&text='
+        + encodeURIComponent(('keywords:pi-package ' + query).trim()) + (query ? '' : '&popularity=1');
+      const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+      if (!response.ok) throw Error('The package catalog did not answer (' + response.status + ')');
+      return response.json();
+    }));
+    entry.total = pages[0].total ?? entry.total;
+    const fresh = pages.flatMap(page => page.objects ?? []).map(catalogEntry).filter(pkg => !entry.names.has(pkg.name) && entry.names.add(pkg.name));
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = fresh.filter(pkg => words.every(word => pkg.text.includes(word))).map(({ text, ...pkg }) => pkg);
+    matching.sort((a, b) => b.downloads - a.downloads);
+    entry.items.push(...matching);
+    entry.from += 1000;
+    // Done when npm runs out, starts repeating what was already shown, or (for a search) past its relevant results.
+    if (!fresh.length || entry.from >= entry.total || (words.length && entry.from >= 2000)) entry.done = true;
+  }
+  async function catalogPage(query, offset, limit) {
+    if (typeof query !== 'string' || query.length > 200) throw Error('Invalid search');
+    if (!Number.isInteger(offset) || offset < 0 || offset > 50_000 || !Number.isInteger(limit) || limit < 1 || limit > 250) throw Error('Invalid page');
+    query = query.trim();
+    if (smoke) {
+      const items = [{ name: 'pi-smoke-catalog', version: '1.0.0', description: 'Catalog fixture for ' + (query || 'popular'), downloads: 12, author: 'smoke', date: '2026-01-01T00:00:00.000Z', url: 'https://www.npmjs.com/package/pi-smoke-catalog' }];
+      return { items: items.slice(offset, offset + limit), total: 1, more: false };
+    }
+    let entry = catalogCache.get(query);
+    if (!entry || Date.now() - entry.at > 10 * 60_000) {
+      entry = { at: Date.now(), items: [], names: new Set(), from: 0, total: Infinity, done: false };
+      catalogCache.set(query, entry);
+      if (catalogCache.size > 30) catalogCache.delete(catalogCache.keys().next().value);
+    }
+    while (entry.items.length < offset + limit && !entry.done) {
+      entry.pending ??= catalogBatch(query, entry).finally(() => { entry.pending = null; });
+      try { await entry.pending; } catch (error) { if (catalogCache.get(query) === entry && !entry.items.length) catalogCache.delete(query); throw error; }
+    }
+    // The total is known for browsing (npm counts every pi-package) and once a search has read all its matches.
+    const total = entry.done ? entry.items.length : query ? null : entry.total;
+    return { items: entry.items.slice(offset, offset + limit), total, more: offset + limit < entry.items.length || !entry.done };
+  }
+
   // Usage: Pi saves each reply's tokens and cost in the session files, so adding them up needs no network or keys.
   // Every folder's sessions are read (subagent runs are sessions nested under their parent chat's folder), each file
   // once until it changes. A fork copies its original's replies with the same ids and times, so each counts once.
@@ -549,20 +605,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       },
       installPackage: source => piPackageCommand('install', source),
       removePackage: source => piPackageCommand('remove', source),
-      searchPackages: async query => {
-        if (typeof query !== 'string' || query.length > 200) throw Error('Invalid search');
-        if (smoke) return [{ name: 'pi-smoke-catalog', version: '1.0.0', description: 'Catalog fixture for ' + (query || 'popular'), downloads: 12, author: 'smoke', date: '2026-01-01T00:00:00.000Z', url: 'https://www.npmjs.com/package/pi-smoke-catalog' }];
-        const url = 'https://registry.npmjs.org/-/v1/search?size=40&text=' + encodeURIComponent(('keywords:pi-package ' + query).trim())
-          + (query.trim() ? '' : '&popularity=1');
-        const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-        if (!response.ok) throw Error('The package catalog did not answer (' + response.status + ')');
-        return (await response.json()).objects.map(({ package: pkg, downloads }) => ({
-          name: pkg.name, version: pkg.version, description: pkg.description ?? '', downloads: downloads?.weekly ?? 0,
-          // The publisher is often CI (npm's trusted publishing shows "GitHub Actions"), so the maintainers come first.
-          author: pkg.author?.name || pkg.maintainers?.[0]?.username || (pkg.publisher?.trustedPublisher ? '' : pkg.publisher?.username) || '', date: pkg.date ?? '',
-          url: pkg.links?.npm || 'https://www.npmjs.com/package/' + pkg.name, homepage: pkg.links?.homepage || pkg.links?.repository,
-        }));
-      },
+      // The first 40, as a list: kept for clients from before the catalog loaded more as you scroll.
+      searchPackages: async query => (await catalogPage(query, 0, 40)).items,
+      // One page of the catalog, most downloaded first: { items, total, more }.
+      catalogPage: (query, offset = 0, limit = 48) => catalogPage(query, offset, limit),
       usage: async () => {
         const root = await sessionsDir();
         const files = await findSessionFiles(root);
