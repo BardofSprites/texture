@@ -1287,16 +1287,34 @@ function showModel(chat) {
   $('model-name').disabled = $('thinking-level').disabled = !chat.ready || !!chat.opening;
 }
 // What you pick also becomes the default for new chats on the chat's device, as Pi's own pickers do. A model switch
-// can change the thinking level for that chat, but the default thinking level changes only when you pick one.
+// brings back the thinking level you last used with that model, which then becomes the default level too.
 function saveDefaults(chat, defaults) {
   api(chat.device).saveDefaults?.(defaults).catch(err => error('Couldn’t save this as the default for new chats: ' + cleanError(err), chat));
+}
+// Each model's thinking level, as you last picked it (kept on this device): switching to a model brings its level back,
+// rather than whatever the last model had.
+const thinkingKey = model => model && (model.provider ? model.provider + '/' : '') + model.id;
+const thinkingByModel = (() => { try { return JSON.parse(localStorage.getItem('thinkingByModel') || '{}') ?? {}; } catch { return {}; } })();
+function rememberThinking(model, level) {
+  if (!thinkingKey(model) || !level) return;
+  thinkingByModel[thinkingKey(model)] = level;
+  try { localStorage.setItem('thinkingByModel', JSON.stringify(thinkingByModel)); } catch {}
 }
 async function setModel(chat, provider, modelId) {
   const model = await rpc('set_model', { provider, modelId }, chat);
   chat.model = model;
-  saveDefaults(chat, { provider: model.provider ?? provider, modelId: model.id ?? modelId });
-  // A new model may not offer the current thinking level; Pi adjusts it, so read it back.
+  // A new model may not offer the current thinking level; Pi adjusts it, so read it back. Then the level you last
+  // used with this model, if it had one and offers it still.
   chat.thinking = (await rpc('get_state', undefined, chat))?.thinkingLevel ?? chat.thinking;
+  const remembered = thinkingByModel[thinkingKey(model)];
+  if (remembered && remembered !== chat.thinking) {
+    const { levels = [] } = await rpc('get_available_thinking_levels', undefined, chat).catch(() => ({}));
+    if (levels.includes(remembered)) {
+      await rpc('set_thinking_level', { level: remembered }, chat);
+      chat.thinking = (await rpc('get_state', undefined, chat))?.thinkingLevel ?? remembered;
+    }
+  }
+  saveDefaults(chat, { provider: model.provider ?? provider, modelId: model.id ?? modelId, ...(remembered ? { thinkingLevel: chat.thinking } : {}) });
   showModel(chat);
   if (chat === active) argCache.delete('thinking');
   return model;
@@ -1304,6 +1322,7 @@ async function setModel(chat, provider, modelId) {
 async function setThinking(chat, level) {
   await rpc('set_thinking_level', { level }, chat);
   chat.thinking = (await rpc('get_state', undefined, chat))?.thinkingLevel ?? level;
+  rememberThinking(chat.model, chat.thinking);
   saveDefaults(chat, { thinkingLevel: chat.thinking });
   showModel(chat);
 }
@@ -2028,12 +2047,12 @@ async function openInItsFolder(path, device = 'local') {
   if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
   openingElsewhere = path;
   try {
-    const listed = sessions.find(s => s.path === path && s.device === device);
-    let cwd = listed.cwd, switched = cwd !== $('cwd').title;
+    const listed = sessions.find(s => s.path === path && s.device === device); // none for one the sidebar hasn't listed (Usage's)
+    let cwd = listed?.cwd, switched = cwd !== $('cwd').title;
     if (device === 'local') ({ cwd, switched } = await pi.openSessionFolder(path));
     else if (switched) await pi.openLinkedFolder(cwd);
     if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
-    listed.here = true; // the folder's own chats, even before the list reloads
+    if (listed) listed.here = true; // the folder's own chats, even before the list reloads
     // A server opens a chat it has listed: its list for the folder, which is now this one, comes with the refresh.
     const listing = device !== 'local' ? refreshHistory() : null;
     const open = [...chats.values()].find(c => c.sessionFile === path);
@@ -3139,7 +3158,7 @@ function usageTable(title, head, rows) {
     section.append(h2, p);
     return section;
   }
-  const table = document.createElement('table'); table.className = 'usage-table';
+  const table = document.createElement('table'); table.className = 'usage-table' + (rows.some(row => 'open' in row) ? ' usage-chats' : '');
   const headRow = table.createTHead().insertRow();
   for (const [label, width, cls] of head) {
     const th = document.createElement('th'); th.scope = 'col'; th.style.width = width;
@@ -3151,6 +3170,8 @@ function usageTable(title, head, rows) {
   for (const row of rows) {
     const tr = body.insertRow();
     if (row.muted) tr.className = 'muted';
+    // A chat's whole row opens it (on a phone, where the → column is left out for room, it's the only way).
+    if (row.open) { tr.classList.add('openable'); tr.onclick = event => { if (!event.target.closest('button')) row.open(); }; }
     row.cells.forEach((cell, i) => {
       const td = document.createElement(i ? 'td' : 'th');
       if (!i) td.scope = 'row';
@@ -3165,6 +3186,34 @@ function usageTable(title, head, rows) {
   section.append(h2, wrap);
   return section;
 }
+// The bubble under a warning mark by the total (see renderUsage), pointing at the mark, kept inside the card.
+function showUsageHint(button, text) {
+  const hint = $('usage-hint'), card = hint.parentElement;
+  hideUsageHint();
+  hint.textContent = text;
+  hint.dataset.for = button.id;
+  hint.hidden = false;
+  button.setAttribute('aria-expanded', 'true');
+  const box = card.getBoundingClientRect(), mark = button.getBoundingClientRect();
+  const center = mark.left + mark.width / 2 - box.left, width = hint.offsetWidth;
+  const left = Math.max(8, Math.min(box.width - width - 8, center - width / 2));
+  hint.style.left = left + 'px';
+  hint.style.top = (mark.bottom - box.top + 8) + 'px';
+  hint.style.setProperty('--arrow', (center - left) + 'px');
+}
+function hideUsageHint() {
+  const hint = $('usage-hint');
+  if (hint.dataset.for) $(hint.dataset.for)?.setAttribute('aria-expanded', 'false');
+  hint.hidden = true;
+  delete hint.dataset.for;
+  delete hint.dataset.peek;
+}
+addEventListener('pointerdown', event => {
+  if (!$('usage-hint').hidden && !event.target.closest('.usage-warning, #usage-hint')) hideUsageHint();
+}, true);
+addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !$('usage-hint').hidden) { event.preventDefault(); event.stopImmediatePropagation(); hideUsageHint(); }
+}, true);
 function renderUsage() {
   if (!usage) return;
   for (const button of document.querySelectorAll('#usage-ranges button')) button.setAttribute('aria-pressed', String(button.dataset.range === usageRange));
@@ -3182,16 +3231,25 @@ function renderUsage() {
   $('usage-delta').title = change == null ? '' : 'Compared with ' + (usageRange === 'today' ? 'yesterday by this time' : 'the ' + (usageRange === '7d' ? '7' : '30') + ' days before');
   const unknown = replies.filter(r => r[1] == null).length;
   // Warnings by the total, for what it leaves out: replies with no known cost (the orange mark), and devices that could
-  // not be asked, being offline or too slow (the red one). A tap shows one's text, since a touch screen shows no
-  // tooltips; another tap hides it.
+  // not be asked, being offline or too slow (the red one). Each one's text shows in a bubble under it: while the
+  // pointer is on it (or it has keyboard focus), and kept there by a click or tap; another click or tap, or one anywhere
+  // else, puts it away.
   const missing = usage.unreachable ?? [];
-  const status = $('usage-status');
-  if (status.dataset.warning) status.textContent = status.dataset.warning = ''; // shown for another period
+  hideUsageHint(); // one shown for another period
   const warn = (button, text) => {
     button.hidden = !text;
-    button.title = text || '';
+    button.removeAttribute('title'); // the bubble instead of the browser's tooltip
     button.setAttribute('aria-label', text || '');
-    button.onclick = () => { status.textContent = status.dataset.warning = status.textContent === text ? '' : text; };
+    button.setAttribute('aria-expanded', 'false');
+    const hint = $('usage-hint'), mine = () => hint.dataset.for === button.id;
+    const peek = () => { if (!mine()) { showUsageHint(button, text); hint.dataset.peek = '1'; } };
+    const unpeek = () => { if (mine() && hint.dataset.peek) hideUsageHint(); };
+    button.onmouseenter = () => { if (!touchScreen.matches) peek(); };
+    button.onmouseleave = unpeek;
+    button.onfocus = () => { if (button.matches(':focus-visible')) peek(); };
+    button.onblur = unpeek;
+    // A click keeps a peeked bubble up (it no longer goes with the pointer); a click on a kept one puts it away.
+    button.onclick = () => { if (mine() && !hint.dataset.peek) hideUsageHint(); else { if (!mine()) showUsageHint(button, text); delete hint.dataset.peek; } };
   };
   warn($('usage-unpriced'), unknown && fmt(unknown) + (unknown === 1 ? ' reply has' : ' replies have') + ' no known cost (the provider did not report one) and count' + (unknown === 1 ? 's' : '') + ' as $0.');
   warn($('usage-unreachable'), missing.length && 'Couldn’t reach ' + missing.join(', ') + ', so ' + (missing.length === 1 ? 'its' : 'their') + ' chats aren’t counted.');
@@ -3358,12 +3416,13 @@ function renderUsage() {
     const where = document.createElement('span'); where.className = 'usage-chat-where'; where.title = tilde(s.cwd);
     where.textContent = [several && device.name, folderNames.get(tilde(s.cwd)), day(t.last), runs && 'with ' + runs + ' subagent run' + (runs === 1 ? '' : 's')].filter(Boolean).join(' · ');
     name.append(label, where);
-    const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open'; open.textContent = '→';
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open';
+    open.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>'; // drawn, so it sits in the middle
     open.setAttribute('aria-label', 'Open ' + (s.label ?? 'this chat'));
     open.disabled = !s.path || i < 0 || !device.here;
     open.title = open.disabled && device.name && !device.here ? 'This chat is on ' + device.name : 'Open this chat';
     open.onclick = () => openUsageChat(s.path);
-    return { cells: [name, money(t.cost), open] };
+    return { cells: [name, money(t.cost), open], open: open.disabled ? null : () => openUsageChat(s.path) };
   });
   const columns = (what) => [[what, '46%'], ['Share', '32%'], ['Cost', '22%', 'num']];
   const pair = document.createElement('div'); pair.className = 'usage-pair';
@@ -3382,14 +3441,11 @@ function renderUsage() {
   $('usage-tables').replaceChildren(pair, usageTable('Chats that cost most', [['Chat', '76%'], ['Cost', '16%', 'num'], ['', '8%', 'num']], chatRows));
 }
 // Opens a chat from the Usage tab, switching folders first if it belongs to another one.
+// It goes the way the sidebar's chats do (openInItsFolder), so a folder switch keeps the chat it opens rather than
+// starting a new one there.
 async function openUsageChat(path) {
-  if ([...chats.values()].some(c => c.busy)) return $('usage-status').textContent = 'Wait for running chats to finish before opening a chat from another folder.';
-  try {
-    const { cwd, switched } = await pi.openSessionFile(path);
-    if (switched) for (let i = 0; i < 100 && $('cwd').title !== cwd; i++) await new Promise(resolve => setTimeout(resolve, 20));
-    const open = [...chats.values()].find(c => c.sessionFile === path);
-    if (open) activate(open); else await openSaved(path);
-  } catch (err) { $('usage-status').textContent = (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
+  if (!pi.remote && [...chats.values()].some(c => c.busy)) return $('usage-status').textContent = 'Wait for running chats to finish before opening a chat from another folder.';
+  await openInItsFolder(path, 'local');
 }
 
 // The sidebar: hidden or shown (Ctrl+B or the panel buttons) and its width, both kept for next time.
@@ -3814,9 +3870,9 @@ addEventListener('keydown', event => {
   event.preventDefault();
   if (!$(navShortcuts[id]).disabled) $(navShortcuts[id]).click();
 });
-// On a phone, picking something in the drawer (a chat, New chat, Packages, Usage, the Settings gear) closes it, so
-// what you picked is in view.
-$('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item, #settings-nav')) setDrawer(false); });
+// On a phone, picking something in the drawer (a chat, New chat, Packages, Usage) closes it, so what you picked is in
+// view. Settings is a window over everything, so the drawer stays open behind it, there again when Settings closes.
+$('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
 if (pi.remote) {
   $('disconnect').hidden = false;
   $('disconnect').onclick = () => { if (confirm('Disconnect from this server? You will need the access key to connect again.')) pi.disconnect(); };

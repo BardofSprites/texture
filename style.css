@@ -867,8 +867,11 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 /* A phone: the catalog fills the screen, edge to edge, and fits the part of it above the keyboard (--view-top and
    --view-height follow the visible area; see renderer.js), so the keyboard can't push it off the top. */
 @media (max-width: 700px) {
+  /* It sits over the whole screen, outside the page's own padding, so it keeps clear of the phone's status bar,
+     navigation bar and cutouts itself. */
   .catalog-dialog { position: fixed; inset: auto; left: 0; top: var(--view-top, 0px); width: 100%; height: var(--view-height, 100dvh);
-    margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+    margin: 0; border: 0; border-radius: 0; box-shadow: none; box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .catalog-dialog::backdrop { background: var(--bg); }
   .catalog-dialog-head { padding: 12px 12px 0 16px; }
   .catalog-dialog-head .pkg-search { max-width: none; }
@@ -916,16 +919,22 @@ body[data-view="usage"] .bar .device-wrap { margin-left: 0; }
 @media (hover: hover) { .usage-refresh:hover { background: var(--line); color: var(--text); } }
 .usage-refresh svg, .usage-warning svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .usage-status:empty { display: none; }
-.usage-card { background: color-mix(in srgb, var(--panel) 55%, var(--bg)); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 14px; }
+.usage-card { position: relative; background: color-mix(in srgb, var(--panel) 55%, var(--bg)); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 14px; }
 .usage-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin-bottom: 14px; }
 .usage-total { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
 .usage-total strong { font-size: 38px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .usage-delta { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.usage-warning { align-self: center; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; cursor: help; }
+.usage-warning { align-self: center; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; cursor: pointer; }
 .usage-warning + .usage-warning { margin-left: -8px; }
 .usage-warning[hidden] { display: none; }
 .usage-unpriced { color: #e8a27f; }
 .usage-unreachable { color: #f0736a; }
+.usage-warning[aria-expanded="true"] { background: color-mix(in srgb, currentColor 16%, transparent); }
+/* A warning's text, in a bubble under its mark. */
+.usage-hint { position: absolute; z-index: 3; width: max-content; max-width: min(320px, calc(100% - 16px)); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); box-shadow: 0 8px 24px var(--shadow, rgb(0 0 0 / .35)); font-size: 13px; line-height: 1.45; color: var(--text); }
+.usage-hint[hidden] { display: none; }
+.usage-hint::before { content: ''; position: absolute; top: -6px; left: calc(var(--arrow, 20px) - 6px); width: 10px; height: 10px; border: 1px solid var(--line); border-width: 1px 0 0 1px; background: var(--panel); transform: rotate(45deg); }
 .usage-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: #c9c7bf; }
 .usage-legend span { display: flex; align-items: center; gap: 6px; }
 .usage-legend i, .usage-key { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
@@ -974,8 +983,23 @@ body[data-view="usage"] .bar .device-wrap { margin-left: 0; }
 .usage-chat { display: grid; min-width: 0; }
 .usage-chat span { overflow: hidden; text-overflow: ellipsis; }
 .usage-chat-where { font-size: 12px; color: var(--muted); }
-.usage-open { width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 15px; }
-@media (hover: hover) { .usage-open:hover:not(:disabled) { color: var(--accent); } }
+.usage-table tr.openable { cursor: pointer; }
+@media (hover: hover) { .usage-table tr.openable:hover > * { background: color-mix(in srgb, var(--text) 4%, transparent); } }
+/* A phone: no → column (tapping a row opens its chat), and the cost gets the room to show in full. */
+@media (max-width: 700px) {
+  .usage-chats th:nth-child(3), .usage-chats td:nth-child(3) { display: none; }
+  .usage-chats th:nth-child(1) { width: auto !important; }
+  .usage-chats th:nth-child(2) { width: 88px !important; }
+  .usage-chats tr > :nth-child(2) { padding-right: 0; }
+}
+.usage-open { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; transition: background .12s, color .12s; vertical-align: middle; }
+.usage-open svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.usage-open:disabled { cursor: default; opacity: .4; }
+/* The arrow lights up while the pointer is on it, or on its row (which opens the chat too). */
+@media (hover: hover) {
+  .usage-open:hover:not(:disabled), .usage-table tr.openable:hover .usage-open:not(:disabled) { color: var(--accent); }
+  .usage-open:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+}
 
 /* Scrollbars: thin, rounded and quiet, no arrow buttons; brighter while hovered or dragged. */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -1115,7 +1139,8 @@ dialog .actions { display: flex; gap: 8px; }
 .settings-panel[hidden] { display: none; }
 .settings-panel > p.muted { margin: 4px 0 0; font-size: 14px; }
 @media (max-width: 700px) {
-  .settings-dialog { position: fixed; inset: auto; left: 0; top: var(--view-top, 0px); width: 100%; height: var(--view-height, 100dvh); margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .settings-dialog { position: fixed; inset: auto; left: 0; top: var(--view-top, 0px); width: 100%; height: var(--view-height, 100dvh); margin: 0; border: 0; border-radius: 0; box-shadow: none;
+    box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .settings-dialog::backdrop { background: var(--bg); }
   .settings-dialog[open] { display: flex; flex-direction: column; }
   .settings-tabs { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 56px 12px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -1123,7 +1148,7 @@ dialog .actions { display: flex; gap: 8px; }
   .settings-tablist { flex-direction: row; flex: 1; }
   .settings-tab { width: auto; flex: 1; justify-content: center; padding: 8px 10px; }
   .settings-main { flex: 1; }
-  .settings-head { position: absolute; top: 8px; right: 8px; padding: 0; }
+  .settings-head { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); padding: 0; }
   .settings-head h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .settings-panel { padding: 12px 16px 24px; }
 }

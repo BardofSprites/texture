@@ -59,7 +59,12 @@
   const usageText = document.querySelector('#usage-tables').textContent;
   if (!/Fixture chat[^$]*\$0\.4000/.test(usageText) || !document.querySelector('#usage-tables th[title="x/y"]') || usageText.includes('texture-smoke-other')) throw Error('Usage tables are wrong (a fork copy adds nothing new): ' + usageText);
   const unpriced = document.querySelector('#usage-unpriced');
-  if (unpriced.hidden || !unpriced.title.startsWith('2 replies have no known cost')) throw Error('Unpriced reply not reported: ' + unpriced.title);
+  if (unpriced.hidden || !unpriced.getAttribute('aria-label').startsWith('2 replies have no known cost')) throw Error('Unpriced reply not reported: ' + unpriced.getAttribute('aria-label'));
+  // Its text shows in a bubble while the pointer is on the mark, and goes when it leaves.
+  unpriced.dispatchEvent(new MouseEvent('mouseenter'));
+  if (document.querySelector('#usage-hint').hidden || !document.querySelector('#usage-hint').textContent.startsWith('2 replies')) throw Error('Hovering the warning did not show its bubble');
+  unpriced.dispatchEvent(new MouseEvent('mouseleave'));
+  if (!document.querySelector('#usage-hint').hidden) throw Error('The warning bubble stayed after the pointer left');
   if (!document.querySelector('#usage-unreachable').hidden) throw Error('Usage warns of unreachable devices with none to reach');
   const bars = document.querySelectorAll('#usage-chart .usage-bar');
   if (bars.length !== 30 || ![...bars].some(b => b.dataset.label.includes('$0.4000'))) throw Error('Usage chart is wrong: ' + bars.length);
@@ -202,6 +207,8 @@
     const wanted = other.textContent;
     other.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await until(() => active.thinking === wanted && levelButton.textContent === wanted, 'Picking a thinking level did not set it');
+    // It is remembered for this model, to come back when you switch to it again.
+    if (JSON.parse(localStorage.getItem('thinkingByModel') || '{}')[thinkingKey(active.model)] !== wanted) throw Error('The thinking level was not remembered for the model');
     document.querySelector('#model-name').click();
     await until(() => !document.querySelector('#picker').hidden && document.querySelector('#picker-list li[aria-checked="true"]'), 'Model menu did not open with the current model marked');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
