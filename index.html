@@ -35,6 +35,13 @@
       <button id="rename" class="title-button" type="button" title="Rename chat" disabled><span id="chat-title" class="title">Texture</span><svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4zM13.5 6.5l4 4"/></svg></button>
       <input id="title-input" class="title-input" maxlength="200" aria-label="Chat name" hidden>
       <nav id="fork-banner" class="fork-banner" aria-label="Fork" hidden></nav>
+      <!-- The Usage tab's period and Refresh live in the top bar while it is open. -->
+      <div id="usage-controls" class="usage-controls">
+        <div id="usage-ranges" class="usage-ranges" role="group" aria-label="Period">
+          <button type="button" data-range="today">Today</button><button type="button" data-range="7d"><span class="usage-long">7 days</span><span class="usage-short">7d</span></button><button type="button" data-range="30d"><span class="usage-long">30 days</span><span class="usage-short">30d</span></button><button type="button" data-range="all"><span class="usage-long">All time</span><span class="usage-short">All</span></button>
+        </div>
+        <button id="usage-refresh" class="usage-refresh" type="button" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+      </div>
       <div class="device-wrap">
         <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
@@ -57,7 +64,7 @@
     </header>
     <main id="packages" hidden>
       <div class="column">
-        <header class="packages-head"><h1>Packages</h1><p class="muted">Extensions, skills and prompts Pi loads for you. Changes apply to chats you start next.</p></header>
+        <header class="packages-head"><h1 class="visually-hidden">Packages</h1><p class="muted">Extensions, skills and prompts Pi loads for you. Changes apply to chats you start next.</p></header>
         <div class="package-tabs" role="tablist">
           <button id="tab-installed" role="tab" aria-selected="true" aria-controls="installed">Installed</button>
           <button id="tab-catalog" role="tab" aria-selected="false" aria-controls="catalog">Catalog</button>
@@ -76,15 +83,7 @@
     </main>
     <main id="usage" class="view" hidden>
       <div class="column">
-        <header class="packages-head usage-head">
-          <h1>Usage</h1>
-          <div class="usage-controls">
-            <div id="usage-ranges" class="usage-ranges" role="group" aria-label="Period">
-              <button type="button" data-range="today">Today</button><button type="button" data-range="7d">7 days</button><button type="button" data-range="30d">30 days</button><button type="button" data-range="all">All time</button>
-            </div>
-            <button id="usage-refresh" class="usage-refresh" type="button" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
-          </div>
-        </header>
+        <h1 class="visually-hidden">Usage</h1>
         <p id="usage-status" class="packages-status usage-status" role="status"></p>
         <section class="usage-card" aria-label="Cost">
           <div class="usage-card-head">

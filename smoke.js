@@ -53,6 +53,8 @@
   // Usage: the fixture chat's 0.10 + 0.25 plus its subagent run's 0.05, with the fork's copied reply counted once.
   document.querySelector('#usage-nav').click();
   if (document.querySelector('#usage').hidden || document.querySelector('#chat-title').textContent !== 'Usage') throw Error('Usage tab did not open');
+  const seen = q => document.querySelector('.bar ' + q).checkVisibility({ visibilityProperty: true });
+  if (['.device-wrap', '#find-toggle'].some(seen) || !seen('#usage-controls')) throw Error('The Usage tab\'s top bar should show its period and Refresh, not the chat\'s device or search');
   await until(() => document.querySelector('#usage-total').textContent === '$0.4000', 'Usage total is wrong: ' + document.querySelector('#usage-total').textContent + ' ' + document.querySelector('#usage-status').textContent);
   const usageText = document.querySelector('#usage-tables').textContent;
   if (!/Fixture chat[^$]*\$0\.4000/.test(usageText) || !document.querySelector('#usage-tables th[title="x/y"]') || usageText.includes('texture-smoke-other')) throw Error('Usage tables are wrong (a fork copy adds nothing new): ' + usageText);
@@ -92,6 +94,7 @@
   await until(() => status().startsWith('Removed') && packageText().includes('Nothing installed yet'), 'Removing the package failed: ' + status());
   document.querySelector('#new').click();
   await until(() => active.ready, 'New chat did not become ready');
+  if (document.querySelector('#usage-controls').checkVisibility() || !document.querySelector('#find-toggle').checkVisibility()) throw Error('Back in a chat, the top bar still shows Usage\'s controls or hides search');
   // Startup notices from extensions fold into one closed group; an error notice stays on its own.
   for (const [message, notifyType] of [['Loaded: full', 'info'], ['\x1b[2mSession ID: 123\x1b[22m', 'info'], ['Tools ready', 'info']])
     onEvent({ type: 'extension_ui_request', method: 'notify', message, notifyType, chatId: active.id });

@@ -1642,6 +1642,10 @@ function renderHistory() {
   const shown = view ? viewTitles[view] : rows.find(row => row.chat && row.chat === active)?.label ?? leaving?.title ?? 'Texture';
   $('chat-title').textContent = shown;
   $('fork-banner').classList.toggle('in-view', !!view); // Packages and Usage take the bar
+  // A view takes the bar: its name is the title, the chat's device and search mean nothing there, and Usage puts
+  // its period and Refresh there.
+  document.body.classList.toggle('in-view', !!view);
+  document.body.dataset.view = view ?? '';
   $('rename').disabled = !!view || !active?.ready || !!active?.opening;
   $('rename').title = $('rename').disabled ? shown : 'Rename “' + shown + '”';
   document.title = shown === 'Texture' ? 'Texture · Pi' : shown + ' · Texture';
