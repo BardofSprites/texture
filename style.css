@@ -789,7 +789,11 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .pkg-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pkg-icon:last-of-type { margin-right: 4px; }
 @media (hover: hover) { .pkg-icon:hover:not(:disabled) { color: var(--text); background: var(--panel); } .pkg-icon.remove:hover:not(:disabled) { color: var(--danger); } }
-.pkg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pkg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+.pkg-toolbar > .pkg-button { min-height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; }
+/* Browse catalog: tinted rather than solid, so it weighs the same as the search bar beside it. */
+.pkg-toolbar > .pkg-button.primary { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); color: var(--accent); font-weight: 500; }
+@media (hover: hover) { .pkg-toolbar > .pkg-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 26%, transparent); } }
 .pkg-search { flex: 1 1 260px; min-width: 0; display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; color: var(--muted); }
 .pkg-search:focus-within { border-color: var(--focus-line); }
 .pkg-search svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
