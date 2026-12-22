@@ -864,6 +864,19 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .catalog-empty { grid-column: 1 / -1; margin: 24px 0; text-align: center; color: var(--muted); font-size: 14px; }
 /* A package's page opened from the catalog shows inside the window, scrolling on its own. */
 .catalog-dialog .package-page { flex: 1; min-height: 0; overflow: auto; padding: 18px 28px 28px; }
+/* A phone: the catalog fills the screen, edge to edge, and fits the part of it above the keyboard (--view-top and
+   --view-height follow the visible area; see renderer.js), so the keyboard can't push it off the top. */
+@media (max-width: 700px) {
+  .catalog-dialog { position: fixed; inset: auto; left: 0; top: var(--view-top, 0px); width: 100%; height: var(--view-height, 100dvh);
+    margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+  .catalog-dialog::backdrop { background: var(--bg); }
+  .catalog-dialog-head { padding: 12px 12px 0 16px; }
+  .catalog-dialog-head .pkg-search { max-width: none; }
+  .catalog-dialog-bar { padding: 10px 16px 12px; }
+  .catalog-dialog > .packages-status, .catalog-browse > .packages-status { padding: 10px 16px 0; }
+  .catalog-grid { grid-template-columns: 1fr; padding: 12px 12px 20px; gap: 10px; }
+  .catalog-dialog .package-page { padding: 14px 16px 24px; }
+}
 .pkg-savebar { position: sticky; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; width: min(var(--column, 780px), calc(100% - 32px)); margin: 16px auto 0; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px var(--shadow); font-size: 14px; }
 .pkg-savebar[hidden] { display: none; }
 .pkg-savebar span { flex: 1; min-width: 0; }

@@ -3501,6 +3501,20 @@ if (matchMedia('(pointer: coarse)').matches) {
     }
   });
 }
+// The part of the screen that is visible, above the keyboard, for what must fit it exactly (the catalog on a phone).
+// With the keyboard up, Android may shift the page up to show the field you type in, scrolling it although it
+// doesn't scroll; that is undone, so a full-screen window stays in place and just gets shorter.
+if (window.visualViewport) {
+  const fit = () => {
+    const root = document.documentElement;
+    root.style.setProperty('--view-height', visualViewport.height + 'px');
+    root.style.setProperty('--view-top', visualViewport.offsetTop + 'px');
+    if (document.querySelector('dialog[open]') && root.scrollTop) root.scrollTop = 0;
+  };
+  visualViewport.addEventListener('resize', fit);
+  visualViewport.addEventListener('scroll', fit);
+  fit();
+}
 // When a longer run ends (8 seconds or more): a double tap of vibration on a phone, and on the desktop a notification
 // if the window isn't in front or another chat is; a click on it brings you to the chat.
 // In the Android app, a notification too when you are elsewhere (the app in the background, or another chat in
