@@ -2510,6 +2510,7 @@ function showSettingsTab(tab) {
   if (tab === 'themes') renderThemes(); else renderShortcuts();
 }
 function openSettings(tab = settingsTab) {
+  if (touchScreen.matches) tab = 'themes'; // no Shortcuts tab on a touch screen (see style.css)
   if ($('catalog-dialog').open) $('catalog-dialog').close();
   showSettingsTab(tab);
   settingsDialog.showModal();

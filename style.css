@@ -1127,6 +1127,8 @@ dialog .actions { display: flex; gap: 8px; }
   .settings-head h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .settings-panel { padding: 12px 16px 24px; }
 }
+/* On a touch screen there's no keyboard to press shortcuts on: Settings is just the themes, without the tabs. */
+@media (pointer: coarse) { .settings-tablist { display: none; } }
 /* Shortcuts: one row each, grouped; a click on the keys records new ones. */
 .shortcut-list { margin-top: 4px; }
 .shortcut-group { margin: 20px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
