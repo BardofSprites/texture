@@ -3547,8 +3547,9 @@ addEventListener('keydown', event => {
   event.preventDefault();
   if (!$(id).disabled) $(id).click();
 });
-// Picking a chat or a page from the drawer closes it.
-$('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item')) setDrawer(false); });
+// On a phone, picking something in the drawer (a chat, New chat, Packages, Usage, the Settings gear) closes it, so
+// what you picked is in view.
+$('sidebar').addEventListener('click', event => { if (narrow.matches && event.target.closest('.side-item, .nav-item, #settings-nav')) setDrawer(false); });
 if (pi.remote) {
   $('disconnect').hidden = false;
   $('disconnect').onclick = () => { if (confirm('Disconnect from this server? You will need the access key to connect again.')) pi.disconnect(); };
