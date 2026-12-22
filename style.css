@@ -918,6 +918,8 @@ body[data-view="usage"] .bar .device-wrap { margin-left: 0; }
 .usage-legend i, .usage-key { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .usage-plot { display: flex; gap: 8px; }
 .usage-chart-wrap { position: relative; flex: 1; min-width: 0; }
+/* On touch the chart takes sideways slides (picking day by day) and leaves up and down to scrolling the page. */
+@media (pointer: coarse) { .usage-chart-wrap { touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } }
 .usage-readout { position: absolute; top: 4px; z-index: 2; min-width: 170px; max-width: 240px; display: grid; gap: 4px; padding: 10px 12px; pointer-events: none;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .35); font-size: 12px; font-variant-numeric: tabular-nums; }
 .usage-readout[hidden] { display: none; }

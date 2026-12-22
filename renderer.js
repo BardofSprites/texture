@@ -76,6 +76,16 @@ const argCache = new Map();
 // On a touch screen the keyboard comes up only when you ask for it: the app focuses the message box for you (a chat
 // opening, a server connecting) only where there is no on-screen keyboard to pop up, or it is up already.
 const touchScreen = matchMedia('(pointer: coarse)');
+// Whether a finger is down: a tap focuses what it lands on, and some handlers tell that apart from keyboard focus.
+let touching = false;
+addEventListener('pointerdown', event => { if (event.pointerType === 'touch') touching = true; }, true);
+addEventListener('pointerup', () => { setTimeout(() => { touching = false; }); }, true);
+addEventListener('pointercancel', () => { touching = false; }, true);
+// A tap off the usage chart puts its picked day away (renderUsage sets how).
+let usageUnpick = null;
+addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' && !event.target.closest?.('.usage-chart-wrap')) usageUnpick?.();
+}, true);
 function focusPrompt() { if (!touchScreen.matches || document.activeElement === prompt) prompt.focus(); }
 // A tap that only dismisses a popup (a picker, the chat's cost card) leaves the keyboard up: it does not take focus.
 // The Android app's notifications (NotifyPlugin.java; see finishedPing). Null outside the app.
@@ -3041,8 +3051,8 @@ function renderUsage() {
     });
     bar.append(stack);
     bar.onmouseenter = () => { if (!touchScreen.matches) pickBar(bar); };
-    bar.onfocus = () => pickBar(bar);
-    bar.onclick = () => pickBar(chart.querySelector('.picked') === bar && touchScreen.matches ? null : bar); // a tap picks a bar, and it stays picked
+    bar.onfocus = () => { if (!touching) pickBar(bar); }; // a touch picks its bar itself, below
+    bar.onclick = () => { if (!touchScreen.matches) pickBar(bar); };
     return bar;
   }));
   function pickBar(bar) {
@@ -3075,6 +3085,37 @@ function renderUsage() {
     card.style.left = Math.max(0, Math.min(room - width, left)) + 'px';
   }
   chart.onmouseleave = () => { if (!touchScreen.matches) pickBar(null); };
+  // Touch: a finger anywhere on the chart (or its dates) picks the bar beneath it, and sliding it sideways moves from
+  // bar to bar; the card stays up after the finger lifts. Tapping the same bar again, or anywhere off the chart, puts
+  // it away. Sliding up or down still scrolls the page (touch-action: pan-y), which calls the drag off.
+  const wrap = chart.parentElement;
+  const barAt = x => {
+    const bars = [...chart.children];
+    if (!bars.length) return null;
+    const box = chart.getBoundingClientRect();
+    const i = Math.floor((x - box.left) / box.width * bars.length);
+    return bars[Math.max(0, Math.min(bars.length - 1, i))];
+  };
+  let touchStart = null;
+  wrap.onpointerdown = event => {
+    if (event.pointerType !== 'touch') return;
+    const bar = barAt(event.clientX);
+    touchStart = { x: event.clientX, wasPicked: bar?.classList.contains('picked'), moved: false };
+    pickBar(bar);
+  };
+  wrap.onpointermove = event => {
+    if (event.pointerType !== 'touch' || !touchStart) return;
+    if (Math.abs(event.clientX - touchStart.x) > 6) touchStart.moved = true;
+    const bar = barAt(event.clientX);
+    if (bar && !bar.classList.contains('picked')) pickBar(bar);
+  };
+  wrap.onpointerup = event => {
+    if (event.pointerType !== 'touch' || !touchStart) return;
+    if (!touchStart.moved && touchStart.wasPicked) pickBar(null); // a second tap on the same bar
+    touchStart = null;
+  };
+  wrap.onpointercancel = () => { touchStart = null; }; // the page took over to scroll; the card stays
+  usageUnpick = () => { if (chart.querySelector('.picked')) pickBar(null); };
   chart.onfocusout = event => { if (!chart.contains(event.relatedTarget)) pickBar(null); };
   pickBar(null);
   $('usage-axis').replaceChildren(...buckets.map((b, i) => { const s = document.createElement('span'); s.textContent = i % tickEvery ? '' : tick(b); return s; }));
@@ -3348,7 +3389,7 @@ $('side-backdrop').onclick = () => setDrawer(false);
 {
   const side = $('sidebar');
   let drag = null;
-  const ignore = target => target.closest('textarea, input, select, .picker, .device-menu, #command-menu, dialog');
+  const ignore = target => target.closest('textarea, input, select, .picker, .device-menu, #command-menu, dialog, .usage-chart-wrap');
   // Whether the touch is on something that can still scroll left (so a swipe right should scroll it, not the drawer).
   const scrolledSideways = target => { for (let el = target; el && el !== document.body; el = el.parentElement) if (el.scrollLeft > 0) return true; return false; };
   // Whether the touch is on something inside the chat that scrolls up and down itself (a long code block, a tool's
