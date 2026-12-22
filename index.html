@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#21222c">
+  <meta name="theme-color" content="#1f1e1d">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; frame-src texture-artifact:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
   <title>Texture · Pi</title>
   <link rel="stylesheet" href="node_modules/katex/dist/katex.min.css">
@@ -65,21 +65,38 @@
     </header>
     <main id="packages" hidden>
       <div class="column">
-        <header class="packages-head"><h1 class="visually-hidden">Packages</h1><p class="muted">Extensions, skills and prompts Pi loads for you. Changes apply to chats you start next.</p></header>
-        <div class="package-tabs" role="tablist">
-          <button id="tab-installed" role="tab" aria-selected="true" aria-controls="installed">Installed</button>
-          <button id="tab-catalog" role="tab" aria-selected="false" aria-controls="catalog">Catalog</button>
-        </div>
-        <p id="packages-status" class="packages-status" role="status"></p>
-        <section id="installed" role="tabpanel" aria-labelledby="tab-installed">
-          <input id="installed-filter" type="search" placeholder="Filter installed" aria-label="Filter installed extensions, skills and prompts">
-          <div id="installed-list"></div>
+        <h1 class="visually-hidden">Packages</h1>
+        <section id="packages-home" class="packages-home">
+          <div class="pkg-toolbar">
+            <form id="catalog-search" class="pkg-search" role="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+              <input id="installed-filter" type="search" placeholder="Search installed · Enter searches the catalog too" aria-label="Search installed packages, and the catalog on Enter" autocomplete="off" spellcheck="false">
+            </form>
+            <button id="source-toggle" class="pkg-button" type="button" aria-expanded="false" aria-controls="source-install">Install from source…</button>
+            <button id="browse-catalog" class="pkg-button primary" type="button" aria-controls="catalog-list">Browse catalog</button>
+          </div>
+          <form id="source-install" class="pkg-source" hidden><input id="source" placeholder="npm:name, git:github.com/user/repo, an https:// URL or a path" aria-label="Package source" autocomplete="off" spellcheck="false"><button class="pkg-button">Install</button></form>
+          <div id="pkg-chips" class="pkg-chips" role="group" aria-label="Show"></div>
+          <p id="packages-status" class="packages-status" role="status"></p>
+          <div id="installed-list" class="pkg-list"></div>
+          <h2 id="catalog-title" class="pkg-section-title">Popular in the catalog</h2>
+          <ul id="catalog-list" class="catalog-grid"></ul>
         </section>
-        <section id="catalog" role="tabpanel" aria-labelledby="tab-catalog" hidden>
-          <form id="catalog-search" class="package-row-form"><input id="catalog-query" type="search" placeholder="Search the Pi package catalog" aria-label="Search the Pi package catalog"><button>Search</button></form>
-          <form id="source-install" class="package-row-form"><input id="source" placeholder="Or install from npm:name, git:github.com/user/repo, a URL or a path" aria-label="Package source"><button>Install</button></form>
-          <ul id="catalog-list" class="catalog-list"></ul>
-        </section>
+        <article id="package-page" class="package-page" hidden>
+          <button id="package-back" class="pkg-back" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Packages</button>
+          <header class="package-page-head">
+            <div class="package-page-title"><h2 id="package-name"></h2><p id="package-meta" class="pkg-meta"></p></div>
+            <div id="package-actions" class="package-actions"></div>
+          </header>
+          <p id="package-description" class="package-description"></p>
+          <p id="package-page-status" class="packages-status" role="status"></p>
+          <div id="package-readme" class="message-body package-readme"></div>
+        </article>
+      </div>
+      <div id="pkg-savebar" class="pkg-savebar" role="region" aria-label="Unsaved changes" hidden>
+        <span id="pkg-pending"></span>
+        <button id="pkg-discard" class="pkg-button" type="button">Discard</button>
+        <button id="pkg-save" class="pkg-button primary" type="button">Save</button>
       </div>
     </main>
     <main id="settings" class="view" hidden>

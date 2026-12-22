@@ -1,9 +1,11 @@
 // Lists and toggles the user's Pi resources with Pi's own package manager, the same way `pi config` does.
-// Run as Node (ELECTRON_RUN_AS_NODE): packages.mjs <pi package dir> list | toggle <json {type, path, enabled}>
+// Run as Node (ELECTRON_RUN_AS_NODE): packages.mjs <pi package dir> list
+//   | toggle <json {type, path, enabled} or a list of them, saved together> | readme <json {source}>
 //   | defaults <json {provider, modelId, thinkingLevel}>
 import { pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { homedir } from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 
 const [piDir, command, input] = process.argv.slice(2);
 const { DefaultPackageManager, SettingsManager } = await import(pathToFileURL(join(piDir, 'dist', 'index.js')).href);
@@ -14,15 +16,29 @@ const types = ['extensions', 'skills', 'prompts'];
 // Only personal (user) settings: project settings need project trust, which Texture leaves to Pi.
 const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
-// Resolving packages takes a moment; saving defaults does not need it.
-const resolved = command === 'defaults' ? null : await manager.resolve(async () => 'skip');
+// Resolving packages takes a moment; saving defaults and reading a README do not need it.
+const resolved = command === 'defaults' || command === 'readme' ? null : await manager.resolve(async () => 'skip');
 const user = resource => resource.metadata.scope === 'user';
 
+// An installed package's own package.json: its name, version, description and links, when it has one.
+async function manifest(dir) {
+  if (!dir) return {};
+  try {
+    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+    const text = value => typeof value === 'string' ? value.slice(0, 2000) : undefined;
+    const repository = typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url;
+    return { name: text(pkg.name), version: text(pkg.version), description: text(pkg.description), homepage: text(pkg.homepage), repository: text(repository), license: text(pkg.license) };
+  } catch { return {}; }
+}
+
 async function list() {
+  const packages = manager.listConfiguredPackages().filter(pkg => pkg.scope === 'user');
   return {
     agentDir,
-    packages: manager.listConfiguredPackages().filter(pkg => pkg.scope === 'user')
-      .map(({ source, filtered, installedPath }) => ({ source, filtered, installedPath })),
+    packages: await Promise.all(packages.map(async ({ source, filtered, installedPath }) => {
+      const { version, description } = await manifest(installedPath);
+      return { source, filtered, installedPath, version, description };
+    })),
     resources: Object.fromEntries(types.map(type => [type, resolved[type].filter(user).map(({ path, enabled, metadata }) => ({
       path, enabled, origin: metadata.origin, source: metadata.source, baseDir: metadata.baseDir,
     }))])),
@@ -37,7 +53,7 @@ function setPattern(current, pattern, enabled) {
   return updated;
 }
 
-async function toggle({ type, path, enabled }) {
+function setEnabled({ type, path, enabled } = {}) {
   if (!types.includes(type) || typeof enabled !== 'boolean') throw Error('Invalid resource');
   const item = resolved[type].find(resource => resource.path === path && user(resource));
   if (!item) throw Error('Resource not found: ' + path);
@@ -55,10 +71,31 @@ async function toggle({ type, path, enabled }) {
     packages[index] = pkg;
     settingsManager.setPackages(packages);
   }
+}
+
+// Each change updates the settings in memory; they are written once, together, so a save is all or nothing.
+async function toggle(changes) {
+  changes = Array.isArray(changes) ? changes : [changes];
+  if (!changes.length || changes.length > 1000) throw Error('Invalid changes');
+  for (const change of changes) setEnabled(change);
   await settingsManager.flush();
   const errors = settingsManager.drainErrors();
   if (errors.length) throw errors[0].error;
   return { ok: true };
+}
+
+// An installed package's README and manifest, found by its source in your settings (never by a path you pass).
+async function readme({ source } = {}) {
+  const pkg = manager.listConfiguredPackages().find(entry => entry.scope === 'user' && entry.source === source);
+  if (!pkg) throw Error('Package not found: ' + source);
+  const info = await manifest(pkg.installedPath);
+  let text = '';
+  if (pkg.installedPath) {
+    const names = await readdir(pkg.installedPath).catch(() => []);
+    const name = names.find(n => /^readme\.(md|markdown)$/i.test(n)) ?? names.find(n => /^readme(\.txt)?$/i.test(n));
+    if (name) text = (await readFile(join(pkg.installedPath, name), 'utf8').catch(() => '')).slice(0, 1_000_000);
+  }
+  return { ...info, readme: text, found: !!pkg.installedPath };
 }
 
 // The model and thinking level new sessions start with, as Pi's own /model and /thinking pickers save them. A model
@@ -84,6 +121,7 @@ async function defaults({ provider, modelId, thinkingLevel }) {
 
 try {
   const result = command === 'list' ? await list() : command === 'toggle' ? await toggle(JSON.parse(input))
+    : command === 'readme' ? await readme(JSON.parse(input))
     : command === 'defaults' ? await defaults(JSON.parse(input)) : null;
   if (!result) throw Error('Unknown command');
   process.stdout.write(JSON.stringify(result));

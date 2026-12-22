@@ -446,7 +446,7 @@ async function open() {
   win = new BrowserWindow({
     width: 1080, height: 800, minWidth: 420, minHeight: 540,
     ...(process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden' }), // no title bar: see appMenu
-    backgroundColor: '#21222c', show: !smoke, icon: join(__dirname, 'icon.png'),
+    backgroundColor: '#1f1e1d', show: !smoke, icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: smoke ? ['--smoke-test'] : [] },
   });
   win.setMenuBarVisibility(false); // the ☰ button opens the menu; see appMenu
@@ -552,6 +552,7 @@ async function writeSmokePackage() {
     'extensions/hello.js': 'export default function () {}\n',
     'skills/greet/SKILL.md': '---\nname: greet\ndescription: Says hello.\n---\nSay hello.\n',
     'prompts/review.md': '---\ndescription: Review the change\n---\nReview it.\n',
+    'README.md': '# Smoke fixture\n\nA package for the **smoke test**.\n',
   };
   for (const [name, text] of Object.entries(files)) {
     await mkdir(join(root, name, '..'), { recursive: true });

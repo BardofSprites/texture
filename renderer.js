@@ -1,8 +1,8 @@
 const $ = id => document.getElementById(id);
 // Theme switcher: instant on-the-fly switching with live preview and localStorage persistence.
 const THEMES = [
-  { id: 'dracula', label: 'Dracula', note: 'Dark', side: '#21222c', swatch: ['#282a36', '#bd93f9', '#f8f8f2'] },
   { id: 'texture', label: 'Texture', note: 'Dark', side: '#1f1e1d', swatch: ['#262624', '#d97757', '#ecebe6'] },
+  { id: 'dracula', label: 'Dracula', note: 'Dark', side: '#21222c', swatch: ['#282a36', '#bd93f9', '#f8f8f2'] },
   { id: 'gruvbox-dark', label: 'Gruvbox Dark', note: 'Dark', side: '#1d2021', swatch: ['#282828', '#fe8019', '#ebdbb2'] },
   { id: 'gruvbox-light', label: 'Gruvbox Light', note: 'Light', side: '#f2e5bc', swatch: ['#fbf1c7', '#af3a03', '#3c3836'] },
   { id: 'github-dark', label: 'GitHub Dark', note: 'Dark', side: '#010409', swatch: ['#0d1117', '#58a6ff', '#e6edf3'] },
@@ -2416,7 +2416,7 @@ function showView(name) {
     $(other + '-nav').classList.toggle('active', other === name);
   }
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
-  if (name === 'packages') { loadInstalled(); if ($('catalog').hidden) $('installed-filter').focus(); }
+  if (name === 'packages') { closePackagePage(); loadInstalled(); if (catalogQuery === undefined) searchCatalog(''); $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
   if (name === 'settings') { renderThemes(); document.querySelector('.theme-card[aria-pressed="true"]')?.focus(); }
   renderHistory();
@@ -2424,39 +2424,45 @@ function showView(name) {
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
 $('settings-nav').onclick = () => showView('settings');
-function packageTab(name) {
-  for (const tab of ['installed', 'catalog']) {
-    $(tab).hidden = tab !== name;
-    $('tab-' + tab).setAttribute('aria-selected', String(tab === name));
-  }
-  if (name === 'catalog' && catalogQuery === undefined) searchCatalog('');
-  (name === 'catalog' ? $('catalog-query') : $('installed-filter')).focus();
-}
-$('tab-installed').onclick = () => packageTab('installed');
-$('tab-catalog').onclick = () => packageTab('catalog');
+// Switches are staged: flip as many as you like, then Save writes them to Pi's settings together (Discard drops them).
+// Each package also has a page with its README, read from its folder or, for one on npm, from the npm registry.
+const pkgChanges = new Map(); // resource path -> { type, path, enabled }
+const pkgOpen = new Set(); // keys of the cards shown open
+let pkgKind = 'all', pagePackage = null;
 function packageStatus(text, isError = false) {
-  $('packages-status').textContent = text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-  $('packages-status').classList.toggle('error', isError);
+  const onPage = !$('package-page').hidden;
+  const el = onPage ? $('package-page-status') : $('packages-status');
+  $(onPage ? 'packages-status' : 'package-page-status').textContent = '';
+  el.textContent = text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  el.classList.toggle('error', isError);
 }
-// Runs one package change at a time, with the buttons that start one disabled meanwhile.
+// Runs one package change at a time, with the controls that start one disabled meanwhile.
 let packageBusy = false;
+const packageControls = () => document.querySelectorAll('#packages button:not(.pkg-expand, .pkg-back, .catalog-name, #browse-catalog, [aria-pressed]), #packages .pkg-switch');
 async function packageTask(label, task) {
   if (packageBusy) return;
   packageBusy = true;
-  document.querySelectorAll('#packages button, #packages input[type="checkbox"]').forEach(el => { if (!el.closest('[role="tablist"]')) el.disabled = true; });
+  packageControls().forEach(el => { el.disabled = true; });
   packageStatus(label);
   try { await task(); }
   catch (err) { packageStatus(err.message ?? String(err), true); }
   finally {
     packageBusy = false;
-    document.querySelectorAll('#packages button, #packages input[type="checkbox"]').forEach(el => { el.disabled = false; });
+    packageControls().forEach(el => { el.disabled = false; });
   }
 }
 async function loadInstalled() {
-  try { installed = await pi.packages(); renderInstalled(); renderCatalog(); }
+  try {
+    installed = await pi.packages();
+    // A staged change for something gone, or that now matches what Pi has, is dropped.
+    const now = new Map(Object.values(installed.resources).flat().map(r => [r.path, r.enabled]));
+    for (const [path, change] of pkgChanges) if (!now.has(path) || now.get(path) === change.enabled) pkgChanges.delete(path);
+    renderInstalled(); renderCatalog();
+  }
   catch (err) { packageStatus(err.message ?? String(err), true); }
 }
 const kinds = { extensions: 'Extensions', skills: 'Skills', prompts: 'Prompts' };
+const kindTag = { extensions: 'Extension', skills: 'Skill', prompts: 'Prompt' };
 // A skill is named by its folder, a prompt by its /command, an extension by its file in the package.
 function resourceName(type, resource) {
   const parts = resource.path.split(/[\\/]/);
@@ -2465,11 +2471,13 @@ function resourceName(type, resource) {
   return resource.baseDir && resource.path.startsWith(resource.baseDir) ? resource.path.slice(resource.baseDir.length + 1) : parts.at(-1);
 }
 const packageLabel = source => source.replace(/^npm:/, '');
-function renderInstalled() {
-  if (!installed) return;
-  const filter = $('installed-filter').value.trim().toLowerCase();
-  const groups = installed.packages.map(pkg => ({ pkg, title: packageLabel(pkg.source), resources: [] }));
-  const own = { title: 'Your own files', note: installed.agentDir, resources: [] };
+const sourceKind = source => /^npm:/.test(source) ? 'npm' : /^(?:git:|git@|ssh:)/.test(source) || /\.git$/.test(source) ? 'git' : /^https:/.test(source) ? 'URL' : 'local';
+const npmName = source => /^npm:/.test(source) ? source.slice(4).replace(/(.)@[^/@]*$/, '$1') : null;
+const isOn = resource => pkgChanges.get(resource.path)?.enabled ?? resource.enabled;
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+function packageGroups() {
+  const groups = installed.packages.map(pkg => ({ key: pkg.source, pkg, title: packageLabel(pkg.source), resources: [] }));
+  const own = { key: ':own', title: 'Your own files', note: installed.agentDir, resources: [] };
   for (const type of Object.keys(kinds)) {
     for (const resource of installed.resources[type] ?? []) {
       const group = resource.origin === 'package' ? groups.find(g => g.pkg.source === resource.source) : own;
@@ -2477,82 +2485,179 @@ function renderInstalled() {
     }
   }
   if (own.resources.length) groups.push(own);
+  return groups;
+}
+function stage(changes) {
+  for (const { type, resource, enabled } of changes) {
+    if (enabled === resource.enabled) pkgChanges.delete(resource.path);
+    else pkgChanges.set(resource.path, { type, path: resource.path, enabled });
+  }
+  renderInstalled();
+}
+function switchInput(checked, label, key) {
+  const box = document.createElement('input');
+  box.type = 'checkbox'; box.className = 'pkg-switch'; box.setAttribute('role', 'switch');
+  box.checked = checked; box.disabled = packageBusy; box.setAttribute('aria-label', label); box.dataset.focusKey = key;
+  return box;
+}
+function button(text, className, onclick) {
+  const b = document.createElement('button'); b.type = 'button'; b.className = className; b.textContent = text; b.onclick = onclick; b.disabled = packageBusy && !/pkg-expand|pkg-back|catalog-name/.test(className);
+  return b;
+}
+// A card's actions are icons, named by their tooltip and label.
+const pkgIcons = {
+  page: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M10 12.5h5M10 16h5"/>',
+  folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
+  remove: '<path d="M4.5 7h15M10 4h4M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>',
+};
+function iconButton(icon, label, onclick) {
+  const b = button('', 'pkg-icon ' + icon, onclick);
+  b.title = label; b.setAttribute('aria-label', label); b.dataset.icon = icon;
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkgIcons[icon] + '</svg>';
+  return b;
+}
+function renderChips(all) {
+  const counts = { all: all.length, off: all.filter(r => !isOn(r.resource)).length };
+  for (const type of Object.keys(kinds)) counts[type] = all.filter(r => r.type === type).length;
+  const labels = { all: 'All', ...kinds, off: 'Turned off' };
+  const focused = document.activeElement?.closest('#pkg-chips')?.dataset.kind ?? document.activeElement?.dataset.kind;
+  $('pkg-chips').replaceChildren(...Object.keys(labels).filter(kind => kind === 'all' || kind === pkgKind || counts[kind]).map(kind => {
+    const chip = document.createElement('button'); chip.type = 'button'; chip.dataset.kind = kind;
+    chip.textContent = labels[kind] + ' · ' + counts[kind];
+    chip.setAttribute('aria-pressed', String(kind === pkgKind));
+    chip.onclick = () => { pkgKind = kind; renderInstalled(); };
+    return chip;
+  }));
+  if (focused) document.querySelector('#pkg-chips [data-kind="' + focused + '"]')?.focus();
+  $('pkg-chips').hidden = !all.length;
+}
+function renderInstalled() {
+  if (!installed) return;
+  const focusKey = document.activeElement?.closest('#installed-list') && document.activeElement.dataset.focusKey;
+  const filter = $('installed-filter').value.trim().toLowerCase();
+  const groups = packageGroups();
+  renderChips(groups.flatMap(g => g.resources));
+  const narrowed = !!filter || pkgKind !== 'all';
   const cards = groups.map(group => {
+    const failure = installed.failures.find(f => f.source === group.pkg?.source);
     const matches = !filter || group.title.toLowerCase().includes(filter);
-    const shown = matches ? group.resources : group.resources.filter(r => r.name.toLowerCase().includes(filter));
-    if (!matches && !shown.length) return null;
+    const shown = group.resources.filter(r => (pkgKind === 'all' || (pkgKind === 'off' ? !isOn(r.resource) : r.type === pkgKind))
+      && (matches || r.name.toLowerCase().includes(filter)));
+    if (!shown.length && !(matches && pkgKind === 'all')) return null;
+    const open = pkgOpen.has(group.key) || (narrowed && shown.length > 0);
+    const on = group.resources.filter(r => isOn(r.resource)).length;
     const card = document.createElement('article');
-    card.className = 'package-card';
-    const head = document.createElement('div'); head.className = 'package-card-head';
-    const h2 = document.createElement('h2'); h2.textContent = group.title; h2.title = group.pkg?.source ?? group.note;
-    head.append(h2);
+    card.className = 'pkg-card' + (group.pkg ? '' : ' own') + (failure ? ' failed' : '') + (open ? ' open' : '')
+      + (group.resources.some(r => pkgChanges.has(r.resource.path)) ? ' changed' : '');
+    const head = document.createElement('div'); head.className = 'pkg-head';
+    const expand = button('', 'pkg-expand', null);
+    expand.setAttribute('aria-expanded', String(open)); expand.dataset.focusKey = 'open:' + group.key;
+    expand.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"/></svg>';
+    const title = document.createElement('span'); title.className = 'pkg-title';
+    const name = document.createElement('strong'); name.textContent = group.title; name.title = group.pkg?.source ?? group.note;
+    const meta = document.createElement('span'); meta.className = 'pkg-meta';
+    meta.textContent = failure ? failure.message
+      : group.pkg ? [sourceKind(group.pkg.source), group.pkg.version && 'v' + group.pkg.version, group.resources.length ? on + ' of ' + group.resources.length + ' on' : 'nothing to load'].filter(Boolean).join(' · ')
+      : [group.note, on + ' of ' + group.resources.length + ' on'].join(' · ');
+    title.append(name, meta);
+    expand.append(title);
+    head.append(expand);
+    const body = document.createElement('div'); body.className = 'pkg-body'; body.hidden = !open;
+    expand.onclick = () => {
+      const opening = body.hidden;
+      body.hidden = !opening; card.classList.toggle('open', opening); expand.setAttribute('aria-expanded', String(opening));
+      opening ? pkgOpen.add(group.key) : pkgOpen.delete(group.key);
+    };
+    if (group.pkg) head.append(iconButton('page', 'Page: README and details', () => openPackagePage({ source: group.pkg.source })));
     const folder = group.pkg?.installedPath ?? group.note;
-    if (folder) {
-      const show = document.createElement('button'); show.type = 'button'; show.textContent = 'Show folder';
-      show.onclick = () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true));
-      head.append(show);
-    }
-    if (group.pkg) {
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'remove'; remove.textContent = 'Remove';
-      remove.onclick = () => {
-        if (!confirm('Remove ' + group.title + '? Pi uninstalls it and stops loading its extensions, skills and prompts.')) return;
-        packageTask('Removing ' + group.title + '…', async () => {
-          // Pi saves a local package's path relative to its settings file, and removes it by its full path.
-          const local = /^[./~]/.test(group.pkg.source) && group.pkg.installedPath;
-          await pi.removePackage(local || group.pkg.source);
-          await loadInstalled();
-          packageStatus('Removed ' + group.title + '. Chats you start next go without it.');
-        });
-      };
-      head.append(remove);
+    if (folder && !pi.remote) head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
+    if (group.pkg) head.append(iconButton('remove', 'Remove ' + group.title, () => removePackage(group.pkg)));
+    if (group.resources.length) {
+      const all = switchInput(on === group.resources.length, 'Everything in ' + group.title, 'all:' + group.key);
+      all.indeterminate = on > 0 && on < group.resources.length;
+      all.onchange = () => stage(group.resources.map(r => ({ ...r, enabled: all.checked })));
+      head.append(all);
     }
     card.append(head);
-    const failure = installed.failures.find(f => f.source === group.pkg?.source);
-    if (failure) { const p = document.createElement('p'); p.className = 'packages-status error'; p.textContent = failure.message; card.append(p); }
+    for (const { type, resource, name: itemName } of shown) {
+      const row = document.createElement('label');
+      row.className = 'pkg-resource' + (isOn(resource) ? '' : ' off') + (pkgChanges.has(resource.path) ? ' changed' : '');
+      row.title = resource.path;
+      const tag = document.createElement('span'); tag.className = 'pkg-tag'; tag.textContent = kindTag[type];
+      const text = document.createElement('span'); text.className = 'pkg-resource-name'; text.textContent = itemName;
+      const box = switchInput(isOn(resource), itemName, 'item:' + resource.path);
+      box.onchange = () => stage([{ type, resource, enabled: box.checked }]);
+      row.append(tag, text, box);
+      body.append(row);
+    }
     if (!group.resources.length && !failure) {
-      const p = document.createElement('p'); p.className = 'package-empty'; p.textContent = 'No extensions, skills or prompts.'; card.append(p);
+      const p = document.createElement('p'); p.className = 'pkg-empty'; p.textContent = 'No extensions, skills or prompts.'; body.append(p);
     }
-    for (const type of Object.keys(kinds)) {
-      const items = shown.filter(r => r.type === type);
-      if (!items.length) continue;
-      const kind = document.createElement('div'); kind.className = 'resource-kind'; kind.textContent = kinds[type];
-      card.append(kind);
-      for (const { resource, name } of items) {
-        const label = document.createElement('label');
-        label.className = 'resource' + (resource.enabled ? '' : ' off');
-        label.title = resource.path;
-        const box = document.createElement('input'); box.type = 'checkbox'; box.checked = resource.enabled; box.disabled = packageBusy;
-        box.onchange = () => packageTask((box.checked ? 'Turning on ' : 'Turning off ') + name + '…', async () => {
-          await pi.togglePackageResource(type, resource.path, box.checked);
-          await loadInstalled();
-          packageStatus((box.checked ? 'Turned on ' : 'Turned off ') + name + ' for chats you start next.');
-        }).then(() => { if (box.isConnected) box.checked = resource.enabled; });
-        const text = document.createElement('span'); text.className = 'resource-name'; text.textContent = name;
-        label.append(box, text);
-        card.append(label);
-      }
-    }
+    card.append(body);
     return card;
   }).filter(Boolean);
   if (!cards.length) {
-    const p = document.createElement('p'); p.className = 'package-empty';
-    p.textContent = filter ? 'Nothing installed matches “' + filter + '”.' : 'Nothing installed yet. Find packages in the Catalog.';
+    const p = document.createElement('p'); p.className = 'pkg-empty';
+    p.textContent = filter ? 'Nothing installed matches “' + filter + '”. Press Enter to search the catalog.'
+      : pkgKind !== 'all' ? 'Nothing here.' : 'Nothing installed yet. Find packages in the catalog below.';
     cards.push(p);
   }
   $('installed-list').replaceChildren(...cards);
+  if (focusKey) [...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === focusKey)?.focus();
+  const count = pkgChanges.size;
+  $('pkg-savebar').hidden = !count;
+  $('pkg-pending').textContent = plural(count, 'unsaved change') + ' · they apply to chats you start next';
 }
 $('installed-filter').oninput = renderInstalled;
+$('pkg-discard').onclick = () => { pkgChanges.clear(); renderInstalled(); packageStatus(''); };
+$('pkg-save').onclick = () => {
+  const changes = [...pkgChanges.values()];
+  if (!changes.length) return;
+  packageTask('Saving ' + plural(changes.length, 'change') + '…', async () => {
+    await pi.togglePackageResources(changes);
+    pkgChanges.clear();
+    await loadInstalled();
+    packageStatus('Saved ' + plural(changes.length, 'change') + '. Chats you start next use them.');
+  });
+};
+function removePackage(pkg) {
+  const label = packageLabel(pkg.source);
+  if (!confirm('Remove ' + label + '? Pi uninstalls it and stops loading its extensions, skills and prompts.')) return;
+  return packageTask('Removing ' + label + '…', async () => {
+    // Pi saves a local package's path relative to its settings file, and removes it by its full path.
+    const local = /^[./~]/.test(pkg.source) && pkg.installedPath;
+    await pi.removePackage(local || pkg.source);
+    if (pagePackage?.source === pkg.source) closePackagePage();
+    await loadInstalled();
+    packageStatus('Removed ' + label + '. Chats you start next go without it.');
+  });
+}
+// Browse catalog: down to the catalog under the list, showing popular packages (or the last search).
+$('browse-catalog').onclick = () => {
+  if (catalogQuery === undefined) searchCatalog('');
+  $('catalog-title').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  setTimeout(() => document.querySelector('#catalog-list button')?.focus({ preventScroll: true }), 400);
+};
+$('source-toggle').onclick = () => {
+  const show = $('source-install').hidden;
+  $('source-install').hidden = !show;
+  $('source-toggle').setAttribute('aria-expanded', String(show));
+  if (show) $('source').focus();
+};
+
 // The catalog: npm packages marked pi-package, the same list pi.dev/packages shows. Popular ones until you search.
 let catalog = [];
 async function searchCatalog(query) {
   catalogQuery = query;
-  packageStatus(query ? 'Searching for “' + query + '”…' : 'Loading popular packages…');
+  $('catalog-title').textContent = query ? 'In the catalog for “' + query + '”' : 'Popular in the catalog';
+  packageStatus(query ? 'Searching the catalog for “' + query + '”…' : 'Loading popular packages…');
   try {
     const found = await pi.searchPackages(query);
     if (catalogQuery !== query) return;
     catalog = found;
     renderCatalog();
-    packageStatus(found.length ? '' : 'No packages match “' + query + '”.');
+    packageStatus(found.length ? '' : 'No packages in the catalog match “' + query + '”.');
+    if (query) $('catalog-title').scrollIntoView({ block: 'start', behavior: 'smooth' });
   } catch (err) { if (catalogQuery === query) packageStatus(err.message ?? String(err), true); }
 }
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
@@ -2563,35 +2668,107 @@ async function installSource(source, label = source) {
     packageStatus('Installed ' + label + '. Chats you start next load it.');
   });
 }
+function installFromCatalog(name) {
+  if (!confirm('Install ' + name + '? Packages run code on your computer, so install ones you trust.')) return Promise.resolve();
+  return installSource('npm:' + name, name);
+}
 function renderCatalog() {
   $('catalog-list').replaceChildren(...catalog.map(pkg => {
-    const li = document.createElement('li'); li.className = 'catalog-item';
-    const h2 = document.createElement('h2');
-    const link = document.createElement('button'); link.type = 'button'; link.textContent = pkg.name; link.title = 'Open ' + pkg.url;
-    link.onclick = () => pi.openExternal(pkg.url).catch(err => packageStatus(err.message, true));
-    h2.append(link);
-    const description = document.createElement('p'); description.textContent = pkg.description;
-    const meta = document.createElement('p'); meta.className = 'catalog-meta';
-    meta.textContent = 'v' + pkg.version + ' · ' + pkg.downloads.toLocaleString() + ' downloads a week';
+    const li = document.createElement('li'); li.className = 'catalog-card';
+    const head = document.createElement('div'); head.className = 'catalog-card-head';
+    const name = button(pkg.name, 'catalog-name', () => openPackagePage({ name: pkg.name, catalog: pkg }));
+    name.title = 'Open ' + pkg.name + '’s page';
+    const version = document.createElement('span'); version.className = 'pkg-meta'; version.textContent = 'v' + pkg.version;
+    head.append(name, version);
+    const description = document.createElement('p'); description.className = 'catalog-description'; description.textContent = pkg.description;
+    const foot = document.createElement('div'); foot.className = 'catalog-card-foot';
+    const meta = document.createElement('p'); meta.className = 'pkg-meta'; meta.textContent = pkg.downloads.toLocaleString() + ' downloads a week';
     let action;
-    if (isInstalled(pkg.name)) { action = document.createElement('span'); action.className = 'installed'; action.textContent = 'Installed'; }
-    else {
-      action = document.createElement('button'); action.type = 'button'; action.className = 'install'; action.textContent = 'Install'; action.disabled = packageBusy;
-      action.onclick = () => {
-        if (confirm('Install ' + pkg.name + '? Packages run code on your computer, so install ones you trust.')) installSource('npm:' + pkg.name, pkg.name);
-      };
-    }
-    li.append(h2, action, description, meta);
+    if (isInstalled(pkg.name)) { action = document.createElement('span'); action.className = 'installed'; action.textContent = '✓ Installed'; }
+    else action = button('Install', 'pkg-button install', () => installFromCatalog(pkg.name));
+    foot.append(meta, action);
+    li.append(head, description, foot);
     return li;
   }));
 }
-$('catalog-search').onsubmit = event => { event.preventDefault(); searchCatalog($('catalog-query').value.trim()); };
+$('catalog-search').onsubmit = event => { event.preventDefault(); searchCatalog($('installed-filter').value.trim()); };
 $('source-install').onsubmit = event => {
   event.preventDefault();
   const source = $('source').value.trim();
   if (!source) return $('source').focus();
   installSource(source).then(() => { if (!$('packages-status').classList.contains('error')) $('source').value = ''; });
 };
+
+// A package's page: its details, actions and README, in place of the list until you go back.
+const webURL = url => {
+  const text = (url ?? '').replace(/^git\+/, '').replace(/^git:\/\//, 'https://').replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '');
+  return /^https:\/\//.test(text) ? text : null;
+};
+async function openPackagePage(target) {
+  pagePackage = target;
+  $('packages-home').hidden = true; $('package-page').hidden = false;
+  $('packages').scrollTop = 0;
+  $('package-name').textContent = target.source ? packageLabel(target.source) : target.name;
+  $('package-meta').textContent = '';
+  $('package-description').textContent = target.catalog?.description ?? installed?.packages.find(p => p.source === target.source)?.description ?? '';
+  packageStatus('');
+  renderPageActions(target, {});
+  const readme = $('package-readme');
+  readme.classList.add('empty'); readme.textContent = 'Loading the README…';
+  $('package-back').focus();
+  try {
+    const info = await pi.packageReadme(target.source ? { source: target.source } : { name: target.name });
+    if (pagePackage !== target) return;
+    const pkg = installed?.packages.find(p => p.source === target.source);
+    $('package-meta').textContent = [
+      target.source ? sourceKind(target.source) : 'npm', (info.version ?? target.catalog?.version) && 'v' + (info.version ?? target.catalog.version),
+      info.license, target.catalog && target.catalog.downloads.toLocaleString() + ' downloads a week',
+      pkg ? 'installed' : isInstalled(target.name) && 'installed', info.from === 'npm' && target.source && 'README from npm',
+    ].filter(Boolean).join(' · ');
+    if (info.description) $('package-description').textContent = info.description;
+    renderPageActions(target, info);
+    if (info.readme?.trim()) { readme.classList.remove('empty'); richCode(readme, info.readme); }
+    else readme.textContent = info.found === false ? 'This package is not in its folder yet. Pi installs it when a chat starts.' : 'This package has no README.';
+  } catch (err) {
+    if (pagePackage !== target) return;
+    readme.textContent = 'Could not load the README. ' + (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  }
+}
+function renderPageActions(target, info) {
+  const pkg = installed?.packages.find(p => p.source === target.source)
+    ?? (target.name && installed?.packages.find(p => p.source === 'npm:' + target.name || p.source.startsWith('npm:' + target.name + '@')));
+  const name = target.name ?? (target.source && npmName(target.source));
+  const actions = [];
+  if (!pkg && name) actions.push(button('Install', 'pkg-button primary', () => installFromCatalog(name).then(() => renderPageActions(target, info))));
+  if (name) actions.push(button('npm', 'pkg-button', () => pi.openExternal('https://www.npmjs.com/package/' + name).catch(err => packageStatus(err.message, true))));
+  const site = webURL(info.homepage) ?? webURL(info.repository) ?? (target.source && webURL(target.source));
+  if (site) actions.push(button(/github\.com|gitlab\.com|codeberg\.org/.test(site) ? 'Repository' : 'Homepage', 'pkg-button', () => pi.openExternal(site).catch(err => packageStatus(err.message, true))));
+  if (pkg?.installedPath && !pi.remote) actions.push(button('Open folder', 'pkg-button', () => pi.showPackagePath(pkg.installedPath).catch(err => packageStatus(err.message, true))));
+  if (pkg) actions.push(button('Remove', 'pkg-button danger', () => removePackage(pkg)));
+  $('package-actions').replaceChildren(...actions);
+  $('package-readme').dataset.base = (webURL(info.repository) && /github\.com/.test(webURL(info.repository)) ? webURL(info.repository) + '/blob/HEAD/' : '');
+}
+function closePackagePage() {
+  if ($('package-page').hidden) return;
+  const from = pagePackage;
+  pagePackage = null;
+  $('package-page').hidden = true; $('packages-home').hidden = false;
+  $('package-page-status').textContent = '';
+  const key = from?.source ? 'open:' + from.source : null;
+  ([...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === key) ?? $('installed-filter')).focus();
+}
+$('package-back').onclick = closePackagePage;
+// README links open outside Texture; a relative one is resolved against the package's GitHub repository.
+$('package-readme').addEventListener('click', event => {
+  const a = event.target.closest('a');
+  if (!a) return;
+  event.preventDefault();
+  const href = a.getAttribute('href') ?? '';
+  if (href.startsWith('#')) return document.getElementById(href.slice(1))?.scrollIntoView();
+  let url = /^(?:https?:|mailto:)/i.test(href) ? href : null;
+  if (!url && $('package-readme').dataset.base && !/^[a-z][a-z0-9+.-]*:/i.test(href)) url = new URL(href.replace(/^\.?\//, ''), $('package-readme').dataset.base).href;
+  if (url) pi.openExternal(url).catch(err => packageStatus(err.message, true));
+});
 
 // Usage: what your Pi sessions cost, added up from the cost Pi saved with each reply (see main.cjs).
 let usage, usageRange = '30d';

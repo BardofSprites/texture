@@ -515,6 +515,38 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
         return packageHelper('toggle', JSON.stringify({ type, path, enabled }));
       },
+      // Several switches saved at once: Pi's settings are written once, with all of them or none.
+      togglePackageResources: changes => {
+        if (!Array.isArray(changes) || !changes.length || changes.length > 1000) throw Error('Invalid changes');
+        const clean = changes.map(({ type, path, enabled } = {}) => {
+          if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
+          return { type, path, enabled };
+        });
+        return packageHelper('toggle', JSON.stringify(clean));
+      },
+      // A package's page: its README and details. An installed one is read from its folder; an npm one that is not
+      // installed (or has no README there) comes from the npm registry, which keeps each version's README.
+      packageReadme: async ({ source, name } = {}) => {
+        let local = {};
+        if (source !== undefined) {
+          if (!packageSource(source)) throw Error('Not a package source');
+          local = await packageHelper('readme', JSON.stringify({ source }));
+          if (local.readme || !source.startsWith('npm:')) return { ...local, from: 'local' };
+          name = source.slice(4).replace(/(.)@[^/@]*$/, '$1');
+        }
+        if (typeof name !== 'string' || !/^(?:@[\w.-]+\/)?[\w.-]+$/.test(name) || name.length > 214) throw Error('Not an npm package name');
+        if (smoke) return { name, version: '1.0.0', description: 'Catalog fixture', readme: '# ' + name + '\n\nA **fixture** README with [a link](https://example.com).', from: 'npm' };
+        const response = await fetch('https://registry.npmjs.org/' + name.replace('/', '%2F'), { signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' } });
+        if (!response.ok) throw Error(response.status === 404 ? name + ' is not on npm' : 'npm did not answer (' + response.status + ')');
+        const pkg = await response.json();
+        const latest = pkg.versions?.[pkg['dist-tags']?.latest] ?? {};
+        const text = value => typeof value === 'string' ? value : undefined;
+        return {
+          name, version: text(latest.version), description: text(pkg.description ?? latest.description), license: text(latest.license ?? pkg.license),
+          homepage: text(pkg.homepage ?? latest.homepage), repository: text(typeof pkg.repository === 'string' ? pkg.repository : pkg.repository?.url),
+          readme: (text(pkg.readme) || text(latest.readme) || local.readme || '').slice(0, 1_000_000), from: 'npm',
+        };
+      },
       installPackage: source => piPackageCommand('install', source),
       removePackage: source => piPackageCommand('remove', source),
       searchPackages: async query => {

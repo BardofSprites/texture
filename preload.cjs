@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('pi', {
   openArtifact: (name, title) => ipcRenderer.invoke('pi:openArtifact', name, title),
   packages: () => ipcRenderer.invoke('pi:packages'),
   togglePackageResource: (type, path, enabled) => ipcRenderer.invoke('pi:togglePackageResource', type, path, enabled),
+  togglePackageResources: changes => ipcRenderer.invoke('pi:togglePackageResources', changes),
+  packageReadme: target => ipcRenderer.invoke('pi:packageReadme', target),
   installPackage: source => ipcRenderer.invoke('pi:installPackage', source),
   removePackage: source => ipcRenderer.invoke('pi:removePackage', source),
   searchPackages: query => ipcRenderer.invoke('pi:searchPackages', query),
