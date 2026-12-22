@@ -262,6 +262,15 @@ handle('deviceSessions', async () => {
   });
   return { lists: [...lists, ...await Promise.all(others)].filter(Boolean), owner, ownerName: devices.name(owner), owners };
 });
+// Updates the window background and menu radio checkmarks so chrome matches the active theme.
+let currentTheme = 'dracula';
+handle('setTheme', (bg, id) => {
+  if (win && !win.isDestroyed() && typeof bg === 'string' && /^#[0-9a-f]{6}$/i.test(bg)) win.setBackgroundColor(bg);
+  if (typeof id === 'string' && id !== currentTheme && menuThemes.some(t => t.id === id)) {
+    currentTheme = id;
+    appMenu();
+  }
+});
 // Brings the window to the front (a click on a "Pi finished" notification).
 handle('focusWindow', () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
 // Switching to one of your folders that is linked to a server, for opening its chats there or starting one.
@@ -386,6 +395,23 @@ async function freeFolder(server, local) {
 // the ☰ button in its top corner opens this menu, which also minimizes, maximizes and closes the window, and the
 // app's top bar moves it. (macOS keeps its own title bar and shows the menu in the system's menu bar.)
 const tell = action => () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_menu', action }); };
+const menuThemes = [
+  { id: 'dracula', label: 'Dracula', light: false },
+  { id: 'texture', label: 'Texture', light: false },
+  { id: 'gruvbox-dark', label: 'Gruvbox Dark', light: false },
+  { id: 'github-dark', label: 'GitHub Dark', light: false },
+  { id: 'modus-vivendi', label: 'Modus Vivendi', light: false },
+  { id: 'nord', label: 'Nord', light: false },
+  { id: 'solarized-dark', label: 'Solarized Dark', light: false },
+  { id: 'tokyo-night', label: 'Tokyo Night', light: false },
+  { id: 'one-dark', label: 'One Dark', light: false },
+  { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', light: false },
+  { id: 'monokai', label: 'Monokai', light: false },
+  { id: 'gruvbox-light', label: 'Gruvbox Light', light: true },
+  { id: 'modus-operandi', label: 'Modus Operandi', light: true },
+  { id: 'solarized-light', label: 'Solarized Light', light: true },
+];
+const themeRadio = theme => ({ label: theme.label, type: 'radio', checked: theme.id === currentTheme, click: tell('theme:' + theme.id) });
 function appMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
@@ -407,6 +433,13 @@ function appMenu() {
       { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
       { type: 'separator' },
       { role: 'toggleDevTools' },
+    ] },
+    { label: 'Theme', submenu: [
+      { label: 'Browse with preview…', click: tell('theme') },
+      { type: 'separator' },
+      ...menuThemes.filter(t => !t.light).map(themeRadio),
+      { type: 'separator' },
+      ...menuThemes.filter(t => t.light).map(themeRadio),
     ] },
     { label: 'Window', submenu: [
       { role: 'minimize' },
@@ -441,7 +474,7 @@ async function open() {
   win = new BrowserWindow({
     width: 1080, height: 800, minWidth: 420, minHeight: 540,
     ...(process.platform === 'darwin' ? {} : { titleBarStyle: 'hidden' }), // no title bar: see appMenu
-    backgroundColor: '#191816', show: !smoke, icon: join(__dirname, 'icon.png'),
+    backgroundColor: '#21222c', show: !smoke, icon: join(__dirname, 'icon.png'),
     webPreferences: { preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, additionalArguments: smoke ? ['--smoke-test'] : [] },
   });
   win.setMenuBarVisibility(false); // the ☰ button opens the menu; see appMenu

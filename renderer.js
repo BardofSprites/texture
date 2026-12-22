@@ -1,4 +1,43 @@
 const $ = id => document.getElementById(id);
+// Theme switcher: instant on-the-fly switching with live preview and localStorage persistence.
+const THEMES = [
+  { id: 'dracula', label: 'Dracula', note: 'Dark', side: '#21222c', swatch: ['#282a36', '#bd93f9', '#f8f8f2'] },
+  { id: 'texture', label: 'Texture', note: 'Dark', side: '#1f1e1d', swatch: ['#262624', '#d97757', '#ecebe6'] },
+  { id: 'gruvbox-dark', label: 'Gruvbox Dark', note: 'Dark', side: '#1d2021', swatch: ['#282828', '#fe8019', '#ebdbb2'] },
+  { id: 'gruvbox-light', label: 'Gruvbox Light', note: 'Light', side: '#f2e5bc', swatch: ['#fbf1c7', '#af3a03', '#3c3836'] },
+  { id: 'github-dark', label: 'GitHub Dark', note: 'Dark', side: '#010409', swatch: ['#0d1117', '#58a6ff', '#e6edf3'] },
+  { id: 'modus-vivendi', label: 'Modus Vivendi', note: 'Dark', side: '#1e1e1e', swatch: ['#000000', '#b6a0ff', '#ffffff'] },
+  { id: 'modus-operandi', label: 'Modus Operandi', note: 'Light', side: '#f2f2f2', swatch: ['#ffffff', '#531ab6', '#000000'] },
+  { id: 'nord', label: 'Nord', note: 'Dark', side: '#252a34', swatch: ['#2e3440', '#88c0d0', '#eceff4'] },
+  { id: 'solarized-dark', label: 'Solarized Dark', note: 'Dark', side: '#00212b', swatch: ['#002b36', '#2aa198', '#cbd6d6'] },
+  { id: 'solarized-light', label: 'Solarized Light', note: 'Light', side: '#f3ebd3', swatch: ['#fdf6e3', '#1b6fa8', '#3d4e54'] },
+  { id: 'tokyo-night', label: 'Tokyo Night', note: 'Dark', side: '#16161e', swatch: ['#1a1b26', '#7aa2f7', '#c0caf5'] },
+  { id: 'one-dark', label: 'One Dark', note: 'Dark', side: '#21252b', swatch: ['#282c34', '#61afef', '#d7dae0'] },
+  { id: 'catppuccin-mocha', label: 'Catppuccin Mocha', note: 'Dark', side: '#181825', swatch: ['#1e1e2e', '#cba6f7', '#cdd6f4'] },
+  { id: 'monokai', label: 'Monokai', note: 'Dark', side: '#1e1f1c', swatch: ['#272822', '#a6e22e', '#f8f8f2'] },
+];
+const themeById = id => THEMES.find(theme => theme.id === id) ?? THEMES[0];
+let activeTheme = THEMES[0].id;
+function applyTheme(id, { save = false } = {}) {
+  const theme = themeById(id);
+  document.documentElement.dataset.theme = theme.id;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.side);
+  window.pi?.setTheme?.(theme.side, theme.id);
+  if (save) {
+    activeTheme = theme.id;
+    try { localStorage.setItem('theme', theme.id); } catch {}
+  }
+}
+activeTheme = themeById((() => { try { return localStorage.getItem('theme'); } catch { return null; } })()).id;
+applyTheme(activeTheme);
+function openThemePicker(anchor = $('app-menu')) {
+  if (!anchor || anchor.hidden || !anchor.offsetParent) anchor = $('find-toggle');
+  const previous = activeTheme;
+  pickFrom(anchor, THEMES.map(theme => ({ ...theme, value: theme.id, current: theme.id === activeTheme })), {
+    filter: true,
+    onPreview: item => applyTheme(item.value),
+  }).then(choice => applyTheme(choice ? choice.value : previous, { save: !!choice }));
+}
 const transcripts = $('transcript'), prompt = $('prompt'), scroll = $('scroll');
 let scrollFrame;
 // Pi's built-in CLI commands are not in get_commands; Texture runs the ones RPC supports itself.
@@ -1194,7 +1233,7 @@ async function setThinking(chat, level) {
 let closePicker;
 // star: when given, each row has a star (item.starred) that toggles without choosing; star(item) saves it. Starred
 // rows come first, in their own order.
-function pickFrom(anchor, items, { filter = false, star } = {}) {
+function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
   closePicker?.(null);
   const box = $('picker'), list = $('picker-list'), input = $('picker-filter');
   const original = items; // starred ones keep the list's own order, however they were starred
@@ -1208,6 +1247,7 @@ function pickFrom(anchor, items, { filter = false, star } = {}) {
       selected = i;
       list.children[selected]?.classList.add('selected');
       if (scroll) list.children[selected]?.scrollIntoView({ block: 'nearest' });
+      if (shown[selected]) onPreview?.(shown[selected]);
     };
     const render = () => {
       list.replaceChildren(...shown.map((item, i) => {
@@ -1215,6 +1255,13 @@ function pickFrom(anchor, items, { filter = false, star } = {}) {
         li.setAttribute('role', 'option');
         li.setAttribute('aria-checked', String(!!item.current));
         li.className = i === selected ? 'selected' : '';
+        if (item.swatch) {
+          const swatch = document.createElement('span');
+          swatch.className = 'theme-swatch';
+          swatch.setAttribute('aria-hidden', 'true');
+          for (const color of item.swatch) { const dot = document.createElement('i'); dot.style.background = color; swatch.append(dot); }
+          li.append(swatch);
+        }
         const label = document.createElement('span'); label.textContent = item.label;
         li.append(label);
         if (item.note) { const note = document.createElement('span'); note.className = 'picker-note'; note.textContent = item.note; li.append(note); }
@@ -1274,6 +1321,7 @@ function pickFrom(anchor, items, { filter = false, star } = {}) {
       const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = items.filter(item => words.every(word => (item.label + ' ' + (item.note ?? '')).toLowerCase().includes(word)));
       selected = 0; render();
+      if (shown[0]) onPreview?.(shown[0]);
     };
     box.hidden = false;
     anchor.setAttribute('aria-expanded', 'true');
@@ -1282,12 +1330,16 @@ function pickFrom(anchor, items, { filter = false, star } = {}) {
     // keyboard opening for the filter shrinks the page, and the picker then has to sit higher and be shorter.
     const place = () => {
       const rect = anchor.getBoundingClientRect();
-      // At most the room above the button, and on a phone at most half of what the keyboard leaves visible, so it
+      const above = rect.top - 14;
+      const below = innerHeight - rect.bottom - 14;
+      const openBelow = below > above && above < 240;
+      // At most the room on the chosen side, and on a phone at most half of what the keyboard leaves visible, so it
       // stays clear of the status bar.
-      const room = Math.min(420, rect.top - 14, touchScreen.matches ? (visualViewport?.height ?? innerHeight) * 0.5 : Infinity);
+      const room = Math.min(420, openBelow ? below : above, touchScreen.matches ? (visualViewport?.height ?? innerHeight) * 0.5 : Infinity);
       box.style.maxHeight = Math.max(140, room) + 'px';
-      box.style.left = Math.max(8, Math.min(rect.right - box.offsetWidth, innerWidth - box.offsetWidth - 8)) + 'px';
-      box.style.top = Math.max(8, rect.top - box.offsetHeight - 6) + 'px';
+      const preferredLeft = rect.right < box.offsetWidth + 8 ? rect.left : rect.right - box.offsetWidth;
+      box.style.left = Math.max(8, Math.min(preferredLeft, innerWidth - box.offsetWidth - 8)) + 'px';
+      box.style.top = (openBelow ? Math.min(innerHeight - box.offsetHeight - 8, rect.bottom + 6) : Math.max(8, rect.top - box.offsetHeight - 6)) + 'px';
       list.children[selected]?.scrollIntoView({ block: 'nearest' });
     };
     place();
@@ -3153,8 +3205,9 @@ if (pi.appMenu && !/Mac/.test(navigator.platform)) {
   $('window-close').onclick = () => pi.windowControl('close');
 }
 function menuAction(action) {
+  if (typeof action === 'string' && action.startsWith('theme:')) return applyTheme(action.slice(6), { save: true });
   ({ new: () => $('new').click(), folder: () => $('folder').click(), packages: () => $('packages-nav').click(), usage: () => $('usage-nav').click(),
-    sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')) })[action]?.();
+    sidebar: () => setSideCollapsed(!document.body.classList.contains('side-collapsed')), theme: () => openThemePicker() })[action]?.();
 }
 // Shortcuts for the sidebar's tabs, shown beside each one on hover. The page handles them, so they work in the
 // browser too; the app menu only lists them.
