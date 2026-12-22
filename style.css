@@ -871,6 +871,15 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .catalog-line svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .catalog-description { margin: 10px 0 0; font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
 .catalog-card-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 10px; }
+/* Install with a ▾ for other devices: one button in two parts. */
+.install-split { display: inline-flex; flex: none; }
+.install-split > .pkg-button:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-width: 0; } /* the ▾'s left edge is the one line between */
+.install-split > .install-more { display: grid; place-items: center; padding: 0 7px; border-top-left-radius: 0; border-bottom-left-radius: 0; } /* its left edge: the same line as the outline */
+.install-split > .install-more.primary { border-left-color: color-mix(in srgb, var(--on-accent) 35%, var(--accent)); } /* on orange, where the outline is orange too */
+.install-more svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.install-menu { z-index: 50; }
+.install-menu .device-option { width: 100%; }
+.install-menu .device-option.current { background: var(--panel); } /* no row around them, as in the device menu: they fill it themselves */
 .catalog-more { grid-column: 1 / -1; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .catalog-empty { grid-column: 1 / -1; margin: 24px 0; text-align: center; color: var(--muted); font-size: 14px; }
 /* A package's page opened from the catalog shows inside the window, scrolling on its own. */

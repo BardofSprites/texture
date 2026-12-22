@@ -659,6 +659,7 @@ const deviceIcons = {
   server: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/></svg>',
   gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
   plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+  all: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="9" width="11" height="11" rx="2"/><path d="M9.5 9V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-4"/></svg>',
 };
 const cleanError = err => (err?.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 const deviceOf = id => deviceList.find(d => d.id === id) ?? { id, kind: 'server', name: 'a removed device', status: 'offline' };
@@ -2698,10 +2699,11 @@ async function packageTask(label, task) {
 }
 // Package calls go to the device the Packages tab shows (on the desktop app, picked with the top bar's device button);
 // a server running an older Texture lacks the newer ones.
-async function pkgCall(method, ...args) {
-  if (pkgDevice === 'local') return pi[method](...args);
-  const name = deviceOf(pkgDevice).name;
-  try { return await pi.deviceCall(pkgDevice, method, args); }
+const pkgCall = (method, ...args) => pkgCallOn(pkgDevice, method, ...args);
+async function pkgCallOn(device, method, ...args) {
+  if (device === 'local') return pi[method](...args);
+  const name = deviceOf(device).name;
+  try { return await pi.deviceCall(device, method, args); }
   catch (err) {
     const message = cleanError(err);
     throw Error(/Unknown request/.test(message) ? name + ' runs an older Texture without this. Update the server to use it.' : message);
@@ -3014,17 +3016,85 @@ const catalogObserver = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting) && catalogMore && !catalogLoading && !catalogFailed) loadCatalogPage();
 }, { root: $('catalog-list'), rootMargin: '0px 0px 800px 0px' });
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
-async function installSource(source, label = source) {
-  await packageTask('Installing ' + label + '… (npm can take a minute)', async () => {
-    await pkgCall('installPackage', source);
-    await loadInstalled();
-    packageStatus('Installed ' + label + '. Chats you start next load it.');
+// Installs on the device the tab shows, or (the catalog's Install menu) on others: each at the same time.
+const deviceLabel = id => id === 'local' ? 'this computer' : deviceOf(id).name;
+const listNames = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
+async function installSource(source, label = source, targets = [pkgDevice]) {
+  const elsewhere = targets.length > 1 || targets[0] !== pkgDevice, on = elsewhere ? ' on ' + listNames(targets.map(deviceLabel)) : '';
+  await packageTask('Installing ' + label + on + '… (npm can take a minute)', async () => {
+    const results = await Promise.allSettled(targets.map(id => pkgCallOn(id, 'installPackage', source)));
+    if (targets.includes(pkgDevice)) await loadInstalled();
+    const done = targets.filter((id, i) => results[i].status === 'fulfilled').map(deviceLabel);
+    const failed = targets.map((id, i) => [deviceLabel(id), results[i].reason]).filter(([, reason]) => reason);
+    if (!done.length && failed.length === 1) throw failed[0][1];
+    packageStatus((done.length ? 'Installed ' + label + (elsewhere ? ' on ' + listNames(done) : '') + '. Chats you start next load it.' : '')
+      + failed.map(([name, err]) => ' Not on ' + name + ': ' + cleanError(err)).join('').trim(), failed.length > 0);
   });
 }
-function installFromCatalog(name) {
-  if (!confirm('Install ' + name + '? Packages run code on your computer, so install ones you trust.')) return Promise.resolve();
-  return installSource('npm:' + name, name);
+function installFromCatalog(name, targets = [pkgDevice]) {
+  const on = targets.length > 1 || targets[0] !== pkgDevice ? ' on ' + listNames(targets.map(deviceLabel)) : '';
+  if (!confirm('Install ' + name + on + '? Packages run code on the device they are on, so install ones you trust.')) return Promise.resolve();
+  return installSource('npm:' + name, name, targets);
 }
+// The catalog's Install: on the device the tab shows. With servers its ▾ opens a menu to install on another device,
+// or on all of them at once.
+function installButton(name, className, after = () => {}) {
+  const main = button('Install', className, () => installFromCatalog(name).then(after));
+  if (!pkgServers().length) return main;
+  main.title = 'Install on ' + deviceLabel(pkgDevice);
+  const more = button('', className + ' install-more', null);
+  more.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  more.title = 'Install on another device, or on all'; more.setAttribute('aria-label', more.title);
+  more.setAttribute('aria-haspopup', 'menu'); more.setAttribute('aria-expanded', 'false');
+  more.onclick = () => $('install-menu')?.anchor === more ? closeInstallMenu() : openInstallMenu(more, name, after);
+  const wrap = document.createElement('span'); wrap.className = 'install-split';
+  wrap.append(main, more);
+  return wrap;
+}
+function openInstallMenu(anchor, name, after) {
+  closeInstallMenu();
+  const menu = document.createElement('div'); menu.id = 'install-menu'; menu.className = 'device-menu install-menu';
+  menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Install ' + name + ' on'); menu.anchor = anchor;
+  const option = (icon, text, targets, { status, disabled, title, current }) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'device-option' + (current ? ' current' : ''); b.setAttribute('role', 'menuitem');
+    b.innerHTML = icon;
+    const label = document.createElement('span'); label.className = 'device-option-name'; label.textContent = text; b.append(label);
+    if (status) { const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = status; b.append(dot); }
+    b.disabled = !!disabled; b.title = title;
+    b.onclick = () => { closeInstallMenu(); installFromCatalog(name, targets).then(after); };
+    return b;
+  };
+  const devices = deviceList.filter(d => d.kind === 'local' || d.kind === 'server');
+  const online = devices.filter(d => d.status === 'online').map(d => d.id);
+  // The device the tab shows (where plain Install installs) is shaded, as the device menu shades the current one.
+  menu.append(...devices.map(d => option(deviceIcons[d.kind], d.name, [d.id], {
+    status: d.status, disabled: d.status !== 'online', current: d.id === pkgDevice,
+    title: d.status !== 'online' ? d.problem || d.name + ' is ' + statusText[d.status].toLowerCase()
+      : 'Install on ' + deviceLabel(d.id) + (d.id === pkgDevice ? ' (the packages shown, as Install does)' : '') })),
+    Object.assign(document.createElement('hr'), { className: 'device-sep' }),
+    option(deviceIcons.all, 'All devices', online, { disabled: online.length < 2, title: 'Install on ' + listNames(online.map(deviceLabel)) }));
+  (anchor.closest('dialog') ?? document.body).append(menu); // in the catalog window's top layer, when it is in one
+  // Under the ▾, right-aligned with it, or above it when there is no room below.
+  const at = anchor.getBoundingClientRect(), height = menu.offsetHeight, below = at.bottom + 6 + height <= innerHeight - 8;
+  Object.assign(menu.style, { position: 'fixed', right: 'auto', left: Math.max(8, at.right - menu.offsetWidth) + 'px', top: (below ? at.bottom + 6 : Math.max(8, at.top - 6 - height)) + 'px' });
+  const placed = menu.getBoundingClientRect(); // a containing block other than the window (a transformed dialog) shifts it
+  menu.style.left = parseFloat(menu.style.left) * 2 - placed.left + 'px'; menu.style.top = parseFloat(menu.style.top) * 2 - placed.top + 'px';
+  anchor.setAttribute('aria-expanded', 'true');
+  menu.querySelector('.device-option:not(:disabled)')?.focus();
+}
+function closeInstallMenu() {
+  const menu = $('install-menu');
+  if (!menu) return;
+  menu.anchor.setAttribute('aria-expanded', 'false');
+  if (menu.contains(document.activeElement)) menu.anchor.focus();
+  menu.remove();
+}
+// A click elsewhere, scrolling the list under it, or Esc (which would otherwise close the catalog window) closes it.
+document.addEventListener('pointerdown', event => { if ($('install-menu') && !event.target.closest('#install-menu, .install-more')) closeInstallMenu(); }, true);
+document.addEventListener('scroll', event => { if ($('install-menu') && !$('install-menu').contains(event.target)) closeInstallMenu(); }, true);
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('install-menu')) { event.preventDefault(); event.stopPropagation(); closeInstallMenu(); }
+}, true);
 // "Updated 8 days ago", from npm's last publish date.
 const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
 function updatedAgo(date) {
@@ -3075,7 +3145,7 @@ function renderCatalog() {
     li.append(description);
     if (!installedHere) {
       const foot = document.createElement('div'); foot.className = 'catalog-card-foot';
-      foot.append(button('Install', 'pkg-button install', () => installFromCatalog(pkg.name)));
+      foot.append(installButton(pkg.name, 'pkg-button install'));
       li.append(foot);
     }
     return li;
@@ -3163,7 +3233,7 @@ function renderPageActions(target, info) {
     ?? (target.name && installed?.packages.find(p => p.source === 'npm:' + target.name || p.source.startsWith('npm:' + target.name + '@')));
   const name = target.name ?? (target.source && npmName(target.source));
   const actions = [];
-  if (!pkg && name) actions.push(button('Install', 'pkg-button primary', () => installFromCatalog(name).then(() => renderPageActions(target, info))));
+  if (!pkg && name) actions.push(installButton(name, 'pkg-button primary', () => renderPageActions(target, info)));
   if (name) actions.push(button('npm', 'pkg-button', () => pi.openExternal('https://www.npmjs.com/package/' + name).catch(err => packageStatus(err.message, true))));
   const site = webURL(info.homepage) ?? webURL(info.repository) ?? (target.source && webURL(target.source));
   if (site) actions.push(button(/github\.com|gitlab\.com|codeberg\.org/.test(site) ? 'Repository' : 'Homepage', 'pkg-button', () => pi.openExternal(site).catch(err => packageStatus(err.message, true))));
