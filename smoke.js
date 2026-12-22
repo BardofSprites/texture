@@ -74,9 +74,17 @@
   if (document.querySelector('#chat-title').textContent !== 'Packages') throw Error('Top bar does not say Packages');
   if (document.querySelector('#packages').hidden || !document.querySelector('#scroll').hidden || !document.querySelector('#composer').parentElement.hidden) throw Error('Packages tab did not replace the chat');
   await until(() => packageText().includes('Nothing installed yet'), 'Packages tab did not list an empty install: ' + status());
-  await until(() => packageText().includes('pi-smoke-catalog') && packageText().includes('Catalog fixture for popular'), 'Catalog did not show popular packages: ' + status());
+  // Browse catalog opens a floating window with popular packages; Esc closes it.
   document.querySelector('#browse-catalog').click();
-  if (document.querySelector('#browse-catalog').disabled || !document.querySelector('#catalog-list .catalog-card')) throw Error('Browse catalog does not lead to the catalog');
+  const catalogText = () => document.querySelector('#catalog-dialog').textContent;
+  if (!document.querySelector('#catalog-dialog').open) throw Error('Browse catalog did not open the catalog window');
+  await until(() => catalogText().includes('pi-smoke-catalog') && catalogText().includes('Catalog fixture for popular') && catalogText().includes('Showing 1 package'), 'Catalog did not show popular packages: ' + catalogText());
+  if (!catalogText().includes('By smoke')) throw Error('Catalog card does not name its author');
+  document.querySelector('#catalog-installed-only').click();
+  if (!catalogText().includes('None of these packages are installed')) throw Error('Show installed only did not filter the catalog');
+  document.querySelector('#catalog-installed-only').click();
+  document.querySelector('#catalog-close').click();
+  if (document.querySelector('#catalog-dialog').open) throw Error('The catalog window did not close');
   document.querySelector('#source-toggle').click();
   if (document.querySelector('#source-install').hidden) throw Error('Install from source did not open');
   document.querySelector('#source').value = await $$smokePackageDir();
@@ -106,10 +114,16 @@
   pkgCard().querySelector('.pkg-icon.page').click();
   await until(() => document.querySelector('#package-readme').textContent.includes('A package for the smoke test.'), 'Installed package page did not show its README: ' + document.querySelector('#package-readme').textContent);
   document.querySelector('#package-back').click();
+  if (document.querySelector('#packages-home').hidden) throw Error('Back did not return to the list');
+  // A catalog package's page opens inside the catalog window, and Back returns to the cards.
+  document.querySelector('#browse-catalog').click();
+  await until(() => document.querySelector('#catalog-list .catalog-name'), 'Catalog window has no cards');
   document.querySelector('#catalog-list .catalog-name').click();
+  if (!document.querySelector('#catalog-dialog').contains(document.querySelector('#package-page'))) throw Error('Catalog package page did not open in the catalog window');
   await until(() => document.querySelector('#package-readme a')?.textContent === 'a link', 'Catalog package page did not show its README: ' + document.querySelector('#package-readme').textContent);
   document.querySelector('#package-back').click();
-  if (document.querySelector('#packages-home').hidden) throw Error('Back did not return to the list');
+  if (document.querySelector('#catalog-browse').hidden || !document.querySelector('#catalog-dialog').open) throw Error('Back did not return to the catalog cards');
+  document.querySelector('#catalog-dialog').close();
   pkgCard().querySelector('.pkg-icon.remove').click();
   await until(() => status().startsWith('Removed') && packageText().includes('Nothing installed yet'), 'Removing the package failed: ' + status());
   document.querySelector('#new').click();

@@ -551,13 +551,15 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       removePackage: source => piPackageCommand('remove', source),
       searchPackages: async query => {
         if (typeof query !== 'string' || query.length > 200) throw Error('Invalid search');
-        if (smoke) return [{ name: 'pi-smoke-catalog', version: '1.0.0', description: 'Catalog fixture for ' + (query || 'popular'), downloads: 12, url: 'https://www.npmjs.com/package/pi-smoke-catalog' }];
+        if (smoke) return [{ name: 'pi-smoke-catalog', version: '1.0.0', description: 'Catalog fixture for ' + (query || 'popular'), downloads: 12, author: 'smoke', date: '2026-01-01T00:00:00.000Z', url: 'https://www.npmjs.com/package/pi-smoke-catalog' }];
         const url = 'https://registry.npmjs.org/-/v1/search?size=40&text=' + encodeURIComponent(('keywords:pi-package ' + query).trim())
           + (query.trim() ? '' : '&popularity=1');
         const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (!response.ok) throw Error('The package catalog did not answer (' + response.status + ')');
         return (await response.json()).objects.map(({ package: pkg, downloads }) => ({
           name: pkg.name, version: pkg.version, description: pkg.description ?? '', downloads: downloads?.weekly ?? 0,
+          // The publisher is often CI (npm's trusted publishing shows "GitHub Actions"), so the maintainers come first.
+          author: pkg.author?.name || pkg.maintainers?.[0]?.username || (pkg.publisher?.trustedPublisher ? '' : pkg.publisher?.username) || '', date: pkg.date ?? '',
           url: pkg.links?.npm || 'https://www.npmjs.com/package/' + pkg.name, homepage: pkg.links?.homepage || pkg.links?.repository,
         }));
       },

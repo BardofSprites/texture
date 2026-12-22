@@ -528,8 +528,8 @@ body.side-open .bar { app-region: no-drag; } /* the narrow window's drawer and i
 @media (hover: hover) { .message-actions button:hover { color: var(--text); border-color: var(--line); background: var(--panel); } }
 @media (hover: none) { .message-actions { opacity: 1; } }
 .tool, .notice { font-size: 14px; color: var(--muted); }
-.message a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
-@media (hover: hover) { .message a:hover { text-decoration-color: var(--accent); } }
+.message a, .package-readme a { color: var(--accent); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 2px; cursor: pointer; }
+@media (hover: hover) { :is(.message, .package-readme) a:hover { text-decoration-color: var(--accent); } }
 .message a.file-link code { color: inherit; }
 summary { cursor: pointer; color: var(--muted); }
 @media (hover: hover) { summary:hover { color: var(--text); } }
@@ -838,17 +838,31 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .pkg-switch:indeterminate::after { left: 10px; }
 .pkg-switch:disabled { opacity: .5; cursor: default; }
 .pkg-switch:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
-.pkg-section-title { scroll-margin-top: 16px; margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.catalog-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
-.catalog-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.catalog-card-head { display: flex; align-items: baseline; gap: 8px; }
-.catalog-name { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
-@media (hover: hover) { .catalog-name:hover { color: var(--accent); text-decoration: underline; } }
-.catalog-card p { margin: 0; font-size: 13px; color: var(--muted); }
-.catalog-description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.catalog-card-foot { display: flex; align-items: center; gap: 8px; margin-top: auto; padding-top: 6px; }
-.catalog-card-foot .pkg-meta { flex: 1; }
-.catalog-card .installed { font-size: 13px; color: var(--muted); }
+.pkg-section-title { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.catalog-dialog { width: min(1180px, calc(100vw - 48px)); height: min(860px, calc(100dvh - 48px)); max-width: none; max-height: none; padding: 0; overflow: hidden; background: var(--bg); box-shadow: 0 24px 64px var(--shadow-lg); }
+.catalog-dialog[open] { display: flex; flex-direction: column; }
+.catalog-browse { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.catalog-browse[hidden] { display: none; }
+.catalog-dialog-head { display: flex; align-items: center; gap: 10px; padding: 18px 20px 0; }
+.catalog-dialog-head .pkg-search { flex: 1 1 auto; max-width: 560px; }
+.catalog-dialog-head .pkg-icon { margin-left: auto; }
+.catalog-dialog-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 12px 22px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.catalog-only { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.catalog-count { color: var(--muted); }
+.catalog-dialog > .packages-status, .catalog-browse > .packages-status { padding: 10px 22px 0; }
+.catalog-grid { flex: 1; min-height: 0; overflow: auto; list-style: none; margin: 0; padding: 18px 20px 22px; display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); grid-auto-rows: min-content; gap: 14px; align-content: start; }
+.catalog-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 2px; min-width: 0; min-height: 190px; cursor: pointer; }
+@media (hover: hover) { .catalog-card:hover { border-color: var(--focus-line); background: color-mix(in srgb, var(--panel) 40%, transparent); } }
+.catalog-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 2px; }
+.catalog-name { min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 17px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.catalog-badge { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; background: var(--accent); color: var(--on-accent); }
+.catalog-line { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-line svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.catalog-description { margin: 10px 0 0; font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.catalog-card-foot { display: flex; justify-content: flex-end; margin-top: auto; padding-top: 10px; }
+.catalog-empty { grid-column: 1 / -1; margin: 24px 0; text-align: center; color: var(--muted); font-size: 14px; }
+/* A package's page opened from the catalog shows inside the window, scrolling on its own. */
+.catalog-dialog .package-page { flex: 1; min-height: 0; overflow: auto; padding: 18px 28px 28px; }
 .pkg-savebar { position: sticky; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; width: min(var(--column, 780px), calc(100% - 32px)); margin: 16px auto 0; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px var(--shadow); font-size: 14px; }
 .pkg-savebar[hidden] { display: none; }
 .pkg-savebar span { flex: 1; min-width: 0; }

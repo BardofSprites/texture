@@ -2416,7 +2416,8 @@ function showView(name) {
     $(other + '-nav').classList.toggle('active', other === name);
   }
   $('scroll').hidden = $('composer').parentElement.hidden = !!name;
-  if (name === 'packages') { closePackagePage(); loadInstalled(); if (catalogQuery === undefined) searchCatalog(''); $('installed-filter').focus(); }
+  if ($('catalog-dialog').open) $('catalog-dialog').close();
+  if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
   if (name === 'settings') { renderThemes(); document.querySelector('.theme-card[aria-pressed="true"]')?.focus(); }
   renderHistory();
@@ -2429,16 +2430,16 @@ $('settings-nav').onclick = () => showView('settings');
 const pkgChanges = new Map(); // resource path -> { type, path, enabled }
 const pkgOpen = new Set(); // keys of the cards shown open
 let pkgKind = 'all', pagePackage = null;
+// Messages go where you are looking: a package's page, the catalog window, or the list.
 function packageStatus(text, isError = false) {
-  const onPage = !$('package-page').hidden;
-  const el = onPage ? $('package-page-status') : $('packages-status');
-  $(onPage ? 'packages-status' : 'package-page-status').textContent = '';
-  el.textContent = text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
-  el.classList.toggle('error', isError);
+  const where = !$('package-page').hidden ? 'package-page-status' : $('catalog-dialog').open ? 'catalog-status' : 'packages-status';
+  for (const id of ['package-page-status', 'catalog-status', 'packages-status']) if (id !== where) $(id).textContent = '';
+  $(where).textContent = text.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  $(where).classList.toggle('error', isError);
 }
 // Runs one package change at a time, with the controls that start one disabled meanwhile.
 let packageBusy = false;
-const packageControls = () => document.querySelectorAll('#packages button:not(.pkg-expand, .pkg-back, .catalog-name, #browse-catalog, [aria-pressed]), #packages .pkg-switch');
+const packageControls = () => document.querySelectorAll('#packages button:not(.pkg-expand, .pkg-back, .catalog-name, #browse-catalog, #catalog-close, [aria-pressed]), #packages .pkg-switch');
 async function packageTask(label, task) {
   if (packageBusy) return;
   packageBusy = true;
@@ -2598,8 +2599,8 @@ function renderInstalled() {
   }).filter(Boolean);
   if (!cards.length) {
     const p = document.createElement('p'); p.className = 'pkg-empty';
-    p.textContent = filter ? 'Nothing installed matches “' + filter + '”. Press Enter to search the catalog.'
-      : pkgKind !== 'all' ? 'Nothing here.' : 'Nothing installed yet. Find packages in the catalog below.';
+    p.textContent = filter ? 'Nothing installed matches “' + filter + '”. Press Enter to look in the catalog.'
+      : pkgKind !== 'all' ? 'Nothing here.' : 'Nothing installed yet. Find packages with Browse catalog.';
     cards.push(p);
   }
   $('installed-list').replaceChildren(...cards);
@@ -2627,17 +2628,29 @@ function removePackage(pkg) {
     // Pi saves a local package's path relative to its settings file, and removes it by its full path.
     const local = /^[./~]/.test(pkg.source) && pkg.installedPath;
     await pi.removePackage(local || pkg.source);
-    if (pagePackage?.source === pkg.source) closePackagePage();
+    if (pagePackage) closePackagePage(); // its page offered Remove: back to where it was opened from
     await loadInstalled();
     packageStatus('Removed ' + label + '. Chats you start next go without it.');
   });
 }
-// Browse catalog: down to the catalog under the list, showing popular packages (or the last search).
-$('browse-catalog').onclick = () => {
-  if (catalogQuery === undefined) searchCatalog('');
-  $('catalog-title').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-  setTimeout(() => document.querySelector('#catalog-list button')?.focus({ preventScroll: true }), 400);
-};
+// Browse catalog: a floating window over the list, with popular packages until you search. Esc or × closes it.
+function openCatalog(query) {
+  const dialog = $('catalog-dialog');
+  if (!dialog.open) dialog.showModal();
+  showCatalogGrid();
+  if (query !== undefined && query !== catalogQuery) { $('catalog-query').value = query; searchCatalog(query); }
+  else if (catalogQuery === undefined) searchCatalog('');
+  else renderCatalog();
+  $('catalog-query').focus();
+}
+$('browse-catalog').onclick = () => openCatalog();
+$('catalog-close').onclick = () => $('catalog-dialog').close();
+// A click on the dimmed backdrop (the dialog itself, outside its content) closes it too.
+$('catalog-dialog').addEventListener('click', event => { if (event.target === $('catalog-dialog')) $('catalog-dialog').close(); });
+// Esc on a package's page goes back to the cards; Esc on the cards closes the window.
+$('catalog-dialog').addEventListener('cancel', event => { if (pagePackage?.inCatalog) { event.preventDefault(); closePackagePage(); } });
+$('catalog-dialog').addEventListener('close', () => { if (pagePackage?.inCatalog) closePackagePage({ focus: false }); $('catalog-status').textContent = ''; });
+$('catalog-installed-only').onchange = renderCatalog;
 $('source-toggle').onclick = () => {
   const show = $('source-install').hidden;
   $('source-install').hidden = !show;
@@ -2646,19 +2659,21 @@ $('source-toggle').onclick = () => {
 };
 
 // The catalog: npm packages marked pi-package, the same list pi.dev/packages shows. Popular ones until you search.
-let catalog = [];
+let catalog = [], catalogLoading = false;
 async function searchCatalog(query) {
-  catalogQuery = query;
-  $('catalog-title').textContent = query ? 'In the catalog for “' + query + '”' : 'Popular in the catalog';
-  packageStatus(query ? 'Searching the catalog for “' + query + '”…' : 'Loading popular packages…');
+  catalogQuery = query; catalogLoading = true;
+  $('catalog-count').textContent = query ? 'Searching…' : 'Loading popular packages…';
   try {
     const found = await pi.searchPackages(query);
     if (catalogQuery !== query) return;
-    catalog = found;
+    catalog = found; catalogLoading = false;
     renderCatalog();
-    packageStatus(found.length ? '' : 'No packages in the catalog match “' + query + '”.');
-    if (query) $('catalog-title').scrollIntoView({ block: 'start', behavior: 'smooth' });
-  } catch (err) { if (catalogQuery === query) packageStatus(err.message ?? String(err), true); }
+  } catch (err) {
+    if (catalogQuery !== query) return;
+    catalogLoading = false;
+    $('catalog-count').textContent = '';
+    packageStatus(err.message ?? String(err), true);
+  }
 }
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
 async function installSource(source, label = source) {
@@ -2672,26 +2687,71 @@ function installFromCatalog(name) {
   if (!confirm('Install ' + name + '? Packages run code on your computer, so install ones you trust.')) return Promise.resolve();
   return installSource('npm:' + name, name);
 }
-function renderCatalog() {
-  $('catalog-list').replaceChildren(...catalog.map(pkg => {
-    const li = document.createElement('li'); li.className = 'catalog-card';
-    const head = document.createElement('div'); head.className = 'catalog-card-head';
-    const name = button(pkg.name, 'catalog-name', () => openPackagePage({ name: pkg.name, catalog: pkg }));
-    name.title = 'Open ' + pkg.name + '’s page';
-    const version = document.createElement('span'); version.className = 'pkg-meta'; version.textContent = 'v' + pkg.version;
-    head.append(name, version);
-    const description = document.createElement('p'); description.className = 'catalog-description'; description.textContent = pkg.description;
-    const foot = document.createElement('div'); foot.className = 'catalog-card-foot';
-    const meta = document.createElement('p'); meta.className = 'pkg-meta'; meta.textContent = pkg.downloads.toLocaleString() + ' downloads a week';
-    let action;
-    if (isInstalled(pkg.name)) { action = document.createElement('span'); action.className = 'installed'; action.textContent = '✓ Installed'; }
-    else action = button('Install', 'pkg-button install', () => installFromCatalog(pkg.name));
-    foot.append(meta, action);
-    li.append(head, description, foot);
-    return li;
-  }));
+// "Updated 8 days ago", from npm's last publish date.
+const relativeTime = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+function updatedAgo(date) {
+  const ms = Date.parse(date);
+  if (!ms) return '';
+  const days = (ms - Date.now()) / 86_400_000;
+  const [value, unit] = Math.abs(days) < 1 ? [Math.round(days * 24), 'hour'] : Math.abs(days) < 30 ? [Math.round(days), 'day']
+    : Math.abs(days) < 365 ? [Math.round(days / 30), 'month'] : [Math.round(days / 365), 'year'];
+  return 'Updated ' + relativeTime.format(value, unit);
 }
-$('catalog-search').onsubmit = event => { event.preventDefault(); searchCatalog($('installed-filter').value.trim()); };
+const compactNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+const catalogIcons = {
+  author: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  downloads: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
+  updated: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
+};
+function catalogLine(icon, text) {
+  const p = document.createElement('p'); p.className = 'catalog-line';
+  p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + catalogIcons[icon] + '</svg>';
+  p.append(text);
+  return p;
+}
+function renderCatalog() {
+  const onlyInstalled = $('catalog-installed-only').checked;
+  const shown = catalog.filter(pkg => !onlyInstalled || isInstalled(pkg.name));
+  if (!catalogLoading && catalogQuery !== undefined) {
+    $('catalog-count').textContent = 'Showing ' + plural(shown.length, 'package') + (catalogQuery ? ' for “' + catalogQuery + '”' : ' · most popular first');
+  }
+  const cards = shown.map(pkg => {
+    const li = document.createElement('li'); li.className = 'catalog-card';
+    const open = () => openPackagePage({ name: pkg.name, catalog: pkg, inCatalog: true });
+    // The whole card opens the package's page; its name is the button you reach by keyboard.
+    li.onclick = event => { if (!event.target.closest('button')) open(); };
+    const head = document.createElement('div'); head.className = 'catalog-card-head';
+    const name = button(pkg.name, 'catalog-name', open);
+    name.title = 'Open ' + pkg.name + '’s page';
+    head.append(name);
+    const installedHere = isInstalled(pkg.name);
+    if (installedHere) { const badge = document.createElement('span'); badge.className = 'catalog-badge'; badge.textContent = 'Installed'; head.append(badge); }
+    li.append(head);
+    if (pkg.author) li.append(catalogLine('author', 'By ' + pkg.author));
+    li.append(catalogLine('downloads', compactNumber.format(pkg.downloads) + ' a week · v' + pkg.version));
+    if (updatedAgo(pkg.date)) li.append(catalogLine('updated', updatedAgo(pkg.date)));
+    const description = document.createElement('p'); description.className = 'catalog-description'; description.textContent = pkg.description;
+    li.append(description);
+    if (!installedHere) {
+      const foot = document.createElement('div'); foot.className = 'catalog-card-foot';
+      foot.append(button('Install', 'pkg-button install', () => installFromCatalog(pkg.name)));
+      li.append(foot);
+    }
+    return li;
+  });
+  if (!cards.length && catalogQuery !== undefined && !catalogLoading) {
+    const p = document.createElement('li'); p.className = 'catalog-empty';
+    p.textContent = onlyInstalled ? 'None of these packages are installed.' : catalogQuery ? 'No packages in the catalog match “' + catalogQuery + '”.' : 'The catalog is empty.';
+    cards.push(p);
+  }
+  $('catalog-list').replaceChildren(...cards);
+}
+// Searching as you type, a moment after you stop; Enter searches straight away.
+let catalogTimer;
+$('catalog-query').oninput = () => { clearTimeout(catalogTimer); catalogTimer = setTimeout(() => searchCatalog($('catalog-query').value.trim()), 350); };
+$('catalog-search').onsubmit = event => { event.preventDefault(); clearTimeout(catalogTimer); searchCatalog($('catalog-query').value.trim()); };
+// Enter in the list's search looks the same words up in the catalog window.
+$('installed-search').onsubmit = event => { event.preventDefault(); openCatalog($('installed-filter').value.trim()); };
 $('source-install').onsubmit = event => {
   event.preventDefault();
   const source = $('source').value.trim();
@@ -2704,10 +2764,19 @@ const webURL = url => {
   const text = (url ?? '').replace(/^git\+/, '').replace(/^git:\/\//, 'https://').replace(/^git@([^:]+):/, 'https://$1/').replace(/\.git$/, '');
   return /^https:\/\//.test(text) ? text : null;
 };
+// From the catalog the page opens inside its window, in place of the cards; otherwise in place of the list.
+function showCatalogGrid() {
+  if (pagePackage?.inCatalog) closePackagePage({ focus: false });
+  $('catalog-browse').hidden = false;
+}
 async function openPackagePage(target) {
   pagePackage = target;
-  $('packages-home').hidden = true; $('package-page').hidden = false;
-  $('packages').scrollTop = 0;
+  const page = $('package-page');
+  if (target.inCatalog) { $('catalog-dialog').append(page); $('catalog-browse').hidden = true; }
+  else { $('packages-home').after(page); $('packages-home').hidden = true; }
+  page.hidden = false;
+  page.scrollTop = 0; $('packages').scrollTop = 0;
+  $('package-back').lastChild.textContent = target.inCatalog ? 'Catalog' : 'Packages';
   $('package-name').textContent = target.source ? packageLabel(target.source) : target.name;
   $('package-meta').textContent = '';
   $('package-description').textContent = target.catalog?.description ?? installed?.packages.find(p => p.source === target.source)?.description ?? '';
@@ -2748,16 +2817,25 @@ function renderPageActions(target, info) {
   $('package-actions').replaceChildren(...actions);
   $('package-readme').dataset.base = (webURL(info.repository) && /github\.com/.test(webURL(info.repository)) ? webURL(info.repository) + '/blob/HEAD/' : '');
 }
-function closePackagePage() {
+function closePackagePage({ focus = true } = {}) {
   if ($('package-page').hidden) return;
   const from = pagePackage;
   pagePackage = null;
-  $('package-page').hidden = true; $('packages-home').hidden = false;
+  $('package-page').hidden = true;
   $('package-page-status').textContent = '';
+  if (from?.inCatalog) {
+    $('packages-home').after($('package-page'));
+    $('catalog-browse').hidden = false;
+    renderCatalog(); // an install on the page shows on its card
+    if (focus) ([...document.querySelectorAll('#catalog-list .catalog-name')].find(b => b.textContent === from.name) ?? $('catalog-query')).focus();
+    return;
+  }
+  $('packages-home').hidden = false;
+  if (!focus) return;
   const key = from?.source ? 'open:' + from.source : null;
   ([...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === key) ?? $('installed-filter')).focus();
 }
-$('package-back').onclick = closePackagePage;
+$('package-back').onclick = () => closePackagePage();
 // README links open outside Texture; a relative one is resolved against the package's GitHub repository.
 $('package-readme').addEventListener('click', event => {
   const a = event.target.closest('a');

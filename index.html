@@ -68,19 +68,17 @@
         <h1 class="visually-hidden">Packages</h1>
         <section id="packages-home" class="packages-home">
           <div class="pkg-toolbar">
-            <form id="catalog-search" class="pkg-search" role="search">
+            <form id="installed-search" class="pkg-search" role="search">
               <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
               <input id="installed-filter" type="search" placeholder="Search installed · Enter searches the catalog too" aria-label="Search installed packages, and the catalog on Enter" autocomplete="off" spellcheck="false">
             </form>
             <button id="source-toggle" class="pkg-button" type="button" aria-expanded="false" aria-controls="source-install" title="Install from npm:name, a git repository, a URL or a path">From source</button>
-            <button id="browse-catalog" class="pkg-button primary" type="button" aria-controls="catalog-list">Browse catalog</button>
+            <button id="browse-catalog" class="pkg-button primary" type="button" aria-haspopup="dialog" aria-controls="catalog-dialog">Browse catalog</button>
           </div>
           <form id="source-install" class="pkg-source" hidden><input id="source" placeholder="npm:name, git:github.com/user/repo, an https:// URL or a path" aria-label="Package source" autocomplete="off" spellcheck="false"><button class="pkg-button">Install</button></form>
           <div id="pkg-chips" class="pkg-chips" role="group" aria-label="Show"></div>
           <p id="packages-status" class="packages-status" role="status"></p>
           <div id="installed-list" class="pkg-list"></div>
-          <h2 id="catalog-title" class="pkg-section-title">Popular in the catalog</h2>
-          <ul id="catalog-list" class="catalog-grid"></ul>
         </section>
         <article id="package-page" class="package-page" hidden>
           <button id="package-back" class="pkg-back" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>Packages</button>
@@ -93,6 +91,24 @@
           <div id="package-readme" class="message-body package-readme"></div>
         </article>
       </div>
+      <!-- Browse catalog: a floating window with the npm catalog of Pi packages, and each one's page. -->
+      <dialog id="catalog-dialog" class="catalog-dialog" aria-label="Package catalog">
+        <div id="catalog-browse" class="catalog-browse">
+          <header class="catalog-dialog-head">
+            <form id="catalog-search" class="pkg-search" role="search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>
+              <input id="catalog-query" type="search" placeholder="Search Pi packages on npm" aria-label="Search the Pi package catalog" autocomplete="off" spellcheck="false">
+            </form>
+            <button id="catalog-close" class="pkg-icon" type="button" title="Close (Esc)" aria-label="Close the catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+          </header>
+          <div class="catalog-dialog-bar">
+            <label class="catalog-only"><span>Show installed only</span><input id="catalog-installed-only" class="pkg-switch" type="checkbox" role="switch"></label>
+            <span id="catalog-count" class="catalog-count" aria-live="polite"></span>
+          </div>
+          <p id="catalog-status" class="packages-status" role="status"></p>
+          <ul id="catalog-list" class="catalog-grid"></ul>
+        </div>
+      </dialog>
       <div id="pkg-savebar" class="pkg-savebar" role="region" aria-label="Unsaved changes" hidden>
         <span id="pkg-pending"></span>
         <button id="pkg-discard" class="pkg-button" type="button">Discard</button>
