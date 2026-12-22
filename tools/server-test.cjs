@@ -113,6 +113,20 @@ async function main() {
   if (!preview.ok || !/sandbox allow-scripts/.test(preview.headers.get('content-security-policy')) || !/connect-src 'none'/.test(preview.headers.get('content-security-policy'))) fail('Preview is not sandboxed');
   if ((await fetch(base + '/artifact/' + randomUUID() + '.html')).status !== 404) fail('Unknown preview served');
 
+  // Usage another device sent: kept, added to this server's own, and never double-counted.
+  const laptopUsage = { sessions: [{ path: '/laptop/s/a.jsonl', cwd: '/laptop/app', label: 'Laptop chat', started: 1 }], models: ['p/m'],
+    replies: [[Date.now(), 0.25, 10, 5, 0, 0, 0, 0, 'r1|t'], [Date.now(), 0.5, 10, 5, 0, 0, 0, 0, 'r2|t'], [Date.now(), 0.5, 10, 5, 0, 0, 0, 0, 'r2|t']] };
+  await woke.call('putUsage', { id: 'laptop-1', name: 'Laptop' }, laptopUsage);
+  await woke.call('putUsage', { id: '../x', name: 'Bad' }, laptopUsage).then(() => fail('putUsage took a bad device id'), () => {});
+  await woke.call('putUsage', { id: 'laptop-2', name: 'Bad' }, { sessions: [], models: [], replies: [[1, 2]] }).then(() => fail('putUsage took bad usage'), () => {});
+  const merged = await woke.call('usage');
+  const laptopIndex = merged.devices.findIndex(d => d.name === 'Laptop');
+  if (!merged.devices.some(d => d.here) || laptopIndex < 0 || !merged.devices[laptopIndex].at) fail('Usage does not list the devices: ' + JSON.stringify(merged.devices));
+  const fromLaptop = merged.replies.filter(r => merged.sessions[r[7]].device === laptopIndex);
+  if (fromLaptop.length !== 2 || Math.abs(fromLaptop.reduce((sum, r) => sum + r[1], 0) - 0.75) > 1e-9) fail('Usage from the laptop is wrong: ' + JSON.stringify(fromLaptop));
+  if ((await woke.call('usageShare', 'laptop-1')).others.length !== 0 || (await woke.call('usageShare', 'desk')).others.length !== 1) fail('usageShare should leave out the asking device\'s own usage');
+  if (!require('node:fs').existsSync(join(root, 'data', 'usage', 'laptop-1.json'))) fail('Usage from the laptop was not saved');
+
   // The chat stops once nobody has it open: closed by every client that joined it.
   await woke.call('closeChat', chatId);
   if ((await woke.call('running')).length !== 1) fail('Chat stopped while another client still had it open');

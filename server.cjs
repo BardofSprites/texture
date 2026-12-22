@@ -14,7 +14,7 @@ const { homedir } = require('node:os');
 const { basename, dirname, isAbsolute, join, resolve } = require('node:path');
 const { mkdir, readdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { WebSocketServer } = require('ws');
-const { createBackend, attachment } = require('./backend.cjs');
+const { createBackend, attachment, mergeUsage, validUsage } = require('./backend.cjs');
 const web = require('./web-files.cjs');
 const sync = require('./sync.cjs');
 const pisetup = require('./pisetup.cjs');
@@ -60,6 +60,17 @@ try { away = JSON.parse(require('node:fs').readFileSync(awayFile, 'utf8')) ?? {}
 const saveAway = async () => { await mkdir(dataDir, { recursive: true }); await writeFile(awayFile, JSON.stringify(away), { mode: 0o600 }); };
 backend.setLock(folder => away[folder] ?? null);
 
+// Usage other devices sent (the desktop app sends its own chats' usage), by device id: { device: { id, name }, at,
+// usage }. The Usage tab here adds them to this server's own, so a phone sees the laptop's chats too.
+const usageDir = join(dataDir, 'usage');
+const pushedUsage = new Map();
+try {
+  const fs = require('node:fs');
+  for (const name of fs.readdirSync(usageDir)) {
+    try { const saved = JSON.parse(fs.readFileSync(join(usageDir, name), 'utf8')); if (validUsage(saved.usage)) pushedUsage.set(saved.device.id, saved); } catch {}
+  }
+} catch {}
+
 // The static client, kept in memory.
 const index = web.indexHTML();
 const assets = new Map(web.files.map(path => ['/' + path, web.read(path)]));
@@ -103,6 +114,24 @@ function serverHandlers(entry) {
     return resolve(path);
   };
   return {
+    // Usage: this server's chats and every device's that sent its own, as one (see mergeUsage in backend.cjs).
+    usage: async () => mergeUsage([
+      { device: { id: 'server', name: 'This server', here: true }, usage: await client.handlers.usage() },
+      ...[...pushedUsage.values()].map(p => ({ device: { ...p.device, at: p.at }, usage: p.usage })),
+    ]),
+    // For the desktop app: this server's own usage, and what other devices sent (not the asking one's own).
+    usageShare: async asker => ({
+      own: await client.handlers.usage(),
+      others: [...pushedUsage.values()].filter(p => p.device.id !== asker).map(p => ({ device: { ...p.device, at: p.at }, usage: p.usage })),
+    }),
+    putUsage: async (device, usage) => {
+      if (!device || typeof device.id !== 'string' || !/^[\w-]{1,80}$/.test(device.id) || typeof device.name !== 'string' || !device.name.trim() || device.name.length > 60) throw Error('Invalid device');
+      if (!validUsage(usage)) throw Error('Invalid usage');
+      const saved = { device: { id: device.id, name: device.name.trim() }, at: Date.now(), usage: { sessions: usage.sessions, models: usage.models, replies: usage.replies } };
+      await mkdir(usageDir, { recursive: true, mode: 0o700 });
+      await writeFile(join(usageDir, device.id + '.json'), JSON.stringify(saved), { mode: 0o600 });
+      pushedUsage.set(device.id, saved);
+    },
     // Where this server is, for the folder picker.
     info: () => ({ home: homedir(), projects, workspace: client.workspace }),
     listDirs: async path => {

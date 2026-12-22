@@ -137,6 +137,8 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
       if (old?.url) data.servers.push({ id: randomUUID(), name: new URL(old.url).hostname, url: old.url, ...(old.plain ? { plain: old.plain } : { key: old.key }) });
       await save();
     }
+    // An id for this computer, so the servers it sends its usage to keep one copy per computer (see putUsage).
+    if (!data.local.id) { data.local.id = randomUUID(); await save(); }
     links = await readJSON(linksFile, {});
     // Links from before several servers: { remote, base } for the one server.
     for (const [local, link] of Object.entries(links)) {
@@ -215,6 +217,8 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
   return {
     load, list, put, remove, conn, credentials,
     ids: () => data.servers.map(s => s.id),
+    online: () => data.servers.map(s => s.id).filter(id => open.get(id)?.status === 'online'),
+    me: () => ({ id: data.local.id, name: data.local.name }),
     name: id => id === 'local' ? data.local.name : find(id)?.name ?? 'the server',
     link: local => links[local] ?? { devices: {}, chats: {} },
     setLink: async (local, id, value) => { linkOf(local).devices[id] = value; await saveLinks(); },

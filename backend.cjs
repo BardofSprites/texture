@@ -558,7 +558,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
             if (seen.has(key)) continue;
             seen.add(key);
             if (!modelIndex.has(model)) { modelIndex.set(model, models.length); models.push(model); }
-            replies.push([t, cost, input, output, cacheRead, cacheWrite, modelIndex.get(model), index]);
+            replies.push([t, cost, input, output, cacheRead, cacheWrite, modelIndex.get(model), index, key]);
           }
         }
         return { root, sessions: out, models, replies };
@@ -604,4 +604,37 @@ async function attachment(path, workspace) {
   return { kind: 'path', path: inside && !inside.startsWith('..' + sep) && inside !== '..' && !isAbsolute(inside) ? inside.split(sep).join('/') : path };
 }
 
-module.exports = { createBackend, attachment, imageTypes, imageLimit };
+// Usage from several devices as one. Each part is { device: { id, name, here, at }, usage }, usage being what usage()
+// returns on that device. A chat moved between devices has the same replies on both, under the same ids: each counts
+// once, for the first part that has it, so parts go in the order to credit them (this device first). Sessions say
+// which device they are on, and chat names the chat whatever device its copy is on (its file's name, kept by moves).
+function mergeUsage(parts) {
+  const devices = [], sessions = [], models = [], modelIndex = new Map(), replies = [], seen = new Set();
+  for (const { device, usage } of parts) {
+    if (!validUsage(usage)) continue;
+    const d = devices.push({ id: String(device.id), name: String(device.name), here: !!device.here, at: device.at ?? null }) - 1;
+    const offset = sessions.length;
+    for (const s of usage.sessions) sessions.push({ path: s.path, parent: s.parent, cwd: s.cwd, label: s.label, started: s.started, device: d, chat: basename(String(s.path ?? '')) });
+    for (const r of usage.replies) {
+      const key = r[8];
+      if (typeof key === 'string') { if (seen.has(key)) continue; seen.add(key); }
+      const model = String(usage.models[r[6]] ?? '?/?');
+      if (!modelIndex.has(model)) { modelIndex.set(model, models.length); models.push(model); }
+      replies.push([r[0], r[1], r[2], r[3], r[4], r[5], modelIndex.get(model), r[7] + offset, key]);
+    }
+  }
+  return { devices, sessions, models, replies };
+}
+// Whether usage another device sent has the shape usage() gives, so it can be kept and shown.
+function validUsage(u) {
+  if (!u || !Array.isArray(u.sessions) || !Array.isArray(u.models) || !Array.isArray(u.replies)) return false;
+  if (u.sessions.length > 200_000 || u.models.length > 10_000 || u.replies.length > 2_000_000) return false;
+  const text = (v, max) => v == null || (typeof v === 'string' && v.length <= max);
+  const num = v => v == null || Number.isFinite(v);
+  return u.models.every(m => text(m, 500))
+    && u.sessions.every(s => s && text(s.path, 4096) && text(s.parent, 4096) && text(s.cwd, 4096) && text(s.label, 500) && num(s.started))
+    && u.replies.every(r => Array.isArray(r) && r.length >= 8 && r.slice(0, 6).every(num) && Number.isInteger(r[6]) && r[6] >= 0 && r[6] < u.models.length
+      && Number.isInteger(r[7]) && r[7] >= 0 && r[7] < u.sessions.length && text(r[8], 300));
+}
+
+module.exports = { createBackend, attachment, imageTypes, imageLimit, mergeUsage, validUsage };

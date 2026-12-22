@@ -5,7 +5,7 @@ const { homedir } = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
-const { createBackend, attachment } = require('./backend.cjs');
+const { createBackend, attachment, mergeUsage } = require('./backend.cjs');
 const handoffs = require('./handoff.cjs');
 const { createDevices } = require('./devices.cjs');
 const pisetup = require('./pisetup.cjs');
@@ -36,7 +36,7 @@ function handle(channel, fn) {
     return fn(...args);
   });
 }
-for (const [name, fn] of Object.entries(client.handlers)) if (name !== 'resolvePaths') handle(name, fn);
+for (const [name, fn] of Object.entries(client.handlers)) if (name !== 'resolvePaths' && name !== 'usage') handle(name, fn);
 // Paths in a chat on a server name its copy of this folder there: they link to the same files here.
 handle('resolvePaths', async tokens => {
   if (!Array.isArray(tokens)) throw Error('Invalid paths');
@@ -156,15 +156,57 @@ function loginPath() {
 // The smoke test keeps its own device list, so it never reaches your servers (or waits on them).
 const deviceDir = smoke ? join(app.getPath('userData'), 'smoke-devices') : app.getPath('userData');
 if (smoke) require('fs').mkdirSync(deviceDir, { recursive: true });
+let pushTimer, lastOnline = ''; // usage sent to servers: see pushUsageSoon below
 const devices = createDevices({
   file: join(deviceDir, 'devices.json'),
   linksFile: join(deviceDir, 'handoffs.json'),
   legacy: join(deviceDir, 'server.json'),
   safeStorage,
   onEvent: (device, record) => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { ...record, device }); },
-  onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_devices' }); },
+  onChange: () => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_devices' }); pushUsageSoon(); },
 });
 const devicesReady = devices.load().catch(error => console.error(error));
+
+// Usage across devices: the Usage tab adds up this computer's chats and every server's that is online (and what other
+// computers sent those servers), and this computer sends its own to each server, so its Usage tab (on a phone, say)
+// counts the chats here too. Sent every 10 minutes, when a server comes online, and whenever Usage opens here.
+const withTimeout = (promise, ms, what) => Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(Error('No answer from ' + what)), ms))]);
+function pushUsage(own) {
+  for (const id of devices.online()) devices.conn(id).call('putUsage', devices.me(), own).catch(() => {});
+}
+function pushUsageSoon() {
+  if (smoke) return;
+  const online = devices.online?.().join() ?? '';
+  if (online === lastOnline) return;
+  lastOnline = online;
+  clearTimeout(pushTimer);
+  if (online) pushTimer = setTimeout(async () => pushUsage(await client.handlers.usage()), 5000);
+}
+if (!smoke) setInterval(async () => { await devicesReady; if (devices.online().length) pushUsage(await client.handlers.usage()); }, 10 * 60_000).unref?.();
+// A server names its copy of a folder that moved there by its own path: count it under the path here.
+function localPaths(id, usage) {
+  const pairs = devices.linkedFolders().map(local => [devices.link(local).devices[id]?.remote, local]).filter(([remote]) => remote);
+  const here = path => { if (typeof path !== 'string') return path; const pair = pairs.find(([r]) => path === r || path.startsWith(r + '/')); return pair ? pair[1] + path.slice(pair[0].length) : path; };
+  return { ...usage, sessions: usage.sessions.map(s => ({ ...s, cwd: here(s.cwd) })) };
+}
+handle('usage', async () => {
+  await devicesReady;
+  const own = await client.handlers.usage();
+  const me = devices.me();
+  pushUsage(own);
+  const parts = [{ device: { ...me, here: true }, usage: own }], others = new Map(), unreachable = [];
+  await Promise.all(devices.ids().map(async id => {
+    const name = devices.name(id);
+    if (!devices.online().includes(id)) return unreachable.push(name);
+    try {
+      const shared = await withTimeout(devices.conn(id).call('usageShare', me.id), 30_000, name);
+      parts.push({ device: { id, name }, usage: localPaths(id, shared.own) });
+      // Another computer that sent its usage to several servers: its latest copy.
+      for (const other of shared.others ?? []) if (!(others.get(other.device.id)?.device.at >= other.device.at)) others.set(other.device.id, other);
+    } catch { unreachable.push(name); }
+  }));
+  return { ...mergeUsage([...parts, ...others.values()]), unreachable };
+});
 // A folder a server has now is read-only here (see moveChat below).
 backend.setLock(cwd => { const owner = devices.ownerOf(cwd); return owner === 'local' ? null : devices.name(owner); });
 handle('devices', async () => { await devicesReady; return devices.list(); });

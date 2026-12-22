@@ -2531,7 +2531,13 @@ const dayMs = 86_400_000;
 const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 async function loadUsage() {
   $('usage-status').textContent = usage ? '' : 'Adding up your sessions…';
-  try { usage = await pi.usage(); $('usage-status').textContent = ''; renderUsage(); }
+  try {
+    usage = await pi.usage();
+    // Devices that could not be asked (offline, or too slow): say whose chats are missing.
+    const missing = usage.unreachable ?? [];
+    $('usage-status').textContent = missing.length ? 'Couldn’t reach ' + missing.join(', ') + ', so ' + (missing.length === 1 ? 'its' : 'their') + ' chats aren’t counted.' : '';
+    renderUsage();
+  }
   catch (err) { $('usage-status').textContent = (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
 }
 for (const button of document.querySelectorAll('#usage-ranges button')) {
@@ -2726,30 +2732,50 @@ function renderUsage() {
   const home = /^\/(?:home|Users)\/[^/]+/;
   const tilde = cwd => cwd ? cwd.replace(home, '~') : 'Unknown folder';
   const folders = group(r => usage.sessions[r[7]].cwd ?? '');
-  const owner = i => { const s = usage.sessions[i]; return s.parent ? usage.sessions.findIndex(p => p.path === s.parent) : i; };
-  const chatsRaw = group(r => owner(r[7])).slice(0, 10);
-  const folderNames = uniqueNames([...new Set([...folders.map(([cwd]) => tilde(cwd)), ...chatsRaw.map(([i]) => tilde(usage.sessions[i]?.cwd))])]);
+  // A subagent run counts toward its chat (on the same device), and a chat moved between devices is one chat: its
+  // copies share a name. It opens from its copy here, if there is one.
+  const devicesList = usage.devices ?? [{ name: '', here: true }];
+  const deviceOf = i => devicesList[usage.sessions[i]?.device ?? 0] ?? devicesList[0];
+  const owner = i => { const s = usage.sessions[i]; return s.parent ? usage.sessions.findIndex(p => p.path === s.parent && p.device === s.device) : i; };
+  const chatOf = i => { const o = owner(i); return o < 0 ? 'session ' + i : usage.sessions[o].chat ?? 'session ' + o; };
+  const copies = new Map();
+  usage.sessions.forEach((s, i) => { if (!s.parent) { const k = s.chat ?? 'session ' + i; copies.set(k, [...copies.get(k) ?? [], i]); } });
+  const shownCopy = key => (copies.get(key) ?? []).reduce((best, i) => best < 0 || (deviceOf(i).here && !deviceOf(best).here) || (deviceOf(i).here === deviceOf(best).here && (usage.sessions[i].started ?? 0) > (usage.sessions[best].started ?? 0)) ? i : best, -1);
+  const chatsRaw = group(r => chatOf(r[7])).slice(0, 10).map(([key, t]) => [key, t, shownCopy(key)]);
+  const folderNames = uniqueNames([...new Set([...folders.map(([cwd]) => tilde(cwd)), ...chatsRaw.map(([, , i]) => tilde(usage.sessions[i]?.cwd))])]);
   const folderRows = withOthers(folders, 4, n => n + ' others').map(({ k, t, others }) => (
     { cells: [others ?? folderNames.get(tilde(k)), share(t.cost), money(t.cost)], muted: !!others, title: others ? '' : tilde(k) }));
   const day = t => startOfDay(t) === today ? 'today' : new Date(t).toLocaleDateString([], new Date(t).getFullYear() === new Date(now).getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
-  const chatRows = chatsRaw.map(([i, t]) => {
-    const s = usage.sessions[i] ?? {};
-    const runs = new Set(replies.filter(r => r[7] !== i && owner(r[7]) === i).map(r => r[7])).size;
+  const several = devicesList.length > 1;
+  const chatRows = chatsRaw.map(([key, t, i]) => {
+    const s = usage.sessions[i] ?? {}, device = deviceOf(i);
+    const runs = new Set(replies.filter(r => usage.sessions[r[7]].parent && chatOf(r[7]) === key).map(r => r[7])).size;
     const name = document.createElement('div'); name.className = 'usage-chat';
     const label = document.createElement('span'); label.textContent = s.label ?? 'Unknown';
     const where = document.createElement('span'); where.className = 'usage-chat-where'; where.title = tilde(s.cwd);
-    where.textContent = [folderNames.get(tilde(s.cwd)), day(t.last), runs && 'with ' + runs + ' subagent run' + (runs === 1 ? '' : 's')].filter(Boolean).join(' · ');
+    where.textContent = [several && device.name, folderNames.get(tilde(s.cwd)), day(t.last), runs && 'with ' + runs + ' subagent run' + (runs === 1 ? '' : 's')].filter(Boolean).join(' · ');
     name.append(label, where);
     const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open'; open.textContent = '→';
     open.setAttribute('aria-label', 'Open ' + (s.label ?? 'this chat'));
-    open.title = 'Open this chat';
-    open.disabled = !s.path || i < 0;
+    open.disabled = !s.path || i < 0 || !device.here;
+    open.title = open.disabled && device.name && !device.here ? 'This chat is on ' + device.name : 'Open this chat';
     open.onclick = () => openUsageChat(s.path);
     return { cells: [name, money(t.cost), open] };
   });
   const columns = (what) => [[what, '46%'], ['Share', '32%'], ['Cost', '22%', 'num']];
   const pair = document.createElement('div'); pair.className = 'usage-pair';
   pair.append(usageTable('By model', columns('Model'), modelRows), usageTable('By folder', columns('Folder'), folderRows));
+  // Each device's share, once there is more than one; what another computer sent is as of when it sent it.
+  if (several) {
+    const deviceRows = group(r => usage.sessions[r[7]].device ?? 0).map(([d, t]) => {
+      const device = devicesList[d], name = document.createElement('div'); name.className = 'usage-chat';
+      const label = document.createElement('span'); label.textContent = device.name + (device.here ? ' (this device)' : '');
+      name.append(label);
+      if (device.at) { const when = document.createElement('span'); when.className = 'usage-chat-where'; when.textContent = 'as of ' + ago(device.at); name.append(when); }
+      return { cells: [name, share(t.cost), money(t.cost)] };
+    });
+    pair.append(usageTable('By device', columns('Device'), deviceRows));
+  }
   $('usage-tables').replaceChildren(pair, usageTable('Chats that cost most', [['Chat', '76%'], ['Cost', '16%', 'num'], ['', '8%', 'num']], chatRows));
 }
 // Opens a chat from the Usage tab, switching folders first if it belongs to another one.
