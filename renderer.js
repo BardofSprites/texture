@@ -2533,9 +2533,7 @@ async function loadUsage() {
   $('usage-status').textContent = usage ? '' : 'Adding up your sessions…';
   try {
     usage = await pi.usage();
-    // Devices that could not be asked (offline, or too slow): say whose chats are missing.
-    const missing = usage.unreachable ?? [];
-    $('usage-status').textContent = missing.length ? 'Couldn’t reach ' + missing.join(', ') + ', so ' + (missing.length === 1 ? 'its' : 'their') + ' chats aren’t counted.' : '';
+    $('usage-status').textContent = '';
     renderUsage();
   }
   catch (err) { $('usage-status').textContent = (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
@@ -2619,10 +2617,20 @@ function renderUsage() {
   $('usage-delta').textContent = change == null ? '' : (change >= 0 ? '+' : '−') + Math.abs(change) + '%';
   $('usage-delta').title = change == null ? '' : 'Compared with ' + (usageRange === 'today' ? 'yesterday by this time' : 'the ' + (usageRange === '7d' ? '7' : '30') + ' days before');
   const unknown = replies.filter(r => r[1] == null).length;
-  const unpriced = $('usage-unpriced');
-  unpriced.hidden = !unknown;
-  unpriced.title = unknown ? fmt(unknown) + (unknown === 1 ? ' reply has' : ' replies have') + ' no known cost (the provider did not report one) and count' + (unknown === 1 ? 's' : '') + ' as $0.' : '';
-  unpriced.setAttribute('aria-label', unpriced.title);
+  // Warnings by the total, for what it leaves out: replies with no known cost (the orange mark), and devices that could
+  // not be asked, being offline or too slow (the red one). A tap shows one's text, since a touch screen shows no
+  // tooltips; another tap hides it.
+  const missing = usage.unreachable ?? [];
+  const status = $('usage-status');
+  if (status.dataset.warning) status.textContent = status.dataset.warning = ''; // shown for another period
+  const warn = (button, text) => {
+    button.hidden = !text;
+    button.title = text || '';
+    button.setAttribute('aria-label', text || '');
+    button.onclick = () => { status.textContent = status.dataset.warning = status.textContent === text ? '' : text; };
+  };
+  warn($('usage-unpriced'), unknown && fmt(unknown) + (unknown === 1 ? ' reply has' : ' replies have') + ' no known cost (the provider did not report one) and count' + (unknown === 1 ? 's' : '') + ' as $0.');
+  warn($('usage-unreachable'), missing.length && 'Couldn’t reach ' + missing.join(', ') + ', so ' + (missing.length === 1 ? 'its' : 'their') + ' chats aren’t counted.');
   // Models by cost; Pi records some as provider/provider/model, so each shows once by its own name.
   const modelKey = i => usage.models[i].replace(/^([^/]+)\/\1\//, '$1/');
   const group = key => {

@@ -60,6 +60,7 @@
   if (!/Fixture chat[^$]*\$0\.4000/.test(usageText) || !document.querySelector('#usage-tables th[title="x/y"]') || usageText.includes('texture-smoke-other')) throw Error('Usage tables are wrong (a fork copy adds nothing new): ' + usageText);
   const unpriced = document.querySelector('#usage-unpriced');
   if (unpriced.hidden || !unpriced.title.startsWith('2 replies have no known cost')) throw Error('Unpriced reply not reported: ' + unpriced.title);
+  if (!document.querySelector('#usage-unreachable').hidden) throw Error('Usage warns of unreachable devices with none to reach');
   const bars = document.querySelectorAll('#usage-chart .usage-bar');
   if (bars.length !== 30 || ![...bars].some(b => b.dataset.label.includes('$0.4000'))) throw Error('Usage chart is wrong: ' + bars.length);
   if (![...bars].some(b => b.dataset.label.endsWith('· 5 replies'))) throw Error('Usage counted the fork copy twice: ' + [...bars].map(b => b.dataset.label).filter(l => !l.includes('· 0 replies')).join(', '));
