@@ -2673,7 +2673,30 @@ function renderUsage() {
     chart.querySelector('.picked')?.classList.remove('picked');
     bar?.classList.add('picked');
     chart.classList.toggle('picking', !!bar);
-    $('usage-readout').textContent = bar ? bar.dataset.label.split(' · ').slice(0, 2).join(' · ') : '';
+    // The picked bar's card: its total and what each model cost, beside the bar on the side with more room.
+    const card = $('usage-readout');
+    card.hidden = !bar;
+    if (!bar) return card.replaceChildren();
+    const b = buckets[[...chart.children].indexOf(bar)];
+    const head = document.createElement('div'); head.className = 'usage-day-head';
+    const date = document.createElement('span'); date.textContent = when(b);
+    const total = document.createElement('strong'); total.textContent = money(b.cost);
+    head.append(date, total);
+    const rows = b.parts.map((part, i) => [part, i]).filter(([part]) => part > 0).sort((x, y) => y[0] - x[0]).map(([part, i]) => {
+      const row = document.createElement('div'); row.className = 'usage-day-row';
+      const key = document.createElement('i'); key.className = 'usage-key'; key.style.background = series[i].color;
+      const name = document.createElement('span'); name.textContent = series[i].name;
+      const value = document.createElement('span'); value.textContent = money(part);
+      row.append(key, name, value);
+      return row;
+    });
+    const count = document.createElement('div'); count.className = 'usage-day-count';
+    count.textContent = fmt(b.replies) + (b.replies === 1 ? ' reply' : ' replies');
+    card.replaceChildren(head, ...rows, count);
+    const width = card.offsetWidth, room = card.parentElement.clientWidth, gap = 8;
+    const right = bar.offsetLeft + bar.offsetWidth + gap;
+    const left = right + width <= room || bar.offsetLeft < room / 2 ? right : bar.offsetLeft - width - gap;
+    card.style.left = Math.max(0, Math.min(room - width, left)) + 'px';
   }
   chart.onmouseleave = () => { if (!touchScreen.matches) pickBar(null); };
   chart.onfocusout = event => { if (!chart.contains(event.relatedTarget)) pickBar(null); };

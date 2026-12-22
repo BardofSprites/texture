@@ -479,8 +479,15 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .usage-legend i, .usage-key { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
 .usage-plot { display: flex; gap: 8px; }
 .usage-chart-wrap { position: relative; flex: 1; min-width: 0; }
-.usage-readout { position: absolute; left: 0; top: 6px; z-index: 1; margin: 0; pointer-events: none; font-size: 12px; color: var(--text); font-variant-numeric: tabular-nums; }
-.usage-readout:not(:empty) { background: var(--line); border-radius: 6px; padding: 2px 8px; }
+.usage-readout { position: absolute; top: 4px; z-index: 2; min-width: 170px; max-width: 240px; display: grid; gap: 4px; padding: 10px 12px; pointer-events: none;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .35); font-size: 12px; font-variant-numeric: tabular-nums; }
+.usage-readout[hidden] { display: none; }
+.usage-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.usage-day-head strong { font-size: 15px; font-weight: 600; color: var(--text); }
+.usage-day-row { display: flex; align-items: center; gap: 8px; color: #c9c7bf; }
+.usage-day-row span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-day-row span:last-child { color: var(--text); }
+.usage-day-count { margin-top: 2px; color: var(--muted); }
 .usage-chart { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 180px; border-bottom: 1px solid #4a4a45;
   background: linear-gradient(to right, #3a3a36 50%, transparent 0) top / 8px 1px repeat-x, linear-gradient(to right, #3a3a36 50%, transparent 0) center / 8px 1px repeat-x; }
 .usage-bar { flex: 1; min-width: 2px; height: 100%; padding: 0; display: flex; align-items: flex-end; border: 0; border-radius: 4px 4px 0 0; background: none; cursor: default; }
