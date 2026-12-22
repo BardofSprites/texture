@@ -187,7 +187,10 @@
         <div class="pi-setup-head">
           <span class="pi-setup-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg></span>
           <div class="pi-setup-text"><h3>Pi setup</h3><p>Packages, skills, prompts and settings</p></div>
-          <button type="button" id="pi-setup-copy" class="pi-setup-button"><svg class="pi-setup-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg><span class="pi-setup-spinner" aria-hidden="true"></span><span id="pi-setup-label">Copy</span></button>
+          <div class="pi-setup-buttons">
+            <button type="button" id="pi-setup-copy" class="pi-setup-button"><svg class="pi-setup-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg><span class="pi-setup-spinner" aria-hidden="true"></span><span id="pi-setup-label">Send</span></button>
+            <button type="button" id="pi-setup-pull" class="pi-setup-button"><svg class="pi-setup-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/></svg><span class="pi-setup-spinner" aria-hidden="true"></span><span id="pi-setup-pull-label">Get</span></button>
+          </div>
         </div>
         <label class="pi-setup-switch"><span>Include sign-ins and API keys</span><input id="pi-setup-auth" type="checkbox" role="switch"></label>
         <div id="pi-setup-result" class="pi-setup-result" role="status" hidden><span class="pi-setup-mark" aria-hidden="true"></span><div><p id="pi-setup-note"></p><p id="pi-setup-detail" class="pi-setup-detail"></p></div></div>

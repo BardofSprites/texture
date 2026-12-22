@@ -1062,13 +1062,14 @@ dialog .actions { display: flex; gap: 8px; }
 .pi-setup-text { flex: 1; min-width: 0; }
 .device-form .pi-setup-text h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .device-form .pi-setup-text p { margin: 1px 0 0; font-size: 12.5px; color: var(--muted); }
+.pi-setup-buttons { display: flex; gap: 6px; flex: none; }
 .pi-setup-button { display: flex; align-items: center; gap: 6px; flex: none; padding: 6px 12px 6px 10px; border-radius: 9px; }
 @media (hover: hover) { .pi-setup-button:hover:not(:disabled) { border-color: color-mix(in srgb, var(--line) 50%, var(--text)); } }
 .pi-setup-glyph { width: 16px; height: 16px; }
 .pi-setup-spinner { display: none; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
-.pi-setup[data-state="working"] .pi-setup-glyph { display: none; }
-.pi-setup[data-state="working"] .pi-setup-spinner { display: block; }
-.pi-setup[data-state="working"] .pi-setup-button:disabled { opacity: 1; color: var(--muted); }
+.pi-setup-button.busy .pi-setup-glyph { display: none; }
+.pi-setup-button.busy .pi-setup-spinner { display: block; }
+.pi-setup[data-state="working"] .pi-setup-button.busy:disabled { opacity: 1; color: var(--muted); }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* A switch, from a checkbox. */
 .device-form .pi-setup-switch { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; color: var(--text); cursor: pointer; }

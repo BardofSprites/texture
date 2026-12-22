@@ -810,36 +810,48 @@ function editDevice(device) {
   $('device-url').required = server;
   $('device-remove').hidden = !device || !server;
   note('');
-  // Copying this computer's Pi setup there: for a server already added.
+  // Copying the Pi setup between this computer and a server already added, either way: Send copies this computer's
+  // there, Get copies the server's here.
   const box = $('pi-setup');
-  const setupState = (state, note = '', detail = '') => {
+  const setupState = (state, note = '', detail = '', busy = null) => {
     box.dataset.state = state; // idle, working, done, failed
     $('pi-setup-result').hidden = state === 'idle';
     $('pi-setup-note').textContent = note;
     $('pi-setup-detail').textContent = detail;
     $('pi-setup-detail').hidden = !detail;
-    $('pi-setup-label').textContent = state === 'working' ? 'Copying…' : state === 'done' ? 'Copy again' : 'Copy';
-    $('pi-setup-copy').disabled = state === 'working' || device?.status !== 'online';
+    for (const id of ['pi-setup-copy', 'pi-setup-pull']) {
+      $(id).classList.toggle('busy', busy === id);
+      $(id).disabled = state === 'working' || device?.status !== 'online';
+    }
   };
   box.hidden = !device || !server;
   $('pi-setup-auth').checked = false;
-  $('pi-setup-copy').title = device ? 'Copy this computer’s Pi setup to ' + device.name + '. What it replaces there is kept in a backup.' : '';
+  if (device) {
+    $('pi-setup-copy').title = 'Copy this computer’s Pi setup to ' + device.name + '. What it replaces there is kept in a backup.';
+    $('pi-setup-pull').title = 'Copy ' + device.name + '’s Pi setup to this computer. What it replaces here is kept in a backup.';
+  }
   setupState('idle');
   if (device && server && device.status !== 'online') setupState('failed', device.name + ' is offline.');
-  $('pi-setup-copy').onclick = async () => {
+  const copySetup = async pull => {
     const auth = $('pi-setup-auth').checked;
-    if (auth && !confirm('Copy your sign-ins and API keys to ' + device.name + '? Anyone who can use that server can then use your accounts.')) return;
-    setupState('working', 'Copying, then installing packages', 'This can take a few minutes.');
+    if (auth && !confirm(pull
+      ? 'Copy ' + device.name + '’s sign-ins and API keys to this computer? They replace the ones here (kept in a backup).'
+      : 'Copy your sign-ins and API keys to ' + device.name + '? Anyone who can use that server can then use your accounts.')) return;
+    if (pull && !confirm('Replace this computer’s Pi setup with ' + device.name + '’s? Your session folder and packages from folders on this computer stay; everything it replaces is kept in a backup.')) return;
+    setupState('working', 'Copying, then installing packages', 'This can take a few minutes.', pull ? 'pi-setup-pull' : 'pi-setup-copy');
     try {
-      const result = await pi.copyPiSetup(device.id, { includeAuth: auth });
+      const result = await (pull ? pi.pullPiSetup : pi.copyPiSetup)(device.id, { includeAuth: auth });
       const left = result.left.map(source => source.split(/[\\/]/).filter(Boolean).pop()).join(', ');
       if (!result.output.ok) setupState('failed', 'Copied, but some packages did not install', result.output.text.split('\n').slice(-3).join(' '));
-      else setupState('done', 'Copied to ' + device.name, [
+      else setupState('done', pull ? 'Copied from ' + device.name : 'Copied to ' + device.name, [
         result.copied + ' files' + (result.removed ? ' · ' + result.removed + ' removed' : '') + (auth ? ' · with sign-ins' : ''),
-        left ? 'Left out local packages: ' + left : '',
+        left ? (pull ? 'Left out packages from folders on ' + device.name + ': ' : 'Left out packages from folders here: ') + left : '',
       ].filter(Boolean).join('\n'));
+      if (pull && view === 'packages') loadInstalled(); // the packages listed here just changed
     } catch (err) { setupState('failed', 'Couldn’t copy', cleanError(err)); }
   };
+  $('pi-setup-copy').onclick = () => copySetup(false);
+  $('pi-setup-pull').onclick = () => copySetup(true);
   $('device-form').onsubmit = async event => {
     event.preventDefault();
     note(server ? 'Checking the connection…' : 'Saving…');

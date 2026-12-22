@@ -1,12 +1,14 @@
-// Copying your Pi setup from this computer to a Texture server: settings (with the packages they list), your own
-// extensions, skills, prompts and themes, and the config files packages keep in Pi's folder. Installed packages are
-// not copied: the server installs them itself (pi update --extensions), for its own system. Sessions, caches and
-// Pi's own install stay where they are, and so do your sign-ins and API keys (auth.json) unless you include them.
+// Copying your Pi setup between this computer and a Texture server, either way: settings (with the packages they
+// list), your own extensions, skills, prompts and themes, and the config files packages keep in Pi's folder.
+// Installed packages are not copied: the side receiving the setup installs them itself (pi update --extensions), for
+// its own system. Sessions, caches and Pi's own install stay where they are, and so do your sign-ins and API keys
+// (auth.json) unless you include them. What only makes sense on one machine stays on it: its session folder and the
+// packages it loads from a folder of its own.
 const { execFile } = require('node:child_process');
 const { homedir } = require('node:os');
 const { join } = require('node:path');
 const { chmod, mkdir, readFile, readdir, stat } = require('node:fs/promises');
-const { gzipSync } = require('node:zlib');
+const { gunzipSync, gzipSync } = require('node:zlib');
 const sync = require('./sync.cjs');
 
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
@@ -28,7 +30,7 @@ async function walk(root, dir, out) {
   return out;
 }
 
-// Reads this computer's setup. Resolves { files: [{ path, exec, data }], left: [package sources left out] }.
+// Reads this machine's setup, to send to the other side. Resolves { files: [{ path, exec, data }], left: [package sources left out] }.
 async function gather({ includeAuth = false } = {}) {
   const root = agentDir();
   const paths = [];
@@ -46,7 +48,7 @@ async function gather({ includeAuth = false } = {}) {
   }
   if (total > totalLimit) throw Error('Pi’s setup is over 25 MB without its packages; that is more than Texture copies at once.');
   const files = await sync.readBatch(root, paths.filter(p => p !== 'settings.json'));
-  // Settings: local-folder packages and this computer's session folder do not apply on the server.
+  // Settings: local-folder packages and this machine's session folder do not apply on the other side.
   const left = [];
   const settingsText = await readFile(join(root, 'settings.json'), 'utf8').catch(() => null);
   if (settingsText != null) {
@@ -64,13 +66,30 @@ async function gather({ includeAuth = false } = {}) {
   return { files, left };
 }
 
-// On the server: writes the setup into Pi's folder, keeping what it replaces in backup. Folders that came along
-// (extensions, skills, …) end up as they are on the computer: files there that it does not have are removed (into
-// the backup too). Then installs the packages the settings list. Resolves { copied, removed, output }.
+// The incoming settings, keeping this machine's own session folder and local-folder packages, which the other side
+// left out (see gather): copying a setup over doesn't take away what only this machine has.
+async function keepLocal(root, file) {
+  const mine = JSON.parse(await readFile(join(root, 'settings.json'), 'utf8').catch(() => 'null'));
+  if (!mine || typeof mine !== 'object') return file;
+  const settings = JSON.parse(gunzipSync(Buffer.from(file.data, 'base64')).toString('utf8'));
+  if (typeof mine.sessionDir === 'string') settings.sessionDir = mine.sessionDir;
+  const sourceOf = pkg => typeof pkg === 'string' ? pkg : pkg?.source;
+  const local = (Array.isArray(mine.packages) ? mine.packages : []).filter(pkg => typeof sourceOf(pkg) === 'string' && localSource(sourceOf(pkg)));
+  if (local.length) {
+    const listed = new Set((Array.isArray(settings.packages) ? settings.packages : []).map(sourceOf));
+    settings.packages = [...(Array.isArray(settings.packages) ? settings.packages : []), ...local.filter(pkg => !listed.has(sourceOf(pkg)))];
+  }
+  return { ...file, data: gzipSync(JSON.stringify(settings, null, 2) + '\n').toString('base64') };
+}
+
+// On the side receiving it: writes the setup into Pi's folder, keeping what it replaces in backup. Folders that came
+// along (extensions, skills, …) end up as they are on the other side: files here that it does not have are removed
+// (into the backup too). Then installs the packages the settings list. Resolves { copied, removed, output }.
 async function apply({ files }, backup) {
   if (!Array.isArray(files) || !files.length) throw Error('Nothing to copy');
   const root = agentDir();
   await mkdir(root, { recursive: true });
+  files = await Promise.all(files.map(file => file?.path === 'settings.json' ? keepLocal(root, file) : file));
   const incoming = new Set(files.map(f => f.path));
   if (![...incoming].every(sync.safeRel) || [...incoming].some(p => skipTop.has(p.split('/')[0]) && p !== 'auth.json')) throw Error('Invalid setup');
   const folders = new Set(files.map(f => f.path.split('/')).filter(parts => parts.length > 1).map(parts => parts[0]));
@@ -79,7 +98,7 @@ async function apply({ files }, backup) {
   await sync.applyBatch(root, backup, { files, remove: stale });
   if (incoming.has('auth.json')) await chmod(join(root, 'auth.json'), 0o600).catch(() => {});
   const output = await new Promise(resolve => execFile(process.env.TEXTURE_PI || 'pi', ['update', '--extensions'],
-    { cwd: homedir(), timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 },
+    { cwd: homedir(), timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' },
     (error, stdout, stderr) => resolve({ ok: !error, text: (stdout + stderr).replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-1500) })));
   return { copied: files.length, removed: stale.length, output };
 }

@@ -175,6 +175,8 @@ function serverHandlers(entry) {
       await sync.applyBatch(folder, join(dataDir, 'backups', handoff), batch);
     },
     // Your Pi setup, copied from the desktop app (see pisetup.cjs). Chats started afterwards use it.
+    // readPiSetup is the other way: this server's setup, for the desktop app to copy to its computer.
+    readPiSetup: ({ includeAuth = false } = {}) => pisetup.gather({ includeAuth: includeAuth === true }),
     applyPiSetup: setup => pisetup.apply(setup ?? {}, join(dataDir, 'backups', 'pi-setup-' + new Date().toISOString().replace(/[:.]/g, '-'))),
     // A chat's session, moved here from the laptop (already rewritten for this folder), or read to move it back.
     putSession: async (folder, name, text) => {

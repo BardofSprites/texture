@@ -25,13 +25,20 @@ The health check is `GET /health`.
 
 ## Copying your Pi setup
 
-In a server's settings (the gear next to it in the device picker), **Copy Pi setup to …** copies this computer's Pi setup there:
+A server's settings (the gear next to it in the device picker) copy the Pi setup either way:
+
+- **Send** copies this computer's Pi setup to the server.
+- **Get** copies the server's Pi setup to this computer. It asks first, since it replaces your setup here.
+
+What goes across:
 
 - Copied: `settings.json` (the packages it lists, your defaults and toggles), your own extensions, skills, prompts and themes, and the config files packages keep in Pi's folder.
-- The server then installs the listed packages itself (`pi update --extensions`). Chats you start there afterwards use the new setup.
-- Left out: sessions, caches, installed packages, Pi's own install, and packages that live in a folder on this computer (the result names them).
+- The receiving side then installs the listed packages itself (`pi update --extensions`). Chats you start there afterwards use the new setup.
+- Left out: sessions, caches, installed packages, Pi's own install, and packages that live in a folder on the sending side (the result names them).
+- Kept on the receiving side: its own session folder setting and the packages it loads from its own folders.
 - Sign-ins and API keys (`auth.json`) are copied only if you tick **Include sign-ins and API keys**.
-- What the copy replaces or removes on the server is kept in `~/.texture-server/backups/pi-setup-<time>`.
+- What a copy replaces or removes is kept in a backup: on the server in `~/.texture-server/backups/pi-setup-<time>`, on this computer in Texture's settings folder under `pi-setup-backups`.
+- Get needs a server updated to this version of Texture.
 
 ## Moving chats between devices
 

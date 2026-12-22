@@ -307,6 +307,18 @@ handle('copyPiSetup', async (id, { includeAuth = false } = {}) => {
   const result = await devices.conn(id).call('applyPiSetup', { files: setup.files });
   return { ...result, left: setup.left };
 });
+// The other way: a server's Pi setup copied to this computer, which then installs the packages it lists. What it
+// replaces here is kept in Texture's settings folder, under pi-setup-backups.
+handle('pullPiSetup', async (id, { includeAuth = false } = {}) => {
+  await devicesReady;
+  const setup = await devices.conn(id).call('readPiSetup', { includeAuth: includeAuth === true }).catch(err => {
+    if (/Unknown request/.test(err?.message)) throw Error(devices.name(id) + ' runs an older Texture server: update it to copy its setup here.');
+    throw err;
+  });
+  const backup = join(app.getPath('userData'), 'pi-setup-backups', new Date().toISOString().replace(/[:.]/g, '-'));
+  const result = await pisetup.apply({ files: setup.files }, backup);
+  return { ...result, left: setup.left };
+});
 
 // Conflicts: files changed on both sides since the last move. One choice settles them all; either way, what is
 // replaced is kept in a backup.
