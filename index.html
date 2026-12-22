@@ -76,19 +76,35 @@
     </main>
     <main id="usage" class="view" hidden>
       <div class="column">
-        <header class="packages-head usage-head"><div><h1>Usage</h1><p class="muted">What your Pi sessions cost, from the cost Pi saved with each reply.</p></div><button id="usage-refresh" type="button">Refresh</button></header>
-        <div id="usage-ranges" class="package-tabs" role="tablist" aria-label="Period">
-          <button role="tab" data-range="today">Today</button><button role="tab" data-range="7d">7 days</button><button role="tab" data-range="30d">30 days</button><button role="tab" data-range="all">All time</button>
-        </div>
-        <p id="usage-status" class="packages-status" role="status"></p>
-        <div id="usage-tiles" class="usage-tiles"></div>
-        <figure class="usage-figure">
-          <figcaption id="usage-readout" class="usage-readout"></figcaption>
-          <div id="usage-chart" class="usage-chart" role="img" aria-label="Cost over time"></div>
-          <div id="usage-axis" class="usage-axis"></div>
-        </figure>
+        <header class="packages-head usage-head">
+          <h1>Usage</h1>
+          <div class="usage-controls">
+            <div id="usage-ranges" class="usage-ranges" role="group" aria-label="Period">
+              <button type="button" data-range="today">Today</button><button type="button" data-range="7d">7 days</button><button type="button" data-range="30d">30 days</button><button type="button" data-range="all">All time</button>
+            </div>
+            <button id="usage-refresh" class="usage-refresh" type="button" aria-label="Refresh" title="Refresh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg></button>
+          </div>
+        </header>
+        <p id="usage-status" class="packages-status usage-status" role="status"></p>
+        <section class="usage-card" aria-label="Cost">
+          <div class="usage-card-head">
+            <div class="usage-total">
+              <strong id="usage-total"></strong>
+              <span id="usage-delta" class="usage-delta"></span>
+              <button id="usage-unpriced" class="usage-unpriced" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg></button>
+            </div>
+            <div id="usage-legend" class="usage-legend"></div>
+          </div>
+          <div class="usage-plot">
+            <div class="usage-chart-wrap">
+              <p id="usage-readout" class="usage-readout" aria-live="polite"></p>
+              <div id="usage-chart" class="usage-chart" role="group" aria-label="Cost over time"></div>
+              <div id="usage-axis" class="usage-axis" aria-hidden="true"></div>
+            </div>
+            <div id="usage-scale" class="usage-scale" aria-hidden="true"></div>
+          </div>
+        </section>
         <div id="usage-tables"></div>
-        <p class="usage-note muted">Counts saved sessions in every folder, including subagent runs; forks count only what was new in them. Costs are what the provider reported, or Pi's estimate when it didn't.</p>
       </div>
     </main>
     <main id="scroll">

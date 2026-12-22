@@ -53,15 +53,16 @@
   // Usage: the fixture chat's 0.10 + 0.25 plus its subagent run's 0.05, with the fork's copied reply counted once.
   document.querySelector('#usage-nav').click();
   if (document.querySelector('#usage').hidden || document.querySelector('#chat-title').textContent !== 'Usage') throw Error('Usage tab did not open');
-  await until(() => document.querySelector('#usage-tiles').textContent.includes('$0.4000'), 'Usage total is wrong: ' + document.querySelector('#usage-tiles').textContent + ' ' + document.querySelector('#usage-status').textContent);
+  await until(() => document.querySelector('#usage-total').textContent === '$0.4000', 'Usage total is wrong: ' + document.querySelector('#usage-total').textContent + ' ' + document.querySelector('#usage-status').textContent);
   const usageText = document.querySelector('#usage-tables').textContent;
-  if (!/Fixture chat[^$]*\$0\.4000/.test(usageText) || !usageText.includes('x/y') || usageText.includes('texture-smoke-other')) throw Error('Usage tables are wrong (a fork copy adds nothing new): ' + usageText);
-  if (!document.querySelector('#usage-status').textContent.startsWith('2 replies have no known cost')) throw Error('Unpriced reply not reported: ' + document.querySelector('#usage-status').textContent);
-  if (!document.querySelector('#usage-tiles').textContent.includes('5Replies')) throw Error('Usage counted the fork copy twice: ' + document.querySelector('#usage-tiles').textContent);
+  if (!/Fixture chat[^$]*\$0\.4000/.test(usageText) || !document.querySelector('#usage-tables th[title="x/y"]') || usageText.includes('texture-smoke-other')) throw Error('Usage tables are wrong (a fork copy adds nothing new): ' + usageText);
+  const unpriced = document.querySelector('#usage-unpriced');
+  if (unpriced.hidden || !unpriced.title.startsWith('2 replies have no known cost')) throw Error('Unpriced reply not reported: ' + unpriced.title);
   const bars = document.querySelectorAll('#usage-chart .usage-bar');
   if (bars.length !== 30 || ![...bars].some(b => b.dataset.label.includes('$0.4000'))) throw Error('Usage chart is wrong: ' + bars.length);
+  if (![...bars].some(b => b.dataset.label.endsWith('· 5 replies'))) throw Error('Usage counted the fork copy twice: ' + [...bars].map(b => b.dataset.label).filter(l => !l.includes('· 0 replies')).join(', '));
   document.querySelector('#usage-ranges [data-range="all"]').click();
-  if (!document.querySelector('#usage-tiles').textContent.includes('$0.4000')) throw Error('All-time usage is wrong');
+  if (document.querySelector('#usage-total').textContent !== '$0.4000') throw Error('All-time usage is wrong');
   // Packages: install a local fixture package, switch one of its prompts off, see the catalog, then remove it.
   window.confirm = () => true;
   const packageText = () => document.querySelector('#packages').textContent;

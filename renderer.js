@@ -2527,111 +2527,203 @@ const dayMs = 86_400_000;
 const startOfDay = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
 async function loadUsage() {
   $('usage-status').textContent = usage ? '' : 'Adding up your sessions…';
-  try { usage = await pi.usage(); renderUsage(); }
+  try { usage = await pi.usage(); $('usage-status').textContent = ''; renderUsage(); }
   catch (err) { $('usage-status').textContent = (err.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''); }
 }
 for (const button of document.querySelectorAll('#usage-ranges button')) {
   button.onclick = () => { usageRange = button.dataset.range; renderUsage(); };
 }
 $('usage-refresh').onclick = loadUsage;
-const tokens = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : short(n);
-function usageTable(title, head, rows) {
-  const section = document.createElement('section');
-  const h2 = document.createElement('h2'); h2.textContent = title;
-  const table = document.createElement('table'); table.className = 'usage-table';
-  const tr = document.createElement('tr');
-  const numeric = i => rows.length && typeof rows[0][i] === 'string' && /^[$\d–]/.test(rows[0][i]);
-  head.forEach((text, i) => { const th = document.createElement('th'); th.textContent = text; if (numeric(i)) th.className = 'num'; tr.append(th); });
-  table.append(tr);
-  for (const row of rows) {
-    const tr = document.createElement('tr');
-    for (const cell of row) {
-      const td = document.createElement('td');
-      if (cell instanceof Node) td.append(cell); else { td.textContent = cell; if (/^[$\d–]/.test(cell)) td.className = 'num'; }
-      tr.append(td);
-    }
-    table.append(tr);
+// The chart's colours: the three costliest models in the period, then the rest together.
+const usageColors = ['#d97757', '#f0c9a8', '#5b8fc7'], usageOtherColor = '#7d7b74';
+// Each name as its last part (a folder's own name, a model without its provider), with as many parts before it as
+// it takes to tell apart names that end the same.
+function uniqueNames(names) {
+  const parts = new Map(names.map(n => [n, String(n).split('/').filter(Boolean)]));
+  const out = new Map();
+  for (const name of names) {
+    const mine = parts.get(name);
+    let take = 1;
+    const ending = (p, n) => p.slice(-n).join('/');
+    while (take < mine.length && names.some(other => other !== name && ending(parts.get(other), take) === ending(mine, take))) take++;
+    out.set(name, ending(mine, take) || String(name));
   }
-  if (!rows.length) { const p = document.createElement('p'); p.className = 'package-empty'; p.textContent = 'Nothing in this period.'; section.append(h2, p); }
-  else section.append(h2, table);
+  return out;
+}
+function usageShare(cost, total) {
+  const box = document.createElement('div'); box.className = 'usage-share';
+  const track = document.createElement('div'); track.className = 'usage-share-track';
+  const fill = document.createElement('div'); fill.style.width = (total ? cost / total * 100 : 0) + '%';
+  const pct = document.createElement('span'); pct.textContent = total ? Math.round(cost / total * 100) + '%' : '–';
+  track.append(fill); box.append(track, pct);
+  return box;
+}
+// A table: head is [label, width, class] per column; each row is its cells (text or nodes), the first naming the row.
+function usageTable(title, head, rows) {
+  const section = document.createElement('section'); section.className = 'usage-section';
+  const h2 = document.createElement('h2'); h2.textContent = title;
+  if (!rows.length) {
+    const p = document.createElement('p'); p.className = 'package-empty'; p.textContent = 'Nothing in this period.';
+    section.append(h2, p);
+    return section;
+  }
+  const table = document.createElement('table'); table.className = 'usage-table';
+  const headRow = table.createTHead().insertRow();
+  for (const [label, width, cls] of head) {
+    const th = document.createElement('th'); th.scope = 'col'; th.style.width = width;
+    if (cls) th.className = cls;
+    if (label) th.textContent = label; else { const hidden = document.createElement('span'); hidden.className = 'visually-hidden'; hidden.textContent = 'Open'; th.append(hidden); }
+    headRow.append(th);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const tr = body.insertRow();
+    if (row.muted) tr.className = 'muted';
+    row.cells.forEach((cell, i) => {
+      const td = document.createElement(i ? 'td' : 'th');
+      if (!i) td.scope = 'row';
+      if (head[i][2]) td.className = head[i][2];
+      if (cell instanceof Node) td.append(cell); else td.textContent = cell;
+      if (!i && row.title) td.title = row.title;
+      tr.append(td);
+    });
+  }
+  const wrap = document.createElement('div'); wrap.className = 'usage-table-wrap';
+  wrap.append(table);
+  section.append(h2, wrap);
   return section;
 }
 function renderUsage() {
   if (!usage) return;
-  for (const button of document.querySelectorAll('#usage-ranges button')) button.setAttribute('aria-selected', String(button.dataset.range === usageRange));
+  for (const button of document.querySelectorAll('#usage-ranges button')) button.setAttribute('aria-pressed', String(button.dataset.range === usageRange));
   const now = Date.now(), today = startOfDay(now);
   const first = usage.replies.reduce((min, r) => Math.min(min, r[0] || min), now);
   const from = { today, '7d': today - 6 * dayMs, '30d': today - 29 * dayMs, all: startOfDay(first) }[usageRange];
   const replies = usage.replies.filter(r => r[0] >= from);
-  const sum = i => replies.reduce((total, r) => total + (r[i] ?? 0), 0);
-  const cost = sum(1), unknown = replies.filter(r => r[1] == null).length;
-  $('usage-status').textContent = unknown ? fmt(unknown) + (unknown === 1 ? ' reply has' : ' replies have') + ' no known cost (the provider did not report one) and count as $0.' : '';
-  // Headline numbers.
-  const tiles = [
-    ['Cost', money(cost)],
-    ['Replies', fmt(replies.length)],
-    ['Tokens in', tokens(sum(2))],
-    ['Tokens out', tokens(sum(3))],
-    ['Cache read', tokens(sum(4))],
-  ];
-  $('usage-tiles').replaceChildren(...tiles.map(([label, value]) => {
-    const tile = document.createElement('div'); tile.className = 'usage-tile';
-    const v = document.createElement('strong'); v.textContent = value;
-    const l = document.createElement('span'); l.textContent = label;
-    tile.append(v, l);
-    return tile;
+  const cost = replies.reduce((total, r) => total + (r[1] ?? 0), 0);
+  // The total, and how it compares with as long a stretch just before (today: yesterday up to this time).
+  $('usage-total').textContent = money(cost);
+  const span = usageRange === 'today' ? now - today : usageRange === 'all' ? 0 : now - from;
+  const before = span ? usage.replies.reduce((total, r) => r[0] >= from - (usageRange === 'today' ? dayMs : span) && r[0] < (usageRange === 'today' ? now - dayMs : from) ? total + (r[1] ?? 0) : total, 0) : 0;
+  const change = before ? Math.round((cost - before) / before * 100) : null;
+  $('usage-delta').textContent = change == null ? '' : (change >= 0 ? '+' : '−') + Math.abs(change) + '%';
+  $('usage-delta').title = change == null ? '' : 'Compared with ' + (usageRange === 'today' ? 'yesterday by this time' : 'the ' + (usageRange === '7d' ? '7' : '30') + ' days before');
+  const unknown = replies.filter(r => r[1] == null).length;
+  const unpriced = $('usage-unpriced');
+  unpriced.hidden = !unknown;
+  unpriced.title = unknown ? fmt(unknown) + (unknown === 1 ? ' reply has' : ' replies have') + ' no known cost (the provider did not report one) and count' + (unknown === 1 ? 's' : '') + ' as $0.' : '';
+  unpriced.setAttribute('aria-label', unpriced.title);
+  // Models by cost; Pi records some as provider/provider/model, so each shows once by its own name.
+  const modelKey = i => usage.models[i].replace(/^([^/]+)\/\1\//, '$1/');
+  const group = key => {
+    const totals = new Map();
+    for (const r of replies) { const k = key(r); const t = totals.get(k) ?? { cost: 0, replies: 0, last: 0 }; t.cost += r[1] ?? 0; t.replies++; t.last = Math.max(t.last, r[0]); totals.set(k, t); }
+    return [...totals].sort((a, b) => b[1].cost - a[1].cost || b[1].replies - a[1].replies);
+  };
+  const models = group(r => modelKey(r[6]));
+  const modelNames = uniqueNames(models.map(([m]) => m));
+  const charted = models.slice(0, models.length > 4 ? 3 : 4).map(([m]) => m);
+  const series = [...charted.map((m, i) => ({ name: modelNames.get(m), color: usageColors[i] ?? usageOtherColor, key: m }))];
+  if (models.length > charted.length) series.push({ name: 'other', color: usageOtherColor });
+  const seriesOf = r => { const i = charted.indexOf(modelKey(r[6])); return i < 0 ? series.length - 1 : i; };
+  $('usage-legend').replaceChildren(...series.filter((s, i) => replies.some(r => (r[1] ?? 0) > 0 && seriesOf(r) === i)).map(s => {
+    const item = document.createElement('span');
+    const key = document.createElement('i'); key.style.background = s.color;
+    item.append(key, s.name);
+    return item;
   }));
-  // Cost over time: hours for today, days otherwise (weeks past 120 days), one bar each.
+  // Cost over time: hours for today, days otherwise (weeks past 120 days), one bar each, split by model.
   const step = usageRange === 'today' ? 3_600_000 : (now - from) / dayMs > 120 ? 7 * dayMs : dayMs;
   const count = Math.max(1, Math.ceil((usageRange === 'today' ? today + dayMs - from : now - from + 1) / step));
-  const buckets = Array.from({ length: count }, (_, i) => ({ start: from + i * step, cost: 0, replies: 0 }));
-  for (const r of replies) { const b = buckets[Math.min(count - 1, Math.floor((r[0] - from) / step))]; b.cost += r[1] ?? 0; b.replies++; }
+  const buckets = Array.from({ length: count }, (_, i) => ({ start: from + i * step, cost: 0, replies: 0, parts: series.map(() => 0) }));
+  for (const r of replies) {
+    const b = buckets[Math.min(count - 1, Math.floor((r[0] - from) / step))];
+    b.cost += r[1] ?? 0; b.replies++; b.parts[seriesOf(r)] += r[1] ?? 0;
+  }
   const max = Math.max(...buckets.map(b => b.cost), 0);
+  // A round top for the scale: 1, 2 or 5 times a power of ten, at or above the highest bar.
+  const magnitude = max ? 10 ** Math.floor(Math.log10(max)) : 1;
+  const top = max ? [1, 2, 5, 10].map(m => m * magnitude).find(v => v >= max) : 1;
+  const scaleMoney = v => '$' + (v >= 1 || !v ? +v.toFixed(2) : +v.toPrecision(2));
+  $('usage-scale').replaceChildren(...[top, top / 2, 0].map(v => { const s = document.createElement('span'); s.textContent = scaleMoney(v); return s; }));
   const when = b => step === 3_600_000 ? new Date(b.start).toLocaleTimeString([], { hour: 'numeric' })
     : (step > dayMs ? 'Week of ' : '') + new Date(b.start).toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const tick = b => step === 3_600_000 ? when(b) : count <= 7 ? new Date(b.start).toLocaleDateString([], { weekday: 'short' })
+    : new Date(b.start).toLocaleDateString([], step > dayMs ? { month: 'short', year: 'numeric' } : { month: 'short', day: 'numeric' });
+  const tickEvery = step === 3_600_000 ? 6 : count <= 7 ? 1 : Math.ceil(count / 5);
   const chart = $('usage-chart');
   chart.replaceChildren(...buckets.map(b => {
-    const bar = document.createElement('div'); bar.className = 'usage-bar';
-    bar.style.setProperty('--h', (max ? b.cost / max * 100 : 0) + '%');
+    const bar = document.createElement('button'); bar.type = 'button'; bar.className = 'usage-bar';
     bar.dataset.label = when(b) + ' · ' + money(b.cost) + ' · ' + fmt(b.replies) + (b.replies === 1 ? ' reply' : ' replies');
     bar.setAttribute('aria-label', bar.dataset.label);
+    const stack = document.createElement('span'); stack.className = 'usage-stack';
+    stack.style.height = (b.cost / top * 100) + '%';
+    b.parts.forEach((part, i) => {
+      if (!part) return;
+      const piece = document.createElement('span'); piece.style.background = series[i].color; piece.style.flexGrow = String(part);
+      stack.append(piece);
+    });
+    bar.append(stack);
     bar.onmouseenter = () => { if (!touchScreen.matches) pickBar(bar); };
-    bar.onclick = () => pickBar(bar); // a tap picks a bar, and it stays picked
+    bar.onfocus = () => pickBar(bar);
+    bar.onclick = () => pickBar(chart.querySelector('.picked') === bar && touchScreen.matches ? null : bar); // a tap picks a bar, and it stays picked
     return bar;
   }));
   function pickBar(bar) {
     chart.querySelector('.picked')?.classList.remove('picked');
     bar?.classList.add('picked');
-    $('usage-readout').textContent = bar ? bar.dataset.label
-      : max ? 'Highest: ' + money(max) + ' · ' + (touchScreen.matches ? 'tap' : 'hover') + ' a bar for its day' : 'No cost in this period';
+    chart.classList.toggle('picking', !!bar);
+    $('usage-readout').textContent = bar ? bar.dataset.label.split(' · ').slice(0, 2).join(' · ') : '';
   }
   chart.onmouseleave = () => { if (!touchScreen.matches) pickBar(null); };
+  chart.onfocusout = event => { if (!chart.contains(event.relatedTarget)) pickBar(null); };
   pickBar(null);
-  $('usage-axis').replaceChildren(...[buckets[0], buckets[count - 1]].map(b => { const s = document.createElement('span'); s.textContent = when(b); return s; }));
+  $('usage-axis').replaceChildren(...buckets.map((b, i) => { const s = document.createElement('span'); s.textContent = i % tickEvery ? '' : tick(b); return s; }));
   // By model, by folder, and the chats that cost most (a chat's subagent runs count toward it).
-  const group = key => {
-    const totals = new Map();
-    for (const r of replies) { const k = key(r); const t = totals.get(k) ?? { cost: 0, replies: 0, tokens: 0 }; t.cost += r[1] ?? 0; t.replies++; t.tokens += r[2] + r[3]; totals.set(k, t); }
-    return [...totals].sort((a, b) => b[1].cost - a[1].cost);
+  const share = c => usageShare(c, cost);
+  const withOthers = (rows, limit, othersLabel) => {
+    if (rows.length <= limit + 1) return rows.map(([k, t]) => ({ k, t }));
+    const rest = rows.slice(limit).reduce((sum, [, t]) => sum + t.cost, 0);
+    return [...rows.slice(0, limit).map(([k, t]) => ({ k, t })), { others: othersLabel(rows.length - limit), t: { cost: rest } }];
   };
-  const owner = i => { const s = usage.sessions[i]; return s.parent ? usage.sessions.findIndex(p => p.path === s.parent) : i; };
-  const share = c => cost ? Math.round(c / cost * 100) + '%' : '–';
+  const keyFor = name => {
+    const i = series.findIndex(s => s.key === name);
+    const key = document.createElement('i'); key.className = 'usage-key'; key.style.background = i < 0 ? usageOtherColor : series[i].color;
+    return key;
+  };
+  const modelRows = withOthers(models, 4, n => n + ' others').map(({ k, t, others }) => {
+    const name = document.createElement('span'); name.className = 'usage-name';
+    name.append(keyFor(k), others ?? modelNames.get(k));
+    return { cells: [name, share(t.cost), money(t.cost)], muted: !!others, title: others ? '' : k };
+  });
   const home = /^\/(?:home|Users)\/[^/]+/;
-  // Pi records some models as provider/provider/model; show each once as provider/model.
-  const models = group(r => usage.models[r[6]].replace(/^([^/]+)\/\1\//, '$1/')).map(([m, t]) => [m, money(t.cost), share(t.cost), fmt(t.replies), tokens(t.tokens)]);
-  const folders = group(r => usage.sessions[r[7]].cwd ?? 'Unknown').slice(0, 12).map(([cwd, t]) => [cwd.replace(home, '~'), money(t.cost), share(t.cost), fmt(t.replies)]);
-  const top = group(r => owner(r[7])).slice(0, 10).map(([i, t]) => {
+  const tilde = cwd => cwd ? cwd.replace(home, '~') : 'Unknown folder';
+  const folders = group(r => usage.sessions[r[7]].cwd ?? '');
+  const owner = i => { const s = usage.sessions[i]; return s.parent ? usage.sessions.findIndex(p => p.path === s.parent) : i; };
+  const chatsRaw = group(r => owner(r[7])).slice(0, 10);
+  const folderNames = uniqueNames([...new Set([...folders.map(([cwd]) => tilde(cwd)), ...chatsRaw.map(([i]) => tilde(usage.sessions[i]?.cwd))])]);
+  const folderRows = withOthers(folders, 4, n => n + ' others').map(({ k, t, others }) => (
+    { cells: [others ?? folderNames.get(tilde(k)), share(t.cost), money(t.cost)], muted: !!others, title: others ? '' : tilde(k) }));
+  const day = t => startOfDay(t) === today ? 'today' : new Date(t).toLocaleDateString([], new Date(t).getFullYear() === new Date(now).getFullYear() ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
+  const chatRows = chatsRaw.map(([i, t]) => {
     const s = usage.sessions[i] ?? {};
-    const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open'; open.textContent = s.label ?? 'Unknown';
-    open.title = 'Open this chat · ' + (s.cwd ?? '');
+    const runs = new Set(replies.filter(r => r[7] !== i && owner(r[7]) === i).map(r => r[7])).size;
+    const name = document.createElement('div'); name.className = 'usage-chat';
+    const label = document.createElement('span'); label.textContent = s.label ?? 'Unknown';
+    const where = document.createElement('span'); where.className = 'usage-chat-where'; where.title = tilde(s.cwd);
+    where.textContent = [folderNames.get(tilde(s.cwd)), day(t.last), runs && 'with ' + runs + ' subagent run' + (runs === 1 ? '' : 's')].filter(Boolean).join(' · ');
+    name.append(label, where);
+    const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open'; open.textContent = '→';
+    open.setAttribute('aria-label', 'Open ' + (s.label ?? 'this chat'));
+    open.title = 'Open this chat';
     open.disabled = !s.path || i < 0;
     open.onclick = () => openUsageChat(s.path);
-    return [open, (s.cwd ?? '').replace(home, '~'), money(t.cost), fmt(t.replies)];
+    return { cells: [name, money(t.cost), open] };
   });
-  $('usage-tables').replaceChildren(
-    usageTable('By model', ['Model', 'Cost', 'Share', 'Replies', 'Tokens'], models),
-    usageTable('By folder', ['Folder', 'Cost', 'Share', 'Replies'], folders),
-    usageTable('Chats that cost most', ['Chat', 'Folder', 'Cost', 'Replies'], top));
+  const columns = (what) => [[what, '46%'], ['Share', '32%'], ['Cost', '22%', 'num']];
+  const pair = document.createElement('div'); pair.className = 'usage-pair';
+  pair.append(usageTable('By model', columns('Model'), modelRows), usageTable('By folder', columns('Folder'), folderRows));
+  $('usage-tables').replaceChildren(pair, usageTable('Chats that cost most', [['Chat', '76%'], ['Cost', '16%', 'num'], ['', '8%', 'num']], chatRows));
 }
 // Opens a chat from the Usage tab, switching folders first if it belongs to another one.
 async function openUsageChat(path) {
