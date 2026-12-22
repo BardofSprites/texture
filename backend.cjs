@@ -240,12 +240,38 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   function piPackageCommand(command, source) {
     if (!packageSource(source)) throw Error('Not a package source: use npm:name, git:host/repo, an https:// URL or a path');
     if (source.startsWith('~/')) source = join(homedir(), source.slice(2));
-    return new Promise((resolve, reject) => execFile(process.env.TEXTURE_PI || 'pi', [command, source, '--no-approve'],
-      { cwd: homedir(), env: piEnv(), timeout: 5 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' },
+    return runPi([command, source, '--no-approve']);
+  }
+  function runPi(args) {
+    return new Promise((resolve, reject) => execFile(process.env.TEXTURE_PI || 'pi', args,
+      { cwd: homedir(), env: piEnv(), timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' },
       (error, stdout, stderr) => {
         const output = (stdout + stderr).replace(/\x1b\[[0-9;]*m/g, '').trim();
         error ? reject(Error(output.slice(-800) || error.message)) : resolve({ output: output.slice(-800) });
       }));
+  }
+  // Updates: which of your npm packages have a newer version out, from npm's registry. A package pinned to a version
+  // (npm:name@1.2.3) stays as it is, and git, URL and local packages have no version to compare, so they are left out
+  // (Update all still updates them). Resolves { [source]: latest version }.
+  const newerVersion = (latest, current) => {
+    const parts = v => String(v).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+    const [a, b] = [parts(latest), parts(current)];
+    for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return !String(latest).includes('-') && String(current).includes('-'); // 1.0.0 is newer than 1.0.0-rc.1
+  };
+  async function packageUpdates(packages) {
+    if (!Array.isArray(packages) || packages.length > 500) throw Error('Invalid packages');
+    const npm = packages.filter(pkg => typeof pkg?.source === 'string' && typeof pkg.version === 'string'
+      && /^npm:(@[\w.-]+\/)?[\w.-]+$/.test(pkg.source)); // a version after the name means it is pinned
+    if (smoke) return Object.fromEntries(packages.filter(pkg => /smoke/.test(pkg?.source ?? '') && pkg.version).map(pkg => [pkg.source, '9.9.9']));
+    const found = {};
+    for (let i = 0; i < npm.length; i += 8) await Promise.all(npm.slice(i, i + 8).map(async ({ source, version }) => {
+      const name = source.slice(4);
+      const response = await fetch('https://registry.npmjs.org/' + name.replace('/', '%2F') + '/latest', { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      const latest = response?.ok ? (await response.json().catch(() => null))?.version : null;
+      if (typeof latest === 'string' && newerVersion(latest, version)) found[source] = latest;
+    }));
+    return found;
   }
 
   // The catalog: npm packages marked pi-package, the same list pi.dev/packages shows, most weekly downloads first.
@@ -605,6 +631,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       },
       installPackage: source => piPackageCommand('install', source),
       removePackage: source => piPackageCommand('remove', source),
+      packageUpdates: packages => packageUpdates(packages),
+      // pi update <source> for one package; pi update --extensions for all of them.
+      updatePackage: source => smoke ? { output: 'Updated' } : piPackageCommand('update', source),
+      updatePackages: () => smoke ? { output: 'Updated' } : runPi(['update', '--extensions', '--no-approve']),
       // The first 40, as a list: kept for clients from before the catalog loaded more as you scroll.
       searchPackages: async query => (await catalogPage(query, 0, 40)).items,
       // One page of the catalog, most downloaded first: { items, total, more }.

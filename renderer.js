@@ -2686,9 +2686,43 @@ async function loadInstalled() {
     const now = new Map(Object.values(installed.resources).flat().map(r => [r.path, r.enabled]));
     for (const [path, change] of pkgChanges) if (!now.has(path) || now.get(path) === change.enabled) pkgChanges.delete(path);
     renderInstalled(); renderCatalog();
+    checkUpdates();
   }
   catch (err) { packageStatus(err.message ?? String(err), true); }
 }
+// Updates: npm is asked which of your npm packages have a newer version out (again after 5 minutes, or straight away
+// after an install, update or removal). Those cards say so and get an Update icon; Update all updates every package.
+let pkgUpdates = {}, updatesChecked = 0, updatesFor = '';
+async function checkUpdates({ force = false } = {}) {
+  const list = installed && installed.packages.map(p => p.source + '@' + p.version).join('\n');
+  if (!installed || !pi.packageUpdates || (!force && list === updatesFor && Date.now() - updatesChecked < 5 * 60_000)) return;
+  updatesChecked = Date.now(); updatesFor = list;
+  try {
+    pkgUpdates = await pi.packageUpdates(installed.packages.map(({ source, version }) => ({ source, version: version ?? null })));
+    renderInstalled();
+    if (pagePackage) renderPageActions(pagePackage, pagePackage.info ?? {});
+  } catch { updatesChecked = 0; updatesFor = ''; } // offline, say: no labels, and another try next time
+}
+const updateFor = pkg => pkg && pkgUpdates[pkg.source];
+function updatePackage(pkg) {
+  const label = packageLabel(pkg.source), to = updateFor(pkg);
+  return packageTask('Updating ' + label + (to ? ' to v' + to : '') + '…', async () => {
+    await pi.updatePackage(pkg.source);
+    delete pkgUpdates[pkg.source];
+    await loadInstalled();
+    const now = installed.packages.find(p => p.source === pkg.source)?.version;
+    packageStatus('Updated ' + label + (now ? ' to v' + now : '') + '. Chats you start next use it.');
+  });
+}
+$('update-all').onclick = () => {
+  const count = Object.keys(pkgUpdates).length;
+  packageTask('Updating every package' + (count ? ' (' + plural(count, 'newer version') + ' on npm)' : '') + '… This can take a few minutes.', async () => {
+    await pi.updatePackages();
+    pkgUpdates = {};
+    await loadInstalled();
+    packageStatus('Updated your packages. Chats you start next use them.');
+  });
+};
 const kinds = { extensions: 'Extensions', skills: 'Skills', prompts: 'Prompts' };
 const kindTag = { extensions: 'Extension', skills: 'Skill', prompts: 'Prompt' };
 // A skill is named by its folder, a prompt by its /command, an extension by its file in the package.
@@ -2737,6 +2771,7 @@ const pkgIcons = {
   page: '<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20z"/><path d="M14 3.5V8h4M10 12.5h5M10 16h5"/>',
   folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h3.6l2 2h7.4a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   remove: '<path d="M4.5 7h15M10 4h4M6.5 7l1 12.5h9l1-12.5M10 11v5M14 11v5"/>',
+  update: '<path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/>',
 };
 function iconButton(icon, label, onclick) {
   const b = button('', 'pkg-icon ' + icon, onclick);
@@ -2787,6 +2822,14 @@ function renderInstalled() {
     meta.textContent = failure ? failure.message
       : group.pkg ? [sourceKind(group.pkg.source), group.pkg.version && 'v' + group.pkg.version, group.resources.length ? on + ' of ' + group.resources.length + ' on' : 'nothing to load'].filter(Boolean).join(' · ')
       : [group.note, on + ' of ' + group.resources.length + ' on'].join(' · ');
+    const newer = !failure && updateFor(group.pkg);
+    if (newer) { // the newer version right after the installed one: v1.2.0 → 1.3.0
+      const text = meta.textContent, from = text.indexOf('v' + group.pkg.version), at = from + group.pkg.version.length + 1;
+      const kind = document.createElement('span'); kind.className = 'pkg-kind'; kind.textContent = text.slice(0, from); // "npm · ", left out on a phone
+      const badge = document.createElement('span'); badge.className = 'pkg-update'; badge.textContent = ' → ' + newer;
+      badge.title = 'v' + newer + ' is out';
+      meta.replaceChildren(kind, text.slice(from, at), badge, text.slice(at));
+    }
     title.append(name, meta);
     expand.append(title);
     head.append(expand);
@@ -2796,6 +2839,7 @@ function renderInstalled() {
       body.hidden = !opening; card.classList.toggle('open', opening); expand.setAttribute('aria-expanded', String(opening));
       opening ? pkgOpen.add(group.key) : pkgOpen.delete(group.key);
     };
+    if (newer) head.append(iconButton('update', 'Update to v' + newer, () => updatePackage(group.pkg)));
     if (group.pkg) head.append(iconButton('page', 'Page: README and details', () => openPackagePage({ source: group.pkg.source })));
     const folder = group.pkg?.installedPath ?? group.note;
     if (folder && !pi.remote) head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
@@ -2831,6 +2875,12 @@ function renderInstalled() {
     cards.push(p);
   }
   $('installed-list').replaceChildren(...cards);
+  const updates = Object.keys(pkgUpdates).filter(source => installed.packages.some(p => p.source === source)).length;
+  $('update-all').hidden = !installed.packages.length;
+  $('update-all').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkgIcons.update + '</svg><span class="update-label">Update all</span>'
+    + (updates ? '<span class="update-count">' + updates + '</span>' : '');
+  $('update-all').setAttribute('aria-label', 'Update all' + (updates ? ', ' + plural(updates, 'newer version') : ''));
+  $('update-all').title = (updates ? plural(updates, 'package') + ' with a newer version on npm. ' : '') + 'Updates every installed package, from npm, git or a URL.';
   if (focusKey) [...document.querySelectorAll('#installed-list [data-focus-key]')].find(el => el.dataset.focusKey === focusKey)?.focus();
   const count = pkgChanges.size;
   $('pkg-savebar').hidden = !count;
@@ -3054,6 +3104,7 @@ async function openPackagePage(target) {
       pkg ? 'installed' : isInstalled(target.name) && 'installed', info.from === 'npm' && target.source && 'README from npm',
     ].filter(Boolean).join(' · ');
     if (info.description) $('package-description').textContent = info.description;
+    target.info = info; // kept so a later update check can redraw the actions
     renderPageActions(target, info);
     if (info.readme?.trim()) { readme.classList.remove('empty'); richCode(readme, info.readme); }
     else readme.textContent = info.found === false ? 'This package is not in its folder yet. Pi installs it when a chat starts.' : 'This package has no README.';
@@ -3072,6 +3123,7 @@ function renderPageActions(target, info) {
   const site = webURL(info.homepage) ?? webURL(info.repository) ?? (target.source && webURL(target.source));
   if (site) actions.push(button(/github\.com|gitlab\.com|codeberg\.org/.test(site) ? 'Repository' : 'Homepage', 'pkg-button', () => pi.openExternal(site).catch(err => packageStatus(err.message, true))));
   if (pkg?.installedPath && !pi.remote) actions.push(button('Open folder', 'pkg-button', () => pi.showPackagePath(pkg.installedPath).catch(err => packageStatus(err.message, true))));
+  if (updateFor(pkg)) actions.unshift(button('Update to v' + updateFor(pkg), 'pkg-button primary', () => updatePackage(pkg).then(() => renderPageActions(target, info))));
   if (pkg) actions.push(button('Remove', 'pkg-button danger', () => removePackage(pkg)));
   $('package-actions').replaceChildren(...actions);
   $('package-readme').dataset.base = (webURL(info.repository) && /github\.com/.test(webURL(info.repository)) ? webURL(info.repository) + '/blob/HEAD/' : '');

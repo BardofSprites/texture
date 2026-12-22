@@ -98,6 +98,11 @@
   const pkgCard = () => document.querySelector('#installed-list .pkg-card');
   const names = [...pkgCard().querySelectorAll('.pkg-resource-name')].map(n => n.textContent).join(',');
   if (names !== 'extensions/hello.js,greet,/review' || !pkgCard().querySelector('.pkg-title strong').textContent.endsWith('smoke-package')) throw Error('Installed package resources are wrong: ' + names + ' · ' + pkgCard().textContent);
+  // Updates: the smoke backend reports v9.9.9 for the fixture; its card says so and Update runs (stubbed: no npm).
+  await until(() => pkgCard().querySelector('.pkg-update')?.textContent === ' → 9.9.9' && pkgCard().querySelector('.pkg-icon.update'), 'Package update was not shown: ' + pkgCard().textContent);
+  if (!/Update all\s*1/.test(document.querySelector('#update-all').textContent)) throw Error('Update all did not count the update: ' + document.querySelector('#update-all').textContent);
+  pkgCard().querySelector('.pkg-icon.update').click();
+  await until(() => status().startsWith('Updated'), 'Updating a package failed: ' + status());
   const row = name => [...pkgCard().querySelectorAll('.pkg-resource')].find(r => r.querySelector('.pkg-resource-name').textContent === name);
   // Switches are staged until Save; Discard puts them back.
   row('greet').querySelector('input').click();

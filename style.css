@@ -788,9 +788,18 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .pkg-icon { flex: none; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: none; color: var(--muted); }
 .pkg-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pkg-icon:last-of-type { margin-right: 4px; }
+/* A newer version on npm: a small accent label in the card's details, and its Update icon in the accent colour. */
+.pkg-update { color: var(--accent); font-weight: 600; }
+@media (max-width: 700px) { .pkg-meta .pkg-kind { display: none; } }
+.pkg-icon.update { color: var(--accent); }
+#update-all { display: inline-flex; align-items: center; gap: 7px; }
+#update-all[hidden] { display: none; }
+#update-all svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.update-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 12px; font-weight: 600; line-height: 18px; text-align: center; }
 @media (hover: hover) { .pkg-icon:hover:not(:disabled) { color: var(--text); background: var(--panel); } .pkg-icon.remove:hover:not(:disabled) { color: var(--danger); } }
 .pkg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
 .pkg-toolbar > .pkg-button { min-height: 40px; padding: 0 16px; border-radius: 10px; font-size: 14px; }
+@media (max-width: 700px) { .update-label { display: none; } .pkg-toolbar > .pkg-button { padding: 0 12px; } } /* a phone: the icon and the count, and the three buttons on one row */
 /* Browse catalog: tinted rather than solid, so it weighs the same as the search bar beside it. */
 .pkg-toolbar > .pkg-button.primary { background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); color: var(--accent); font-weight: 500; }
 @media (hover: hover) { .pkg-toolbar > .pkg-button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 26%, transparent); } }
