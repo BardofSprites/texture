@@ -3175,10 +3175,17 @@ setSideWidth(Number(localStorage.getItem('sideWidth')) || sideDefault, false);
 setSideCollapsed(!!localStorage.getItem('sideCollapsed'));
 $('side-resize').setAttribute('aria-valuemin', String(sideMin));
 $('side-resize').setAttribute('aria-valuemax', String(sideMax));
+// The drawer covers whatever you were typing in (the message box, a search, a form), so opening it always puts the
+// keyboard away: letting go of the focused text field is what hides Android's keyboard.
+const typing = 'input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable]:not([contenteditable="false"])';
+function closeKeyboard() {
+  const field = document.activeElement;
+  if (field?.matches?.(typing) && !$('sidebar').contains(field)) field.blur();
+}
 // On a phone the sidebar is a drawer over the chat instead: the same buttons open and close it.
 const setDrawer = open => {
   document.body.classList.toggle('side-open', open);
-  if (open && document.activeElement === prompt) prompt.blur(); // the drawer covers the message box: no keyboard
+  if (open) closeKeyboard();
 };
 // Android's Back button (MainActivity asks here first): closes what's on top (the image viewer or another dialog, the
 // device menu, the sidebar drawer), or leaves Packages / Usage for the chat. False: nothing to close, so the app goes
@@ -3380,6 +3387,7 @@ $('side-backdrop').onclick = () => setDrawer(false);
       }
       drag.moving = true;
       side.style.transition = 'none'; side.style.visibility = 'visible';
+      if (!drag.open) closeKeyboard(); // the drawer starts to cover the page as soon as it follows the finger
     }
     drag.offset = Math.min(0, drag.open ? dx : dx - drag.width);
     side.style.transform = 'translateX(' + drag.offset + 'px)';
