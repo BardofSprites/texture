@@ -22,6 +22,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY backend.cjs server.cjs sync.cjs pisetup.cjs web-files.cjs web.js packages.mjs renderer.js index.html style.css icon.png icon.svg ./
+COPY pi/visualize.mjs ./pi/
 
 # Everything that should survive a redeploy lives in the home folder: projects, Pi's settings, keys and chats,
 # and the server's access key. Mount a persistent volume at /home/node.

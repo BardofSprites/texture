@@ -762,6 +762,25 @@ blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-lef
 .artifact iframe { display: block; width: 100%; height: 100%; border: 0; background: white; }
 .artifact-source { max-height: 420px; margin: 0; border-top: 1px solid var(--line); border-radius: 0; }
 @media (max-width: 650px) { .artifact-bar { flex-wrap: wrap; } .artifact-name { min-width: 45%; } }
+/* A widget Pi drew (show_widget): on the chat itself, with no frame of its own; its name and actions sit quietly below. */
+.message.widget { margin: 14px 0 26px; }
+.widget-frame { height: 0; transition: height .15s; }
+.widget-frame.instant { transition: none; }
+.widget iframe { display: block; width: 100%; height: 100%; border: 0; background: transparent; }
+.widget-bar { display: flex; align-items: center; gap: 2px; min-height: 28px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.widget-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 6px; }
+.widget-status { flex: 1; white-space: nowrap; }
+.widget-action { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--muted); background: none; border-color: transparent; opacity: 0; transition: opacity .12s; }
+.widget-action svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.widget-action[aria-pressed="true"] { color: var(--accent); opacity: 1; }
+.widget:focus-within .widget-action, .widget.failed .widget-action { opacity: 1; }
+@media (hover: hover) { .widget:hover .widget-action { opacity: 1; } .widget-action:hover { color: var(--text); border-color: var(--line); background: var(--panel); } }
+@media (hover: none) { .widget-action { opacity: 1; } }
+.widget-source { max-height: 420px; margin: 0; padding: 10px 12px; overflow: auto; white-space: pre-wrap; }
+.widget.pending .widget-frame, .widget.pending .widget-action { display: none; }
+.widget.pending .widget-bar { padding: 10px 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.widget.pending .widget-status { animation: work-pulse 1.6s ease-in-out infinite; }
+.widget.failed .widget-status { color: var(--danger); }
 /* A wide table or equation scrolls sideways (on a phone, mostly) instead of shrinking or being cut off. In a table,
    short cells stay on one line; only cells of running text (.prose, see rich) wrap, and not narrower than reads well. */
 .table-scroll { max-width: 100%; overflow-x: auto; margin-block: 8px; overscroll-behavior-x: contain; }

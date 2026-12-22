@@ -484,4 +484,22 @@
   card.querySelector('.artifact-preview').click();
   if (!card.querySelector('.artifact-frame iframe') || card.querySelector('.artifact-source')) throw Error('Preview switch failed');
   card.querySelector('.artifact-open').click();
+
+  // A widget from show_widget: drawn below the reply's text, with Texture's theme and its own copy of Chart.js.
+  let widgetResult;
+  addEventListener('message', event => { if (event.data?.smokeWidget) widgetResult = event.data.smokeWidget; });
+  const widgetCode = '<h2 class="sr-only">Test</h2><p id="w">widget</p><script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>' +
+    '<script>parent.postMessage({ smokeWidget: (typeof Chart) + \' \' + getComputedStyle(document.documentElement).getPropertyValue(\'--text-primary\').trim() }, \'*\')</script>';
+  const widgetReply = { role: 'assistant', stopReason: 'toolUse', content: [{ type: 'text', text: 'A widget:' }, { type: 'toolCall', id: 'smoke-widget', name: 'show_widget', arguments: { title: 'smoke_test_widget', widget_code: widgetCode } }] };
+  $$onEventForSmoke({ type: 'message_start', message: widgetReply });
+  $$onEventForSmoke({ type: 'message_end', message: widgetReply });
+  $$onEventForSmoke({ type: 'tool_execution_start', toolCallId: 'smoke-widget', toolName: 'show_widget', args: widgetReply.content[1].arguments });
+  const widget = document.querySelector('.message.widget');
+  if (!widget || widget.querySelector('.widget-name').textContent !== 'Smoke test widget' || !widget.previousElementSibling?.textContent.includes('A widget:')) {
+    throw Error('Widget card missing or misplaced: ' + document.querySelector('#transcript').innerHTML.slice(-2000));
+  }
+  if (document.querySelector('.work-step')) throw Error('show_widget showed as a work step');
+  await until(() => widgetResult, 'Widget did not run its scripts');
+  const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+  if (widgetResult !== 'function ' + textColor) throw Error('Widget did not get Chart.js and the theme: ' + widgetResult + ' (text ' + textColor + ')');
 })()

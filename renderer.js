@@ -23,6 +23,7 @@ function applyTheme(id, { save = false } = {}) {
   document.documentElement.dataset.theme = theme.id;
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.side);
   window.pi?.setTheme?.(theme.side, theme.id);
+  retintWidgets();
   if (save) {
     activeTheme = theme.id;
     try { localStorage.setItem('theme', theme.id); } catch {}
@@ -160,6 +161,22 @@ const markupExtensions = [{
 // and this pass removes what could load outside content or replace the policy.
 function sanitizePage(source) {
   const page = new DOMParser().parseFromString(source, 'text/html');
+  // Chart.js, D3 and topojson from a CDN come from Texture's own copies instead, put in by the backend (bundleWidget).
+  for (const script of page.querySelectorAll('script[src]')) {
+    const lib = bundledLibrary(script.getAttribute('src'));
+    if (!lib) continue;
+    const local = page.createElement('script');
+    local.dataset.textureLib = lib;
+    script.replaceWith(local);
+  }
+  // So do the map files a page fetches; a small stand-in for fetch answers with them.
+  const maps = [...new Set([...source.matchAll(new RegExp(atlasPattern, 'g'))].map(m => m[1] + '/' + m[2]))].filter(key => bundledMaps.has(key));
+  if (maps.length) {
+    const shim = page.createElement('script');
+    shim.textContent = atlasFetch;
+    const data = maps.map(key => { const script = page.createElement('script'); script.dataset.textureData = key; return script; });
+    page.head.prepend(...data, shim);
+  }
   for (const element of page.querySelectorAll('base, link, meta[http-equiv], object, embed, applet, frame, frameset, iframe, script[src]')) {
     element.remove();
   }
@@ -208,6 +225,24 @@ addEventListener('touchmove', e => {
 }, { passive: false });
 addEventListener('touchend', () => { if (s) send('end'); s = null; });
 addEventListener('touchcancel', () => { if (s) send('cancel'); s = null; });}`;
+// The libraries Texture carries for pages and widgets (see bundleWidget in backend.cjs), by the CDN address a page
+// would load them from: jsDelivr, cdnjs or unpkg, any version.
+const cdnHosts = /^https:\/\/(?:cdn\.jsdelivr\.net|cdnjs\.cloudflare\.com|unpkg\.com)\//i;
+function bundledLibrary(src) {
+  if (!cdnHosts.test(src ?? '')) return null;
+  const path = src.replace(cdnHosts, '');
+  if (/(?:^|\/)topojson(?:-client)?[@/]/i.test(path)) return 'topojson-client';
+  if (/(?:^|\/)chart\.?js[@/]/i.test(path)) return 'chart.js';
+  if (/(?:^|\/)d3[@/](?:[\d.]+\/)?(?:dist\/)?d3(?:\.min)?\.js$|(?:^|\/)d3@[\d.^~]*$|(?:^|\/)d3$/i.test(path)) return 'd3';
+  return null;
+}
+const atlasPattern = String.raw`(us-atlas|world-atlas)@[\w.^~-]*\/([\w-]+\.json)`;
+const bundledMaps = new Set(['us-atlas/states-10m.json', 'us-atlas/counties-10m.json', 'us-atlas/nation-10m.json', 'us-atlas/states-albers-10m.json',
+  'us-atlas/counties-albers-10m.json', 'us-atlas/nation-albers-10m.json', 'world-atlas/countries-110m.json', 'world-atlas/countries-50m.json',
+  'world-atlas/land-110m.json', 'world-atlas/land-50m.json']);
+const atlasFetch = `{const real = self.fetch?.bind(self); self.fetch = (input, init) => {
+const m = new RegExp(${JSON.stringify(atlasPattern)}).exec(String(input?.url ?? input)), data = m && self.textureData?.[m[1] + '/' + m[2]];
+return data ? Promise.resolve(new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })) : real(input, init); };}`;
 const pageURL = name => window.pi.pageURL ? pi.pageURL(name) : 'texture-artifact://preview/' + encodeURIComponent(name);
 
 function artifactCard(embed) {
@@ -245,6 +280,168 @@ function artifactCard(embed) {
   window.pi.artifact(sanitizePage(source), name).then(() => { iframe.src = pageURL(name); }).catch(showError);
 }
 
+// Widgets: what Pi draws with show_widget (Texture's visualizer extension, pi/visualize.mjs). The fragment from the
+// call goes into a page with Texture's theme as CSS variables, ready-made styles and a small bridge back to the chat,
+// then through sanitizePage like any HTML render.
+const rampHues = { purple: '#8b6fd6', teal: '#2fa89a', coral: '#e07a5f', pink: '#d46a9e', gray: '#8a8a85', blue: '#3b82c4', green: '#4caf6a', amber: '#d4a03a', red: '#d9534f' };
+// The theme as the widget sees it, from the colors Texture is showing now.
+function widgetTheme() {
+  const css = getComputedStyle(document.documentElement), v = name => css.getPropertyValue(name).trim();
+  const mode = /light/.test(css.colorScheme) ? 'light' : 'dark';
+  const mix = (color, percent, base = 'transparent') => 'color-mix(in srgb, ' + color + ' ' + percent + '%, ' + base + ')';
+  const status = (name, color) => '--text-' + name + ':' + color + ';--bg-' + name + ':' + mix(color, 16) + ';--border-' + name + ':' + mix(color, 55) + ';';
+  return { mode, css: ':root{color-scheme:' + mode + ';--surface-0:' + v('--bg') + ';--surface-1:' + mix(v('--panel'), 50, v('--bg')) + ';--surface-2:' + v('--panel') +
+    ';--bg-neutral:' + v('--line') + ';--text-primary:' + v('--text') + ';--text-secondary:' + v('--muted') + ';--text-muted:' + mix(v('--muted'), 70, v('--bg')) +
+    ';--border:' + v('--line') + ';--border-strong:' + v('--focus-line') + ';--border-stronger:' + v('--muted') + ';' +
+    status('accent', v('--accent')) + status('danger', v('--danger')) + status('success', v('--success')) + status('warning', v('--warn')) + '}' };
+}
+const widgetBase = (() => {
+  const ramps = Object.keys(rampHues).map(name => '.c-' + name).join(',');
+  const shapes = 'rect,circle,ellipse,polygon,polyline';
+  return `:root{--font-sans:system-ui,-apple-system,'Segoe UI',sans-serif;--font-voice:Georgia,'Iowan Old Style',serif;--font-mono:ui-monospace,monospace;
+--radius:8px;--pad-sm:8px;--pad-md:12px;--pad-lg:16px;--pad-xl:24px;--gap-xs:4px;--gap-sm:8px;--gap-md:12px;--gap-lg:16px;--gap-xl:24px}
+*,*::before,*::after{box-sizing:border-box}
+html,body{background:transparent}
+body{margin:0;font:14px/1.5 var(--font-sans);color:var(--text-primary);overflow-wrap:break-word}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+button,input,select,textarea{font:inherit;font-size:13px;color:var(--text-primary)}
+button{padding:6px 12px;background:var(--surface-2);border:0.5px solid var(--border-strong);border-radius:var(--radius);cursor:pointer}
+button:hover{background:var(--bg-neutral)}button:active{transform:scale(.98)}
+button:disabled{opacity:.5;cursor:default}
+input:not([type=range]):not([type=checkbox]):not([type=radio]),select,textarea{padding:6px 10px;background:var(--surface-1);border:0.5px solid var(--border-strong);border-radius:var(--radius)}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--border-accent);outline-offset:1px}
+input[type=range],input[type=checkbox],input[type=radio]{accent-color:var(--text-accent)}
+a{color:var(--text-accent)}
+.svg-widget>svg{display:block;width:100%;height:auto}
+svg{font-family:var(--font-sans)}
+.t,.ts,.th{fill:var(--text-primary);font-size:14px}.ts{fill:var(--text-secondary);font-size:12px}.th{font-weight:500}
+.box{fill:var(--surface-2);stroke:var(--border-strong);stroke-width:.5}
+.arr{stroke:var(--text-secondary);stroke-width:1;fill:none}
+.leader{stroke:var(--text-muted);stroke-width:.75;stroke-dasharray:3 3;fill:none}
+.node{cursor:pointer}.node:hover>:is(${shapes}){filter:brightness(1.12)}.node:focus{outline:none}.node:focus-visible>:is(${shapes}){stroke:var(--text-accent);stroke-width:1.5}
+${Object.entries(rampHues).map(([name, hue]) => '.c-' + name + '{--ramp:' + hue + '}').join('')}
+:is(${ramps})>:is(${shapes}),:is(${shapes}):is(${ramps}){fill:color-mix(in srgb,var(--ramp) 20%,var(--surface-0));stroke:color-mix(in srgb,var(--ramp) 75%,var(--text-primary))}
+:is(${ramps})>text,text:is(${ramps}){fill:color-mix(in srgb,var(--ramp) 35%,var(--text-primary))}
+:is(${ramps})>text.ts,text.ts:is(${ramps}){fill:color-mix(in srgb,var(--ramp) 45%,var(--text-secondary))}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}`;
+})();
+// sendPrompt, openLink and the theme following Texture's; also makes clickable SVG nodes reachable from the keyboard.
+const widgetBridge = `{const post = m => parent.postMessage({ textureWidget: m }, '*');
+self.sendPrompt = text => post({ prompt: String(text ?? '') });
+self.openLink = url => post({ link: String(url ?? '') });
+addEventListener('click', e => { const a = e.target.closest?.('a[data-texture-href]'); if (a) { e.preventDefault(); openLink(a.dataset.textureHref); } });
+addEventListener('message', e => { const t = e.source === parent && e.data?.textureTheme; if (!t) return;
+  document.getElementById('texture-theme').textContent = t.css; document.documentElement.dataset.mode = t.mode; dispatchEvent(new Event('texturetheme')); });
+addEventListener('DOMContentLoaded', () => { for (const g of document.querySelectorAll('.node[onclick]')) { if (g.hasAttribute('tabindex')) continue;
+  g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button');
+  g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); } }); } });}`;
+const widgetArrow = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 9 5 1 9" fill="none" stroke="var(--text-secondary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs></svg>';
+function widgetPage(code) {
+  const theme = widgetTheme();
+  const svg = /^\s*<svg[\s>]/i.test(code);
+  const page = new DOMParser().parseFromString('<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>', 'text/html');
+  page.documentElement.dataset.mode = theme.mode;
+  page.head.insertAdjacentHTML('beforeend', '<style id="texture-theme"></style><style></style><script></script>');
+  const [themeStyle, base, bridge] = page.head.querySelectorAll('style, script');
+  themeStyle.textContent = theme.css; base.textContent = widgetBase; bridge.textContent = widgetBridge;
+  page.body.innerHTML = (svg ? '<div class="svg-widget">' + code + '</div>' : code) + widgetArrow;
+  // innerHTML leaves scripts inert; copies of them run when the page loads.
+  for (const old of page.body.querySelectorAll('script')) {
+    const script = page.createElement('script');
+    for (const attribute of old.attributes) script.setAttribute(attribute.name, attribute.value);
+    script.textContent = old.textContent;
+    old.replaceWith(script);
+  }
+  // Web links open through Texture (sanitizePage drops their href).
+  for (const a of page.querySelectorAll('a[href]')) {
+    if (/^https?:\/\//i.test(a.getAttribute('href').trim())) a.dataset.textureHref = a.getAttribute('href').trim();
+  }
+  return sanitizePage('<!doctype html>' + page.documentElement.outerHTML);
+}
+// q4_revenue_by_product_line -> "Q4 revenue by product line"
+const widgetName = title => { const words = String(title || 'widget').replace(/[_-]+/g, ' ').trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
+const widgetIcons = {
+  code: '<svg viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5"/></svg>',
+  open: '<svg viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+};
+// The card a widget sits in: while Pi writes it, a line saying so; then the widget, with its name and actions below.
+function widgetShell(chat, id) {
+  chat.widgets ??= new Map();
+  const known = chat.widgets.get(id);
+  if (known) return known;
+  if (chat === active) { follow(); $('welcome').hidden = true; }
+  const article = document.createElement('article');
+  article.className = 'message widget pending';
+  article.innerHTML = '<div class="widget-frame"><iframe sandbox="allow-scripts"></iframe></div><div class="widget-bar"><span class="widget-name"></span><span class="widget-status"></span>' +
+    '<button type="button" class="widget-code widget-action" title="Show the code" aria-label="Show the code" aria-pressed="false">' + widgetIcons.code + '</button>' +
+    '<button type="button" class="widget-open widget-action" title="Open in a window" aria-label="Open in a window">' + widgetIcons.open + '</button></div>';
+  chat.el.append(article);
+  const card = { el: article, frame: article.querySelector('.widget-frame'), iframe: article.querySelector('iframe'), name: article.querySelector('.widget-name'), status: article.querySelector('.widget-status'), id };
+  chat.widgets.set(id, card);
+  return card;
+}
+// Pi is still writing the call: show its name and how much it has written.
+function widgetProgress(chat, block) {
+  if (!block?.id) return;
+  const card = widgetShell(chat, block.id);
+  const code = typeof block.arguments?.widget_code === 'string' ? block.arguments.widget_code : '';
+  card.name.textContent = widgetName(block.arguments?.title || 'widget');
+  card.status.textContent = 'Drawing' + (code.length ? ' · ' + (code.length < 1024 ? code.length + ' B' : (code.length / 1024).toFixed(1) + ' KB') : '…');
+  if (chat === active) follow();
+}
+function widgetCard(chat, call) {
+  const card = widgetShell(chat, call.id);
+  const code = typeof call.arguments?.widget_code === 'string' ? call.arguments.widget_code : '';
+  const title = widgetName(call.arguments?.title);
+  card.el.classList.remove('pending');
+  card.name.textContent = title;
+  card.status.textContent = '';
+  card.iframe.title = title;
+  if (!code.trim()) { card.el.classList.add('failed'); card.status.textContent = 'Empty'; return; }
+  const source = widgetPage(code), name = crypto.randomUUID() + '.html';
+  const key = pageKey(code);
+  card.iframe.dataset.key = key;
+  if (pageHeights[key]) card.frame.style.height = pageHeights[key] + 'px';
+  const codeButton = card.el.querySelector('.widget-code');
+  codeButton.onclick = () => {
+    const showing = codeButton.getAttribute('aria-pressed') === 'true';
+    if (showing) card.el.querySelector('.widget-source').replaceWith(card.frame);
+    else card.frame.replaceWith(Object.assign(document.createElement('pre'), { className: 'widget-source', textContent: code }));
+    codeButton.setAttribute('aria-pressed', String(!showing));
+  };
+  card.el.querySelector('.widget-open').onclick = () => window.pi.openArtifact(name, title).catch(showError);
+  window.pi.artifact(source, name).then(() => { card.iframe.src = pageURL(name); }).catch(showError);
+}
+// The tool reported a problem with the widget (an empty one, say).
+function widgetFailed(chat, id, result) {
+  const card = chat.widgets?.get(id);
+  if (!card) return;
+  card.el.classList.remove('pending');
+  card.el.classList.add('failed');
+  card.status.textContent = oneLine(textOf(result?.content), 120) || 'Failed';
+}
+// Widgets follow the theme as it changes.
+function retintWidgets() {
+  const theme = widgetTheme();
+  for (const iframe of document.querySelectorAll('.widget iframe')) iframe.contentWindow?.postMessage({ textureTheme: theme }, '*');
+}
+// A widget's sendPrompt puts its text in the message box (you send it), and openLink opens web links; both only
+// right after a click or key press in the widget, so a widget can't act on its own.
+addEventListener('message', event => {
+  const ask = event.data?.textureWidget;
+  if (!ask || typeof ask !== 'object') return;
+  if (![...document.querySelectorAll('.widget iframe')].some(f => f.contentWindow === event.source)) return;
+  if (navigator.userActivation && !navigator.userActivation.isActive) return;
+  if (typeof ask.prompt === 'string' && ask.prompt.trim()) {
+    prompt.value = ask.prompt.slice(0, 20_000);
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+    prompt.focus();
+    prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+  } else if (typeof ask.link === 'string' && /^https?:\/\//i.test(ask.link.trim())) {
+    pi.openExternal(ask.link.trim()).catch(err => error(err.message ?? String(err)));
+  }
+});
+
 // Each page's last height, remembered by a hash of its HTML (the latest 300 pages).
 const pageHeights = (() => { try { return JSON.parse(localStorage.getItem('pageHeights')) ?? {}; } catch { return {}; } })();
 function pageKey(source) {
@@ -267,9 +464,11 @@ function rememberHeight(key, height) {
 addEventListener('message', event => {
   const height = Number(event.data?.textureHeight);
   if (!Number.isFinite(height)) return;
-  const iframe = [...document.querySelectorAll('.artifact iframe')].find(f => f.contentWindow === event.source);
+  const iframe = [...document.querySelectorAll('.artifact iframe, .widget iframe')].find(f => f.contentWindow === event.source);
   if (!iframe) return;
-  const frame = iframe.parentElement, fitted = Math.min(Math.max(height, 60), 720);
+  // A widget grows to its full height (it never scrolls inside); a webpage render stops at 720px.
+  const widget = !!iframe.closest('.widget');
+  const frame = iframe.parentElement, fitted = Math.min(Math.max(height, widget ? 24 : 60), widget ? 4000 : 720);
   if (!iframe.dataset.sized) frame.classList.add('instant');
   frame.style.height = fitted + 'px';
   if (!iframe.dataset.sized) { iframe.dataset.sized = 'true'; requestAnimationFrame(() => requestAnimationFrame(() => frame.classList.remove('instant'))); }
@@ -989,6 +1188,7 @@ function describeStep(name, args = {}) {
     case 'grep': return { icon: 'search', verb: 'Searched for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
     case 'find': return { icon: 'search', verb: 'Looked for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
     case 'ls': return { icon: 'list', verb: 'Listed', what: shortPath(args.path) || '.' };
+    case 'visualize_read_me': return { icon: 'read', verb: 'Read the widget guide', what: '', extra: Array.isArray(args.modules) && args.modules.length ? ' · ' + args.modules.join(', ') : '' };
     default: {
       const first = Object.values(args).find(v => typeof v === 'string');
       return { icon: 'tool', verb: name, what: first ? oneLine(first, 60) : '' };
@@ -996,7 +1196,7 @@ function describeStep(name, args = {}) {
   }
 }
 // What's running now, for the live line: "Running npm test", "Reading renderer.js".
-const doing = { read: 'Reading', bash: 'Running', edit: 'Editing', write: 'Writing', grep: 'Searching for', find: 'Looking for', ls: 'Listing' };
+const doing = { visualize_read_me: 'Reading the widget guide', read: 'Reading', bash: 'Running', edit: 'Editing', write: 'Writing', grep: 'Searching for', find: 'Looking for', ls: 'Listing' };
 
 function workBlock(chat) {
   if (chat.work) return chat.work;
@@ -1180,6 +1380,7 @@ function clear(chat = active) {
   if (chat === active) $('welcome').hidden = false;
   chat.partial = null;
   chat.tools.clear();
+  chat.widgets?.clear();
 }
 
 function showError(error) { item('Pi notice', 'notice failed').textContent = error.message ?? String(error); }
@@ -4237,6 +4438,16 @@ function onEvent(event) {
       break;
     case 'message_update': {
       const delta = event.assistantMessageEvent;
+      // A widget being written shows as a card saying so (the call's arguments arrive as Pi parses them).
+      if (delta.type === 'toolcall_start' || delta.type === 'toolcall_delta') {
+        const block = delta.partial?.content?.[delta.contentIndex];
+        if (block?.name !== 'show_widget') break;
+        dropWaiting(chat);
+        const partial = chat.partial ??= { blocks: [], node: null };
+        partial.widgetAt ??= 0;
+        if (Date.now() - partial.widgetAt > 250 || delta.type === 'toolcall_start') { partial.widgetAt = Date.now(); widgetProgress(chat, block); }
+        break;
+      }
       if (delta.type !== 'text_delta' && delta.type !== 'text_end') break;
       const partial = chat.partial ??= { blocks: [], node: null };
       if (!partial.node) { dropWaiting(chat); partial.node = item('Pi', 'assistant', chat); }
@@ -4251,7 +4462,18 @@ function onEvent(event) {
       const text = textOf(event.message.content);
       if (chat === active) follow();
       // Text on the way to tool calls is a note among the steps; a reply without them is the answer.
-      const onTheWay = Array.isArray(event.message.content) && event.message.content.some(b => b.type === 'toolCall');
+      // A reply whose only calls are show_widget is an answer: its text shows, then its widgets.
+      const calls = Array.isArray(event.message.content) ? event.message.content.filter(b => b.type === 'toolCall') : [];
+      const widgets = calls.filter(call => call.name === 'show_widget');
+      const onTheWay = calls.length > widgets.length;
+      // Widgets of a reply that was stopped or failed part-way are not drawn (their code may be cut off).
+      const drawWidgets = () => {
+        const complete = event.message.stopReason === 'toolUse';
+        for (const call of widgets) {
+          if (complete) { endWork(chat, event.at); widgetCard(chat, call); }
+          else { chat.widgets?.get(call.id)?.el.remove(); chat.widgets?.delete(call.id); }
+        }
+      };
       clearTimeout(chat.partial?.timer);
       // Its cost counts towards the block it belongs to: the one its tool calls go into, or the one it ends.
       addCost(onTheWay ? workBlock(chat) : chat.work, event.message);
@@ -4259,6 +4481,7 @@ function onEvent(event) {
         if (text.trim()) { if (chat.partial?.node) rich(chat.partial.node, text); workNote(chat, chat.partial?.node, text, event.at); }
         else chat.partial?.node?.parentElement.remove();
         chat.partial = null;
+        drawWidgets();
         if (event.message.errorMessage && event.message.stopReason !== 'aborted') error(event.message.errorMessage, chat);
         break;
       }
@@ -4273,16 +4496,26 @@ function onEvent(event) {
         linkify(node);
         messageActions(node.parentElement, text, 'Start a new chat that continues after this reply');
       }
+      // The answer's text goes above its widgets, even when a widget's card appeared first while it was written.
+      if (node && widgets.length) {
+        let after = node.parentElement;
+        for (const call of widgets) { const card = chat.widgets?.get(call.id); if (card) { after.after(card.el); after = card.el; } }
+      }
       chat.partial = null;
+      drawWidgets();
       if (event.message.errorMessage && event.message.stopReason !== 'aborted') error(event.message.errorMessage, chat);
       break;
     }
     case 'tool_execution_start':
       if (event.parentToolCallId) break; // a tool's own nested calls
+      if (event.toolName === 'show_widget') break; // drawn from the reply (see message_end), not a step
       workStep(chat, { name: event.toolName, args: event.args, id: event.toolCallId, at: event.at });
       break;
     case 'tool_execution_update': workUpdate(chat, event.toolCallId, event.partialResult); break;
-    case 'tool_execution_end': workStepEnd(chat, event.toolCallId, event.result, event.isError, event.at); break;
+    case 'tool_execution_end':
+      if (event.isError && chat.widgets?.has(event.toolCallId)) { widgetFailed(chat, event.toolCallId, event.result); break; }
+      workStepEnd(chat, event.toolCallId, event.result, event.isError, event.at);
+      break;
     case 'extension_error': error(event.error, chat); break;
     case 'extension_ui_request':
       if (['select', 'confirm', 'input', 'editor'].includes(event.method)) {

@@ -15,6 +15,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 ## Features
 
 - **Chats that render.** Markdown, math, code, scrollable tables and live HTML previews. Click an image to view it full size and zoom in.
+- **Widgets.** Pi can draw diagrams, charts, maps and small interactive tools right in the chat (its `show_widget` tool, which Texture adds). They follow your theme, run offline with Texture's own copies of Chart.js and D3, and a button in one can suggest your next message.
 - **Tidy work.** Tool calls fold into one line. While Pi works, it shows a live status and the output's last lines; when done, the steps, time and cost.
 - **A ping when it's done.** A notification on the desktop, a buzz on the phone.
 - **Search** across every chat, on this computer and on your servers.

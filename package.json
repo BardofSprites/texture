@@ -22,9 +22,14 @@
     "dist": "electron-builder --linux deb"
   },
   "dependencies": {
+    "chart.js": "4.6.3",
+    "d3": "7.9.2",
     "dompurify": "3.5.1",
     "katex": "0.19.1",
     "marked": "18.4.1",
+    "topojson-client": "3.1.0",
+    "us-atlas": "3.0.1",
+    "world-atlas": "2.0.2",
     "ws": "8.23.2"
   },
   "devDependencies": {
@@ -39,7 +44,8 @@
     "appId": "io.github.rigik93.texture",
     "productName": "Texture",
     "asarUnpack": [
-      "packages.mjs"
+      "packages.mjs",
+      "pi/visualize.mjs"
     ],
     "files": [
       "main.cjs",
@@ -49,6 +55,7 @@
       "devices.cjs",
       "pisetup.cjs",
       "packages.mjs",
+      "pi/visualize.mjs",
       "preload.cjs",
       "renderer.js",
       "index.html",

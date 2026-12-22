@@ -26,6 +26,7 @@ const writingCommands = new Set(['set_model', 'set_thinking_level', 'compact', '
 const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.\]/g;
 const sessionText = content => (typeof content === 'string' ? content
   : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ')).replace(imageNote, '');
+const visualizer = join(__dirname, 'pi', 'visualize.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 
 // options:
@@ -95,7 +96,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   // so normally a single Pi runs; one that is still working keeps its own while the next chat gets a new one.
   function startChat(client, chatId) {
     if (typeof chatId !== 'string' || !chatIdPattern.test(chatId) || chats.has(chatId) || !client.workspace) throw Error('Invalid chat');
-    const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : [])];
+    // Texture's own extension (the show_widget visualizer) loads even with --no-extensions; Pi reads it outside the asar.
+    const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : []), '--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer];
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
     const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
@@ -369,6 +371,31 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return parsed;
   }
 
+  // A page loads Chart.js, D3, topojson and map files from Texture's copies: the renderer leaves a marker where each
+  // goes (see bundledLibrary in renderer.js), and this puts the file in. Only these files, read from node_modules.
+  const widgetFiles = { 'chart.js': 'chart.js/dist/chart.umd.min.js', d3: 'd3/dist/d3.min.js', 'topojson-client': 'topojson-client/dist/topojson-client.min.js' };
+  const widgetMaps = new Set(['us-atlas/states-10m.json', 'us-atlas/counties-10m.json', 'us-atlas/nation-10m.json', 'us-atlas/states-albers-10m.json',
+    'us-atlas/counties-albers-10m.json', 'us-atlas/nation-albers-10m.json', 'world-atlas/countries-110m.json', 'world-atlas/countries-50m.json',
+    'world-atlas/land-110m.json', 'world-atlas/land-50m.json']);
+  const widgetCache = new Map();
+  const widgetFile = path => {
+    if (!widgetCache.has(path)) widgetCache.set(path, readFile(join(__dirname, 'node_modules', path), 'utf8').catch(error => { widgetCache.delete(path); throw error; }));
+    return widgetCache.get(path);
+  };
+  async function bundleWidget(source) {
+    const found = [...source.matchAll(/<script data-texture-(lib|data)="([\w./-]+)"><\/script>/g)];
+    if (!found.length) return source;
+    const parts = await Promise.all(found.map(async ([, kind, key]) => {
+      try {
+        if (kind === 'lib' && Object.hasOwn(widgetFiles, key)) return '<script>' + (await widgetFile(widgetFiles[key])).replaceAll('</script', '<\\/script') + '</script>';
+        if (kind === 'data' && widgetMaps.has(key)) return '<script>(self.textureData ??= {})[' + JSON.stringify(key) + '] = ' + (await widgetFile(key)).trim().replaceAll('</', '<\\/') + ';</script>';
+      } catch {}
+      return '';
+    }));
+    let i = 0;
+    return source.replace(/<script data-texture-(lib|data)="([\w./-]+)"><\/script>/g, () => parts[i++]);
+  }
+
   function artifactPath(name) {
     if (typeof name !== 'string' || !/^[0-9a-f-]{36}\.html$/.test(name)) throw Error('Invalid artifact');
     return join(artifacts, name);
@@ -400,7 +427,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (typeof source !== 'string' || source.length > 3_000_000) throw Error('Invalid artifact');
         const path = artifactPath(name);
         await mkdir(artifacts, { recursive: true, mode: 0o700 });
-        await writeFile(path, source, { mode: 0o600 });
+        await writeFile(path, await bundleWidget(source), { mode: 0o600 });
         return name;
       },
       openChat: chatId => startChat(client, chatId),
