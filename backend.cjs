@@ -224,16 +224,24 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
 
   // Packages: what Pi has installed, with each extension, skill and prompt switchable, and the npm catalog of
   // pi-package packages (what pi.dev/packages lists). Pi's own CLI and package manager make every change.
-  // The pi on PATH is a launcher (managed install), a symlink into its package (npm), or a script inside it.
+  // The pi on PATH is a launcher (managed install), a symlink into its package (npm), a script inside it,
+  // or a wrapper script (e.g. Nix) that execs node with the package path.
   async function piPackageDir() {
+    const isPiPackage = dir => readFile(join(dir, 'package.json'), 'utf8')
+      .then(text => JSON.parse(text).name === '@earendil-works/pi-coding-agent', () => false);
     for (const dir of (process.env.PATH ?? '').split(process.platform === 'win32' ? ';' : ':').filter(Boolean)) {
       const bin = await realpath(join(dir, 'pi')).catch(() => null);
       if (!bin) continue;
       const version = (await readFile(join(bin, '..', '..', 'install', 'current-version'), 'utf8').catch(() => '')).trim();
       if (/^[\w.+-]+$/.test(version)) return join(bin, '..', '..', 'install', 'releases', version, 'node_modules', '@earendil-works', 'pi-coding-agent');
       for (let up = resolve(bin, '..'); up !== resolve(up, '..'); up = resolve(up, '..')) {
-        const name = await readFile(join(up, 'package.json'), 'utf8').then(text => JSON.parse(text).name, () => null);
-        if (name === '@earendil-works/pi-coding-agent') return up;
+        if (await isPiPackage(up)) return up;
+      }
+      const info = await stat(bin).catch(() => null);
+      if (info?.size && info.size < 64 * 1024) {
+        const script = await readFile(bin, 'utf8').catch(() => '');
+        const match = script.startsWith('#!') && script.match(/(\/[^\s'"]+\/@earendil-works\/pi-coding-agent)(?=\/|\s|['"]|$)/);
+        if (match && await isPiPackage(match[1])) return match[1];
       }
     }
     throw Error('Could not find Pi. Check that pi is on PATH.');
