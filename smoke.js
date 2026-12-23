@@ -227,6 +227,11 @@
     if (JSON.parse(localStorage.getItem('thinkingByModel') || '{}')[thinkingKey(active.model)] !== wanted) throw Error('The thinking level was not remembered for the model');
     document.querySelector('#model-name').click();
     await until(() => !document.querySelector('#picker').hidden && document.querySelector('#picker-list li[aria-checked="true"]'), 'Model menu did not open with the current model marked');
+    // A model's provider shows as its logo where there is one, still named for screen readers; Sign in comes last.
+    const modelRow = document.querySelector('#picker-list li[aria-checked="true"]');
+    if (providerMarkFor(active.model.provider) ? modelRow.querySelector('.picker-mark .sr-only')?.textContent !== active.model.provider : !modelRow.querySelector('.picker-note'))
+      throw Error('Model menu shows the provider wrongly: ' + modelRow.innerHTML);
+    if (document.querySelector('#picker-list li:last-child')?.textContent !== 'Sign in to a provider…') throw Error('Model menu has no Sign in entry');
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     if (!document.querySelector('#picker').hidden) throw Error('Escape did not close the model menu');
   }
@@ -477,20 +482,26 @@
   await until(() => document.querySelector('#login-dialog').open && smokeRow(), 'Login dialog did not list providers: ' + document.querySelector('#login-list').textContent);
   // Each provider has its logo, or its initial where there is none.
   if (smokeRow().querySelector('.provider-icon.initial')?.textContent !== 'S' || !providerMarkFor('anthropic') || providerMarkFor('smoke-ai')) throw Error('Provider icons are wrong');
+  // Picking it shows two cards, Subscription and API key, and starts nothing. The subscription card opens the browser
+  // (stubbed here), with the paste box open below and a switch above to the API key.
   smokeRow().click();
-  if (loginFlow().querySelectorAll('.login-method').length !== 2) throw Error('Login did not offer both ways to sign in: ' + loginFlow().textContent);
-  loginFlow().querySelectorAll('.login-method')[0].click();
-  await until(() => loginFlow().querySelector('.login-card .primary')?.textContent === 'Open sign-in page' && loginFlow().querySelector('.login-form input'), 'Subscription sign-in did not show its link and code field: ' + loginFlow().textContent);
+  const loginTabs = () => [...loginFlow().querySelectorAll('.login-tabs [role=tab]')];
+  const loginCards = () => [...loginFlow().querySelectorAll('.login-choice strong')].map(c => c.textContent).join();
+  if (loginCards() !== 'Subscription,API key' || loginTabs().length || login.running || !document.querySelector('#login-title').textContent.includes('Smoke AI')) throw Error('Login did not offer the two ways to sign in: ' + loginFlow().textContent);
+  loginFlow().querySelector('.login-choice').click();
+  await until(() => loginTabs().map(t => t.textContent + ':' + t.getAttribute('aria-selected')).join() === 'Subscription:true,API key:false' && loginFlow().textContent.includes('Waiting for the browser…') && loginFlow().querySelector('.login-paste .login-form input'), 'Subscription sign-in did not wait for the browser: ' + loginFlow().textContent);
   document.querySelector('#login-back').click();
-  if (document.querySelector('#login-pick').hidden || loginFlow().childElementCount) throw Error('Back did not cancel the sign-in');
+  if (document.querySelector('#login-pick').hidden || loginFlow().childElementCount || document.querySelector('#login-title').textContent !== 'Sign in to a provider') throw Error('Back did not cancel the sign-in');
   smokeRow().click();
-  loginFlow().querySelectorAll('.login-method')[1].click();
-  await until(() => loginFlow().querySelector('.login-form input[type=password]'), 'API key sign-in did not ask for the key: ' + loginFlow().textContent);
+  if (loginCards() !== 'Subscription,API key') throw Error('The cards did not come back');
+  loginFlow().querySelectorAll('.login-choice')[1].click();
+  await until(() => loginTabs()[1]?.getAttribute('aria-selected') === 'true' && loginFlow().querySelector('.login-form input[type=password]') && !loginFlow().querySelector('.login-paste'), 'API key sign-in did not ask for the key: ' + loginFlow().textContent);
   loginFlow().querySelector('.login-form input').value = 'smoke-key';
   loginFlow().querySelector('.login-form').requestSubmit();
-  await until(() => loginFlow().querySelector('.login-done')?.textContent.includes('Saved the API key for Smoke AI'), 'API key sign-in did not finish: ' + loginFlow().textContent);
-  document.querySelector('#login-dialog').close();
+  // Done: the window closes and the chat says so.
+  await until(() => !document.querySelector('#login-dialog').open && [...document.querySelectorAll('.login-notice')].pop()?.textContent.includes('Signed in to Smoke AI'), 'API key sign-in did not finish: ' + loginFlow().textContent);
   if ((await pi.loginProviders()).providers[0].signedIn !== 'api_key') throw Error('The backend did not record the sign-in');
+  [...document.querySelectorAll('.login-notice')].pop().remove();
   // Settings › Sign-ins lists it, with Replace key and Sign out.
   openSettings('signins');
   await until(() => document.querySelector('#signins-list .signin-row')?.textContent.includes('Smoke AI'), 'Settings did not list the sign-in: ' + document.querySelector('#signins-list').textContent);

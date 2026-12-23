@@ -1614,7 +1614,14 @@ function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
         }
         const label = document.createElement('span'); label.textContent = item.label;
         li.append(label);
-        if (item.note) { const note = document.createElement('span'); note.className = 'picker-note'; note.textContent = item.note; li.append(note); }
+        // A model's provider shows as its logo where there is one (provider-icons.js), named for screen readers and on hover.
+        const mark = item.provider && typeof providerMarkFor === 'function' && providerMarkFor(item.provider);
+        if (mark) {
+          const note = document.createElement('span'); note.className = 'picker-note picker-mark'; note.title = item.note;
+          note.innerHTML = '<svg viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true">' + mark + '</svg>'; // fixed paths
+          note.append(Object.assign(document.createElement('span'), { className: 'sr-only', textContent: item.note }));
+          li.append(note);
+        } else if (item.note) { const note = document.createElement('span'); note.className = 'picker-note'; note.textContent = item.note; li.append(note); }
         if (item.action) li.classList.add('picker-action');
         if (star && !item.action) {
           const button = document.createElement('button');
@@ -1724,7 +1731,7 @@ $('model-name').onclick = async () => {
     const { models } = await rpc('get_available_models', undefined, chat);
     const starred = starredModels();
     const choice = await pickFrom($('model-name'), models.map(m => ({
-      label: m.name ?? m.id, note: m.provider, model: m, starred: starred.has(m.provider + '/' + m.id),
+      label: m.name ?? m.id, note: m.provider, provider: m.provider, model: m, starred: starred.has(m.provider + '/' + m.id),
       current: chat.model?.provider === m.provider && chat.model?.id === m.id,
     })).concat({ label: 'Sign in to a provider…', action: 'login' }), { filter: models.length > 8, star: item => starModel(item.model, item.starred) });
     if (choice?.action === 'login') return void openLogin('login');
@@ -4354,11 +4361,11 @@ function providerIcon(p) {
   else icon.textContent = (p.name || p.id).replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase();
   return icon;
 }
-const methodLabel = type => type === 'oauth' ? 'subscription' : 'API key';
-async function openLogin(mode = 'login', query = '', device = active?.device ?? 'local') {
+const loginTitle = () => login.mode === 'login' ? 'Sign in to a provider' : 'Sign out of a provider';
+// type: which way to sign in when a provider has both (Settings' Replace key asks for the API key).
+async function openLogin(mode = 'login', query = '', device = active?.device ?? 'local', type = null) {
   login.mode = mode;
   login.device = device;
-  $('login-title').textContent = mode === 'login' ? 'Sign in to a provider' : 'Sign out of a provider';
   $('login-device').textContent = pkgServers().length || login.device !== 'local' ? 'on ' + (login.device === 'local' ? 'this computer' : deviceOf(login.device).name) : '';
   $('login-filter').value = '';
   showLoginList();
@@ -4367,14 +4374,16 @@ async function openLogin(mode = 'login', query = '', device = active?.device ?? 
   try { login.providers = (await loginCall('loginProviders')).providers ?? []; }
   catch (err) { return $('login-list').replaceChildren(loginEl('p', { className: 'login-empty failed', textContent: cleanError(err) })); }
   const exact = query && login.providers.find(p => p.id === query.toLowerCase());
-  if (exact && mode === 'login') return pickProvider(exact);
+  if (exact && mode === 'login') return pickProvider(exact, type);
   $('login-filter').value = query;
   renderLoginList();
   if (!touchScreen.matches) $('login-filter').focus();
 }
 function showLoginList() {
   login.running = false; login.provider = null;
+  $('login-title').textContent = loginTitle();
   $('login-pick').hidden = false; $('login-flow').hidden = true; $('login-back').hidden = true;
+  loginDialog.classList.remove('in-flow');
   $('login-flow').replaceChildren();
 }
 function renderLoginList() {
@@ -4399,46 +4408,71 @@ $('login-filter').oninput = renderLoginList;
 $('login-filter').addEventListener('keydown', event => {
   if (event.key === 'Enter') { event.preventDefault(); $('login-list').querySelector('.login-provider')?.click(); }
 });
-// A provider with both ways to sign in asks which first.
-function pickProvider(p) {
-  if (!(p.oauth && p.apiKey)) return startLogin(p, p.oauth ? 'oauth' : 'api_key');
-  showLoginFlow(p);
-  const choice = (type, title, detail) => loginEl('button', { type: 'button', className: 'login-method', onclick: () => startLogin(p, type) },
-    loginEl('strong', { textContent: title }), loginEl('span', { textContent: detail }));
-  $('login-flow').append(loginEl('div', { className: 'login-methods' },
-    choice('oauth', p.oauth, 'Sign in with your account in the browser'),
-    choice('api_key', p.apiKey, 'Paste a key from the provider’s console')));
-  $('login-flow').querySelector('.login-method').focus();
+// Picking a provider shows how to sign in to it: a card for the subscription (in the browser) and one for an API key.
+// Nothing starts until one is picked; then a switch above goes to the other. With only an API key, it's asked for at
+// once, as nothing leaves Texture before Save. type (Settings' Sign in again or Replace key) goes straight there.
+const choiceIcons = {
+  oauth: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
+  api_key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>',
+};
+function pickProvider(p, type) {
+  if (type && p[type === 'oauth' ? 'oauth' : 'apiKey']) return startLogin(p, type);
+  if (!p.oauth) return startLogin(p, 'api_key');
+  cancelLogin();
+  showLoginFlow(p, null);
+  login.type = null;
+  const card = (t, title, line) => loginEl('button', { type: 'button', className: 'login-choice', title: t === 'oauth' ? p.oauth : p.apiKey, onclick: () => startLogin(p, t) },
+    loginEl('span', { className: 'login-choice-icon', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true">' + choiceIcons[t] + '</svg>' }),
+    loginEl('span', { className: 'login-choice-text' }, loginEl('strong', { textContent: title }), loginEl('span', { textContent: line })));
+  const cards = loginEl('div', { className: 'login-choices' }, card('oauth', 'Subscription', 'Sign in with browser'), p.apiKey ? card('api_key', 'API key', 'Paste a key') : null);
+  loginBody().append(cards);
+  if (!touchScreen.matches) cards.querySelector('button').focus();
 }
-function showLoginFlow(p) {
+// One screen per provider: its name up top, the Subscription / API key switch once one is picked (when it has both),
+// then Pi's steps.
+function showLoginFlow(p, type) {
   login.provider = p;
+  $('login-title').replaceChildren(providerIcon(p), loginEl('span', { textContent: p.name }));
   $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
-  $('login-flow').replaceChildren(loginEl('h3', { className: 'login-provider-name' }, providerIcon(p), p.name));
+  loginDialog.classList.add('in-flow');
+  const tabs = type && p.oauth && p.apiKey ? loginEl('div', { className: 'login-tabs', role: 'tablist' }, ...[['oauth', 'Subscription', p.oauth], ['api_key', 'API key', p.apiKey]].map(([t, label, detail]) => {
+    const tab = loginButton(label, () => { if (t !== login.type) startLogin(p, t); });
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(t === type));
+    tab.title = detail;
+    return tab;
+  })) : null;
+  $('login-flow').replaceChildren(...[tabs, loginEl('div', { className: 'login-body' })].filter(Boolean));
 }
+const loginBody = () => $('login-flow').querySelector('.login-body');
 async function startLogin(p, type) {
-  showLoginFlow(p);
-  $('login-flow').append(loginEl('p', { className: 'login-progress', textContent: 'Starting…' }));
-  login.running = true; login.cancelled = false; login.type = type; login.attempt = crypto.randomUUID();
-  try { await loginCall('login', p.id, type, login.attempt); }
-  catch (err) { login.running = false; loginFailed(cleanError(err)); }
+  cancelLogin();
+  showLoginFlow(p, type);
+  loginProgress('Starting…');
+  const attempt = crypto.randomUUID();
+  Object.assign(login, { running: true, cancelled: false, type, attempt, headless: false, url: null });
+  try { await loginCall('login', p.id, type, attempt); }
+  catch (err) { if (login.attempt === attempt) { login.running = false; loginFailed(cleanError(err)); } }
+  if (!touchScreen.matches) $('login-flow').querySelector('[aria-selected="true"]')?.focus();
 }
 function cancelLogin() {
   if (!login.running) return;
   login.running = false; login.cancelled = true;
   loginCall('loginCancel').catch(() => {});
 }
+// The spinner line: updated in place where a step put it, else last.
 function loginProgress(text) {
-  const flow = $('login-flow');
-  let line = flow.querySelector('.login-progress');
-  if (!line) line = loginEl('p', { className: 'login-progress' });
+  const body = loginBody();
+  if (!body) return;
+  let line = body.querySelector('.login-progress');
+  if (!line) body.append(line = loginEl('p', { className: 'login-progress' }));
   line.textContent = text;
-  flow.append(line); // stays last
 }
-function loginCard(...children) {
-  const card = loginEl('div', { className: 'login-card' }, ...children);
-  const line = $('login-flow').querySelector('.login-progress');
-  line ? line.before(card) : $('login-flow').append(card);
-  return card;
+function loginStep(...children) {
+  const step = loginEl('div', { className: 'login-step' }, ...children);
+  const line = loginBody().querySelector(':scope > .login-progress');
+  line ? line.before(step) : loginBody().append(step);
+  return step;
 }
 async function copyFor(button, text, label) {
   try { await pi.copyText(text); button.textContent = 'Copied'; }
@@ -4446,82 +4480,114 @@ async function copyFor(button, text, label) {
   setTimeout(() => { button.textContent = label; }, 1500);
 }
 const openURL = url => /^https?:\/\//i.test(url) && pi.openExternal(url).catch(err => loginProgress(cleanError(err)));
+const linkButton = (text, onclick) => loginButton(text, onclick, 'login-link');
+// Pi's own questions with an obvious answer are answered here: its default way to sign in, or the one for signing in
+// from another device when Pi runs elsewhere. Anything else is asked.
+const forAnotherDevice = o => /headless|device code|another device|copy code/i.test(o.label + ' ' + (o.description ?? ''));
+function autoOption(options = []) {
+  const remote = options.find(forAnotherDevice);
+  const usual = options.find(o => /\(default\)|recommended/i.test(o.label));
+  return loginRemote() ? remote ?? usual : usual;
+}
 function loginEvent(record) {
   if (!login.running || !loginDialog.open || record.attempt !== login.attempt || (record.device ?? 'local') !== login.device) return;
-  const flow = $('login-flow');
-  flow.querySelector('.login-progress')?.remove();
+  const body = loginBody();
   if (record.event) {
     const e = record.event;
     if (e.type === 'auth_url') {
-      const copy = loginButton('Copy link', () => copyFor(copy, e.url, 'Copy link'));
-      loginCard(loginEl('p', { textContent: e.instructions || 'Sign in with your browser.' }),
-        loginEl('div', { className: 'login-actions' }, loginButton('Open sign-in page', () => openURL(e.url), 'primary'), copy),
-        loginRemote() ? loginEl('p', { className: 'login-hint', textContent: 'Pi runs on ' + (login.device === 'local' ? 'the server' : deviceOf(login.device).name) + ', so the page may end on a localhost address that doesn’t load. Copy that address from the browser and paste it below.' }) : null);
-      if (!touchScreen.matches) flow.querySelector('.login-card:last-of-type .primary')?.focus();
+      // The desktop app opens the browser itself; a browser tab can only open one from a click.
+      const auto = !pi.remote;
+      login.url = e.url;
+      if (auto) openURL(e.url);
+      body.querySelector(':scope > .login-progress')?.remove();
+      const copy = linkButton('Copy link', () => copyFor(copy, e.url, 'Copy link'));
+      loginStep(auto ? loginEl('p', { className: 'login-progress', textContent: 'Waiting for the browser…' }) : loginButton('Open sign-in page', () => openURL(e.url), 'primary'),
+        loginEl('div', { className: 'login-links' }, auto ? linkButton('Open again', () => openURL(e.url)) : null, copy)).dataset.browser = '';
+      if (!auto && !touchScreen.matches) body.querySelector('.primary')?.focus();
     } else if (e.type === 'device_code') {
-      const copy = loginButton('Copy code', () => copyFor(copy, e.userCode, 'Copy code'));
-      loginCard(loginEl('p', { textContent: 'Enter this code on the sign-in page:' }),
+      body.querySelector(':scope > .login-progress')?.remove();
+      let host = 'the sign-in page';
+      try { host = new URL(e.verificationUri).hostname.replace(/^www\./, ''); } catch {}
+      loginStep(loginEl('p', { className: 'login-muted', textContent: 'Enter on ' + host }),
         loginEl('p', { className: 'login-code', textContent: e.userCode }),
-        loginEl('div', { className: 'login-actions' },
-          loginButton('Copy code and open page', async () => { await pi.copyText(e.userCode).catch(() => {}); openURL(e.verificationUri); }, 'primary'), copy),
-        loginEl('p', { className: 'login-hint', textContent: e.verificationUri }));
-      loginProgress('Waiting for you to sign in…');
+        loginButton('Copy and open ' + host, async () => { await pi.copyText(e.userCode).catch(() => {}); openURL(e.verificationUri); }, 'primary'),
+        loginEl('p', { className: 'login-progress', textContent: 'Waiting for the browser…' })).classList.add('centered');
     } else if (e.type === 'info') {
-      loginCard(loginEl('p', { textContent: e.message }),
-        e.links?.length ? loginEl('div', { className: 'login-actions' }, ...e.links.map(l => loginButton(l.label || l.url, () => openURL(l.url)))) : null);
+      loginStep(loginEl('p', { className: 'login-muted', textContent: e.message }),
+        e.links?.length ? loginEl('div', { className: 'login-links' }, ...e.links.map(l => linkButton(l.label || l.url, () => openURL(l.url)))) : null);
     } else loginProgress(e.message);
   } else if (record.prompt) loginPrompt(record.prompt);
-  else if (record.closed) flow.querySelector('.login-card[data-prompt="' + CSS.escape(record.closed) + '"]')?.remove();
+  else if (record.closed) body.querySelector('[data-prompt="' + CSS.escape(record.closed) + '"]')?.remove();
   else if (record.done) {
     login.running = false;
     argCache.clear(); // model lists change
     const name = login.provider.name;
-    flow.replaceChildren(loginEl('div', { className: 'login-done' },
-      loginEl('span', { className: 'login-mark', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }),
-      loginEl('h3', { textContent: (record.done.type === 'api_key' ? 'Saved the API key for ' : 'Signed in to ') + name }),
-      loginEl('p', { className: 'muted', textContent: 'New chats can use its models. Chats already open keep what they started with.' }),
-      loginEl('div', { className: 'login-actions' }, loginButton('New chat', () => { loginDialog.close(); if (settingsDialog.open) settingsDialog.close(); $('new').click(); }, 'primary'), loginButton('Done', () => loginDialog.close()))));
-    $('login-back').hidden = true;
-    flow.querySelector('.primary').focus();
+    loginDialog.close();
     loginCall('loginProviders').then(r => { login.providers = r.providers ?? login.providers; }).catch(() => {});
     if (settingsDialog.open && settingsTab === 'signins') renderSignins();
+    else if (active) {
+      const line = item('Texture', 'notice');
+      line.classList.add('login-notice');
+      line.append(loginEl('span', { className: 'login-ok', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }),
+        'Signed in to ' + name, ' ',
+        linkButton('New chat', () => $('new').click()));
+    }
   } else if (record.error) {
     login.running = false;
     if (login.cancelled || /cancel|abort/i.test(record.error)) return;
     loginFailed(record.error);
   }
 }
+// Errors stay on the provider's screen, with Try again; Back is up top.
 function loginFailed(message) {
-  const flow = $('login-flow');
-  flow.querySelector('.login-progress')?.remove();
-  for (const form of flow.querySelectorAll('.login-card[data-prompt]')) form.remove();
+  const body = loginBody();
+  if (!body) return;
   const p = login.provider, type = login.type;
-  loginCard(loginEl('p', { className: 'login-error', textContent: message.length > 600 ? message.slice(0, 600) + '…' : message }),
-    loginEl('div', { className: 'login-actions' }, loginButton('Try again', () => startLogin(p, type), 'primary'), loginButton('Back', showLoginList)));
+  body.replaceChildren(loginEl('p', { className: 'login-error', role: 'alert', textContent: (message.length > 600 ? message.slice(0, 600) + '…' : message) }),
+    loginEl('div', { className: 'login-actions' }, loginButton('Try again', () => startLogin(p, type), 'primary')));
+  if (!touchScreen.matches) body.querySelector('.primary').focus();
 }
 // What Pi asks for: a choice, an API key (hidden as you type), or a code or address pasted from the browser.
 function loginPrompt(prompt) {
-  const answer = value => {
-    card.remove();
-    loginProgress(value === null ? 'Cancelling…' : 'Checking…');
+  const body = loginBody();
+  const answer = (value, quiet) => {
+    if (!quiet) { el.remove(); loginProgress(value === null ? 'Cancelling…' : 'Checking…'); }
     loginCall('loginAnswer', prompt.id, value).catch(err => loginFailed(cleanError(err)));
   };
-  let card;
+  let el;
   if (prompt.type === 'select') {
-    card = loginCard(loginEl('p', { textContent: prompt.message }),
+    const pick = autoOption(prompt.options);
+    if (pick) { login.headless = forAnotherDevice(pick); return answer(pick.id, true); }
+    body.querySelector(':scope > .login-progress')?.remove();
+    el = loginStep(loginEl('p', { className: 'login-muted', textContent: prompt.message }),
       loginEl('div', { className: 'login-options' }, ...(prompt.options ?? []).map(o => loginEl('button', { type: 'button', className: 'login-method', onclick: () => answer(o.id) },
         loginEl('strong', { textContent: o.label }), o.description ? loginEl('span', { textContent: o.description }) : null))));
-    card.querySelector('button')?.focus();
+    el.querySelector('button')?.focus();
+    el.dataset.prompt = prompt.id;
+    return;
+  }
+  const input = loginEl('input', { type: prompt.type === 'secret' ? 'password' : 'text', placeholder: prompt.placeholder ?? '', autocomplete: 'off', spellcheck: false });
+  input.setAttribute('aria-label', prompt.message);
+  const form = loginEl('form', { className: 'login-form', onsubmit: event => { event.preventDefault(); input.value.trim() ? answer(input.value.trim()) : input.focus(); } },
+    input, loginEl('button', { className: 'primary', textContent: prompt.type === 'secret' ? 'Save' : 'Continue' }));
+  if (prompt.type === 'manual_code' && body.querySelector('[data-browser]')) {
+    // The browser usually hands the sign-in back by itself; pasting is for a browser on another device, or when Pi runs
+    // on a server, where it is the way. Either way the box stays open.
+    input.id = 'login-paste-input';
+    input.removeAttribute('aria-label');
+    el = loginEl('div', { className: 'login-paste' }, loginEl('label', { htmlFor: input.id, textContent: 'Paste the code' }), form);
+    body.append(el);
+    if ((loginRemote() || login.headless) && !touchScreen.matches) input.focus();
   } else {
-    const input = loginEl('input', { type: prompt.type === 'secret' ? 'password' : 'text', placeholder: prompt.placeholder ?? '', autocomplete: 'off', spellcheck: false, required: true });
-    input.setAttribute('aria-label', prompt.message);
-    const form = loginEl('form', { className: 'login-form', onsubmit: event => { event.preventDefault(); if (input.value.trim()) answer(input.value.trim()); } },
-      input, loginEl('button', { className: 'primary', textContent: prompt.type === 'secret' ? 'Save' : 'Continue' }));
-    card = loginCard(loginEl('label', { className: 'login-label', textContent: prompt.message }), form);
+    body.querySelector(':scope > .login-progress')?.remove();
+    // Named above the field when no switch says what it is (a provider with only an API key), and always for a
+    // question in plain text.
+    const name = prompt.type === 'text' ? prompt.message : !$('login-flow').querySelector('.login-tabs') && prompt.type === 'secret' ? 'API key' : '';
+    if (name) { input.id = 'login-input'; input.removeAttribute('aria-label'); }
+    el = loginStep(name ? loginEl('label', { className: 'login-field-label', htmlFor: 'login-input', textContent: name }) : null, form);
     if (!touchScreen.matches || prompt.type === 'secret') input.focus();
   }
-  card.dataset.prompt = prompt.id;
-  if (prompt.type === 'manual_code') loginProgress('Waiting for the browser…');
+  el.dataset.prompt = prompt.id;
 }
 // Signing out asks first; Pi forgets the credential on that device. Returns whether it did.
 async function logoutProvider(p, device) {
@@ -4566,7 +4632,7 @@ async function renderSignins() {
   list.replaceChildren(...signed.map(p => loginEl('div', { className: 'signin-row' },
     providerIcon(p), loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
       loginEl('span', { className: 'login-provider-meta', textContent: p.signedIn === 'oauth' ? 'Subscription' + (p.oauth ? ' · ' + p.oauth : '') : 'API key' })),
-    p.oauth || p.apiKey ? loginButton(p.signedIn === 'oauth' ? 'Sign in again' : 'Replace key', () => openLogin('login', p.id, device)) : null,
+    p.oauth || p.apiKey ? loginButton(p.signedIn === 'oauth' ? 'Sign in again' : 'Replace key', () => openLogin('login', p.id, device, p.signedIn)) : null,
     loginButton('Sign out', async () => { if (await logoutProvider(p, device)) renderSignins(); }, 'danger'))));
   if (!signed.length) list.append(loginEl('p', { className: 'login-empty', textContent: 'Not signed in to any provider on ' + signinsPlace(device) + ' yet.' }));
 }

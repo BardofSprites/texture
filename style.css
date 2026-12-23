@@ -696,6 +696,8 @@ body.keyboard-up .footer-line { order: -1; margin: 0 0 8px; }
 .picker ul { list-style: none; margin: 0; padding: 0; overflow: auto; }
 .picker li { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border-radius: 7px; font-size: 13px; cursor: pointer; }
 .picker li .picker-note { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.picker li .picker-mark { display: grid; place-items: center; width: 18px; height: 18px; }
+.picker li .picker-mark svg { width: 15px; height: 15px; fill: currentColor; }
 .picker li.selected { background: var(--line); }
 .picker li.picker-action { margin-top: 4px; color: var(--accent); box-shadow: 0 -5px 0 -4px var(--line); }
 /* The current choice: the usual highlight, its name in the accent colour. */
@@ -1233,8 +1235,12 @@ dialog .actions { display: flex; gap: 8px; }
 #settings-nav.active { color: var(--accent); background: color-mix(in srgb, var(--text) 8%, transparent); }
 
 /* /login and /logout: sign in to a model provider. A list of providers, then the steps of the one picked. */
-.login-dialog { width: min(520px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 48px)); padding: 0; overflow: hidden; }
+/* Its top edge stays put and it grows downward, so the Subscription / API key switch doesn't move as screens change
+   height. The provider list sits high, as it is tall; a provider's screens are short, so they sit lower, nearer the
+   middle where the mouse is. On phones it fills the screen instead (below). */
+.login-dialog { --login-top: min(14vh, 120px); width: min(520px, calc(100vw - 32px)); margin: var(--login-top) auto auto; max-height: min(680px, calc(100dvh - var(--login-top) - 24px)); padding: 0; overflow: hidden; }
 .login-dialog[open] { display: flex; flex-direction: column; }
+.login-dialog.in-flow { --login-top: max(min(14vh, 120px), calc(50dvh - 180px)); }
 .login-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
 .login-head h2 { font-size: 16px; }
 .login-device { margin-right: auto; font-size: 13px; color: var(--muted); }
@@ -1254,30 +1260,47 @@ dialog .actions { display: flex; gap: 8px; }
 .login-badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
 .login-empty { margin: 16px 10px; color: var(--muted); font-size: 13px; }
 .login-empty.failed, .login-error { color: var(--danger); overflow-wrap: anywhere; }
-.login-flow { display: flex; flex-direction: column; gap: 12px; padding: 0 20px 20px; overflow: auto; }
-.login-provider-name { margin: 0; font-size: 15px; font-weight: 600; }
-.login-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
-.login-card p { margin: 0; font-size: 14px; }
+.login-flow { display: flex; flex-direction: column; gap: 12px; padding: 4px 20px 24px; overflow: auto; }
+.login-field-label { font-size: 13px; color: var(--muted); }
 .login-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.login-hint { font-size: 12px !important; color: var(--muted); overflow-wrap: anywhere; }
+.login-options { display: flex; flex-direction: column; gap: 8px; }
+#login-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+#login-title .provider-icon { width: 28px; height: 28px; flex: none; }
+#login-title .provider-icon svg { width: 15px; height: 15px; }
+.login-tabs { display: flex; padding: 2px; gap: 2px; border-radius: 9px; background: var(--bg); border: 1px solid var(--line); }
+.login-tabs button { flex: 1; padding: 6px 10px; font-size: 13px; color: var(--muted); background: none; border-color: transparent; border-radius: 7px; }
+.login-tabs button[aria-selected="true"] { color: var(--text); background: var(--panel); border-color: var(--line); font-weight: 500; }
+.login-body { display: flex; flex-direction: column; gap: 14px; }
+.login-step { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.login-step.centered { align-items: center; text-align: center; }
+.login-step > .login-form { align-self: stretch; }
+.login-step p { margin: 0; }
+.login-muted { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.login-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.login-link { padding: 0; font-size: 13px; color: var(--accent); background: none; border: 0; }
+.login-paste { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px 12px; }
+.login-paste label { font-size: 13px; }
+.login-choices { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.login-choice { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 16px; text-align: left; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); }
+@media (hover: hover) { .login-choice:hover { border-color: var(--focus-line, var(--accent)); } }
+.login-choice-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--text) 8%, transparent); }
+.login-choice-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.login-choice-text { display: flex; flex-direction: column; gap: 2px; }
+.login-choice-text strong { font-size: 15px; font-weight: 600; }
+.login-choice-text span { font-size: 13px; color: var(--muted); }
+@media (hover: hover) { .login-link:hover { text-decoration: underline; } }
+.login-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.login-ok svg { width: 15px; height: 15px; display: block; fill: none; stroke: var(--success, #15803d); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 .login-code { font: 600 26px/1.2 ui-monospace, monospace; letter-spacing: .12em; user-select: all; }
-.login-methods, .login-options { display: flex; flex-direction: column; gap: 8px; }
 .login-method { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; text-align: left; border-radius: 10px; background: var(--bg); }
-.login-options .login-method { background: var(--panel); }
 .login-method strong { font-size: 14px; font-weight: 500; }
 .login-method span { font-size: 12px; color: var(--muted); }
 @media (hover: hover) { .login-method:hover { border-color: var(--focus-line, var(--accent)); } }
-.login-label { font-size: 14px; }
 .login-form { display: flex; gap: 8px; }
 .login-form input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
 .login-progress { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .login-progress::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: login-spin .8s linear infinite; }
 @keyframes login-spin { to { transform: rotate(360deg); } }
-.login-done { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 4px; text-align: center; }
-.login-done h3 { margin: 4px 0 0; font-size: 16px; }
-.login-done p { margin: 0 0 8px; font-size: 13px; }
-.login-mark { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
-.login-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 @media (max-width: 700px) { .login-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; } .login-provider { padding: 12px 10px; } }
 @media (prefers-reduced-motion: reduce) { .login-progress::before { animation: none; } }
 
@@ -1296,6 +1319,3 @@ dialog .actions { display: flex; gap: 8px; }
 .provider-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); font-size: 14px; font-weight: 600; line-height: 1; }
 .provider-icon svg { width: 17px; height: 17px; fill: currentColor; }
 .provider-icon.initial { color: var(--muted); }
-.login-provider-name { display: flex; align-items: center; gap: 10px; }
-.login-provider-name .provider-icon { width: 28px; height: 28px; }
-.login-provider-name .provider-icon svg { width: 15px; height: 15px; }
