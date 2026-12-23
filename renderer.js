@@ -1323,7 +1323,7 @@ function workStep(chat, { name, args, id, at }) {
   summary.append(label, stat);
   const pre = document.createElement('pre'); pre.className = 'step-detail';
   pre.textContent = name === 'bash' ? '$ ' + (args?.command ?? '') : name === 'edit' ? '' : JSON.stringify(args, null, 2) ?? '';
-  details.append(summary, pre);
+  details.append(summary, copyableCode(pre)); // a Copy button, as code in the chat has
   li.append(details);
   work.list.append(li);
   work.steps++;
@@ -1368,7 +1368,7 @@ function workStepEnd(chat, id, result, isError, at) {
   const output = textOf(result?.content);
   if (name === 'edit' && typeof result?.details?.diff === 'string' && !isError) {
     const { box, added, removed } = diffView(result.details.diff);
-    pre.replaceWith(box);
+    pre.parentElement.replaceWith(box); // the diff takes the place of the command's box, Copy and all
     stat.textContent = '+' + added + ' −' + removed;
   } else {
     if (output) pre.textContent += (pre.textContent ? '\n\n' : '') + output;
@@ -3214,7 +3214,7 @@ function openCatalog(query) {
   // A dialog focuses its first field (the search) on opening; on a touch screen that brings up the keyboard, so
   // there it starts on the close button instead.
   $('catalog-close').autofocus = touchScreen.matches;
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) { dialog.showModal(); loadOtherPackages(); }
   showCatalogGrid();
   if (query !== undefined && query !== catalogQuery) { $('catalog-query').value = query; searchCatalog(query); }
   else if (catalogQuery === undefined) searchCatalog('');
@@ -3267,6 +3267,26 @@ const catalogObserver = new IntersectionObserver(entries => {
   if (entries.some(entry => entry.isIntersecting) && catalogMore && !catalogLoading && !catalogFailed) loadCatalogPage();
 }, { root: $('catalog-list'), rootMargin: '0px 0px 800px 0px' });
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
+// The npm packages each of your other devices has, so one installed here still offers Install on the devices without
+// it (asked when the catalog or a package's page opens, and after an install). A device not asked yet counts as without.
+const otherPkgs = new Map(); // device id → Set of npm names
+const npmNames = list => new Set(list.packages.map(p => p.source.match(/^npm:(@?[^@]+)/)?.[1]).filter(Boolean));
+const pkgTargets = () => deviceList.filter(d => d.kind === 'local' || d.kind === 'server');
+const installedOn = (id, name) => id === pkgDevice ? !!isInstalled(name) : !!otherPkgs.get(id)?.has(name);
+// The online devices a package can still go on: those without it.
+const missingOn = name => pkgServers().length ? pkgTargets().filter(d => d.status === 'online' && !installedOn(d.id, name)).map(d => d.id) : [];
+let otherPkgsAsked = 0;
+async function loadOtherPackages() {
+  if (!pkgServers().length) return;
+  const asked = ++otherPkgsAsked;
+  await Promise.allSettled(pkgTargets().filter(d => d.status === 'online' && d.id !== pkgDevice).map(async d => {
+    const list = await pkgCallOn(d.id, 'packages');
+    if (asked === otherPkgsAsked) otherPkgs.set(d.id, npmNames(list));
+  }));
+  if (asked !== otherPkgsAsked) return;
+  renderCatalog();
+  if (pagePackage) renderPageActions(pagePackage, pagePackage.info ?? {});
+}
 // Installs on the device the tab shows, or (the catalog's Install menu) on others: each at the same time.
 const deviceLabel = id => id === 'local' ? 'this computer' : deviceOf(id).name;
 const listNames = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
@@ -3281,6 +3301,7 @@ async function installSource(source, label = source, targets = [pkgDevice]) {
     packageStatus((done.length ? 'Installed ' + label + (elsewhere ? ' on ' + listNames(done) : '') + '. Chats you start next load it.' : '')
       + failed.map(([name, err]) => ' Not on ' + name + ': ' + cleanError(err)).join('').trim(), failed.length > 0);
   });
+  if (elsewhere) loadOtherPackages();
 }
 function installFromCatalog(name, targets = [pkgDevice]) {
   const on = targets.length > 1 || targets[0] !== pkgDevice ? ' on ' + listNames(targets.map(deviceLabel)) : '';
@@ -3302,28 +3323,40 @@ function installButton(name, className, after = () => {}) {
   wrap.append(main, more);
   return wrap;
 }
+// A package the device shown has, missing on others: Install on… opens the same menu, for those.
+function installElsewhereButton(name, className, after = () => {}) {
+  const b = button('Install on…', className + ' install-more install-elsewhere', null);
+  b.title = 'Install on ' + listNames(missingOn(name).map(deviceLabel));
+  b.setAttribute('aria-haspopup', 'menu'); b.setAttribute('aria-expanded', 'false');
+  b.onclick = () => $('install-menu')?.anchor === b ? closeInstallMenu() : openInstallMenu(b, name, after);
+  return b;
+}
 function openInstallMenu(anchor, name, after) {
   closeInstallMenu();
   const menu = document.createElement('div'); menu.id = 'install-menu'; menu.className = 'device-menu install-menu';
   menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Install ' + name + ' on'); menu.anchor = anchor;
-  const option = (icon, text, targets, { status, disabled, title, current }) => {
+  const option = (icon, text, targets, { status, disabled, title, current, has }) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'device-option' + (current ? ' current' : ''); b.setAttribute('role', 'menuitem');
     b.innerHTML = icon;
     const label = document.createElement('span'); label.className = 'device-option-name'; label.textContent = text; b.append(label);
-    if (status) { const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = status; b.append(dot); }
+    if (has) { const tag = document.createElement('span'); tag.className = 'device-option-note'; tag.textContent = 'Installed'; b.append(tag); }
+    else if (status) { const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = status; b.append(dot); }
     b.disabled = !!disabled; b.title = title;
     b.onclick = () => { closeInstallMenu(); installFromCatalog(name, targets).then(after); };
     return b;
   };
-  const devices = deviceList.filter(d => d.kind === 'local' || d.kind === 'server');
-  const online = devices.filter(d => d.status === 'online').map(d => d.id);
+  const devices = pkgTargets(), missing = missingOn(name);
+  const some = devices.some(d => installedOn(d.id, name)); // then All devices is all the rest
   // The device the tab shows (where plain Install installs) is shaded, as the device menu shades the current one.
-  menu.append(...devices.map(d => option(deviceIcons[d.kind], d.name, [d.id], {
-    status: d.status, disabled: d.status !== 'online', current: d.id === pkgDevice,
-    title: d.status !== 'online' ? d.problem || d.name + ' is ' + statusText[d.status].toLowerCase()
-      : 'Install on ' + deviceLabel(d.id) + (d.id === pkgDevice ? ' (the packages shown, as Install does)' : '') })),
+  menu.append(...devices.map(d => {
+    const has = installedOn(d.id, name);
+    return option(deviceIcons[d.kind], d.name, [d.id], {
+      status: d.status, disabled: has || d.status !== 'online', current: d.id === pkgDevice, has,
+      title: has ? name + ' is installed on ' + deviceLabel(d.id) : d.status !== 'online' ? d.problem || d.name + ' is ' + statusText[d.status].toLowerCase()
+        : 'Install on ' + deviceLabel(d.id) + (d.id === pkgDevice ? ' (the packages shown, as Install does)' : '') });
+  }),
     Object.assign(document.createElement('hr'), { className: 'device-sep' }),
-    option(deviceIcons.all, 'All devices', online, { disabled: online.length < 2, title: 'Install on ' + listNames(online.map(deviceLabel)) }));
+    option(deviceIcons.all, some ? 'All the rest' : 'All devices', missing, { disabled: missing.length < 2, title: 'Install on ' + listNames(missing.map(deviceLabel)) }));
   (anchor.closest('dialog') ?? document.body).append(menu); // in the catalog window's top layer, when it is in one
   // Under the ▾, right-aligned with it, or above it when there is no room below.
   const at = anchor.getBoundingClientRect(), height = menu.offsetHeight, below = at.bottom + 6 + height <= innerHeight - 8;
@@ -3394,9 +3427,9 @@ function renderCatalog() {
     if (updatedAgo(pkg.date)) li.append(catalogLine('updated', updatedAgo(pkg.date)));
     const description = document.createElement('p'); description.className = 'catalog-description'; description.textContent = pkg.description;
     li.append(description);
-    if (!installedHere) {
+    if (!installedHere || missingOn(pkg.name).length) {
       const foot = document.createElement('div'); foot.className = 'catalog-card-foot';
-      foot.append(installButton(pkg.name, 'pkg-button install'));
+      foot.append(installedHere ? installElsewhereButton(pkg.name, 'pkg-button install') : installButton(pkg.name, 'pkg-button install'));
       li.append(foot);
     }
     return li;
@@ -3457,6 +3490,7 @@ async function openPackagePage(target) {
   $('package-description').textContent = target.catalog?.description ?? installed?.packages.find(p => p.source === target.source)?.description ?? '';
   packageStatus('');
   renderPageActions(target, {});
+  if (!target.inCatalog) loadOtherPackages(); // the catalog asked when it opened
   const readme = $('package-readme');
   readme.classList.add('empty'); readme.textContent = 'Loading the README…';
   $('package-back').focus();
@@ -3484,7 +3518,9 @@ function renderPageActions(target, info) {
     ?? (target.name && installed?.packages.find(p => p.source === 'npm:' + target.name || p.source.startsWith('npm:' + target.name + '@')));
   const name = target.name ?? (target.source && npmName(target.source));
   const actions = [];
+  target.info = info; // for loadOtherPackages to draw these again
   if (!pkg && name) actions.push(installButton(name, 'pkg-button primary', () => renderPageActions(target, info)));
+  else if (name && missingOn(name).length) actions.push(installElsewhereButton(name, 'pkg-button', () => renderPageActions(target, info)));
   if (name) actions.push(button('npm', 'pkg-button', () => pi.openExternal('https://www.npmjs.com/package/' + name).catch(err => packageStatus(err.message, true))));
   const site = webURL(info.homepage) ?? webURL(info.repository) ?? (target.source && webURL(target.source));
   if (site) actions.push(button(/github\.com|gitlab\.com|codeberg\.org/.test(site) ? 'Repository' : 'Homepage', 'pkg-button', () => pi.openExternal(site).catch(err => packageStatus(err.message, true))));

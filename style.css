@@ -568,6 +568,8 @@ summary { cursor: pointer; color: var(--muted); }
 .work-step.failed .step-icon, .work-step.failed .step-stat { color: var(--danger); opacity: 1; }
 .step-detail, .step-diff { max-height: 340px; overflow: auto; margin: 2px 0 8px 8px; padding: 8px 10px; font: 12px/1.5 ui-monospace, monospace; border-radius: 8px; background: var(--code-bg); }
 .step-detail { white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block.step-detail-box { margin: 2px 0 8px 8px; } /* its Copy button's box takes the pre's place and margin */
+.step-detail-box > .step-detail { margin: 0; }
 .step-diff { white-space: pre; }
 .step-diff .add { color: var(--diff-add); background: var(--diff-add-bg); }
 .step-diff .del { color: var(--diff-del); background: var(--diff-del-bg); }
@@ -914,6 +916,7 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .install-menu { z-index: 50; }
 .install-menu .device-option { width: 100%; }
 .install-menu .device-option.current { background: var(--panel); }
+.install-menu .device-option-note { flex: none; font-size: 11px; color: var(--muted); } /* in place of the status dot, on a device that has the package */
 /* The current device's icon in the accent colour, as the sidebar marks the open tab: the device menu and this one. */
 .device-row.current .device-option > svg, .install-menu .device-option.current > svg { color: var(--accent); } /* no row around them, as in the device menu: they fill it themselves */
 .catalog-more { grid-column: 1 / -1; min-height: 44px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }

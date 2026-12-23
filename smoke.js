@@ -257,6 +257,8 @@
   // Its tool call folds into one closed "Worked" block, which holds the step; no step is left running.
   const block = active.el.querySelector('.message.work');
   if (!block || block.querySelector('.work-block').open || block.classList.contains('live') || block.querySelector('.work-step.running')) throw Error('The tool call did not fold into a finished block: ' + block?.outerHTML);
+  // The step's command and output have a Copy button, as code in the chat has.
+  if (block.querySelector('.step-detail')?.parentElement.querySelector(':scope > .code-copy')?.getAttribute('aria-label') !== 'Copy code') throw Error('A step has no Copy button: ' + block.outerHTML);
   await until(() => document.querySelector('#history .active')?.textContent.includes('Fixture chat'), 'Opened chat is not highlighted in history');
   if (document.querySelector('#chat-title').textContent !== 'Fixture chat' || !document.title.startsWith('Fixture chat')) throw Error('Top bar does not name the chat: ' + document.querySelector('#chat-title').textContent);
   // Rename it from the top bar: Escape keeps the name, Enter saves the new one.
