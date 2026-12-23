@@ -431,7 +431,8 @@ body.side-resizing iframe { pointer-events: none; }
 .sidebar > .chat-search { margin-top: 8px; }
 .nav-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; border-radius: 8px; padding: 7px 10px; font-size: 15px; }
 @media (hover: hover) { .nav-item:hover:not(:disabled), .side-item:hover:not(:disabled) { background: var(--panel); } }
-.icon { width: 18px; text-align: center; color: var(--muted); transition: color .12s; }
+.icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 18px; color: var(--muted); transition: color .12s; }
+.icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .side-group { margin-top: 0; margin-right: -6px; flex: 1; min-height: 0; overflow: auto; }
 /* The chat list's scrollbar is thin and sits in the sidebar's edge padding, close to the rows. */
 .side-group::-webkit-scrollbar { width: 8px; }
