@@ -283,6 +283,7 @@ function artifactCard(embed) {
 // Widgets: what Pi draws with show_widget (Texture's visualizer extension, pi/visualize.mjs). The fragment from the
 // call goes into a page with Texture's theme as CSS variables, ready-made styles and a small bridge back to the chat,
 // then through sanitizePage like any HTML render.
+const widgetTallest = 4000; // px a widget's frame grows to; past it, the widget scrolls
 const rampHues = { purple: '#8b6fd6', teal: '#2fa89a', coral: '#e07a5f', pink: '#d46a9e', gray: '#8a8a85', blue: '#3b82c4', green: '#4caf6a', amber: '#d4a03a', red: '#d9534f' };
 // The theme as the widget sees it, from the colors Texture is showing now.
 function widgetTheme() {
@@ -302,6 +303,7 @@ const widgetBase = (() => {
 --radius:8px;--pad-sm:8px;--pad-md:12px;--pad-lg:16px;--pad-xl:24px;--gap-xs:4px;--gap-sm:8px;--gap-md:12px;--gap-lg:16px;--gap-xl:24px}
 *,*::before,*::after{box-sizing:border-box}
 html,body{background:transparent}
+html{overflow:hidden}
 body{margin:0;font:14px/1.5 var(--font-sans);color:var(--text-primary);overflow-wrap:break-word}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 button,input,select,textarea{font:inherit;font-size:13px;color:var(--text-primary)}
@@ -332,6 +334,9 @@ self.openLink = url => post({ link: String(url ?? '') });
 addEventListener('click', e => { const a = e.target.closest?.('a[data-texture-href]'); if (a) { e.preventDefault(); openLink(a.dataset.textureHref); } });
 addEventListener('message', e => { const t = e.source === parent && e.data?.textureTheme; if (!t) return;
   document.getElementById('texture-theme').textContent = t.css; document.documentElement.dataset.mode = t.mode; dispatchEvent(new Event('texturetheme')); });
+// The frame grows to fit, so a scrollbar only shows past the tallest it gets (a scrollbar shown while it catches up
+// would narrow the page and leave one behind).
+new ResizeObserver(() => { const root = document.documentElement; root.style.overflowY = root.scrollHeight > ${widgetTallest} ? 'auto' : ''; }).observe(document.documentElement);
 addEventListener('DOMContentLoaded', () => { for (const g of document.querySelectorAll('.node[onclick]')) { if (g.hasAttribute('tabindex')) continue;
   g.setAttribute('tabindex', '0'); g.setAttribute('role', 'button');
   g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.dispatchEvent(new MouseEvent('click', { bubbles: true })); } }); } });}`;
@@ -468,7 +473,7 @@ addEventListener('message', event => {
   if (!iframe) return;
   // A widget grows to its full height (it never scrolls inside); a webpage render stops at 720px.
   const widget = !!iframe.closest('.widget');
-  const frame = iframe.parentElement, fitted = Math.min(Math.max(height, widget ? 24 : 60), widget ? 4000 : 720);
+  const frame = iframe.parentElement, fitted = Math.min(Math.max(height, widget ? 24 : 60), widget ? widgetTallest : 720);
   if (!iframe.dataset.sized) frame.classList.add('instant');
   frame.style.height = fitted + 'px';
   if (!iframe.dataset.sized) { iframe.dataset.sized = 'true'; requestAnimationFrame(() => requestAnimationFrame(() => frame.classList.remove('instant'))); }
