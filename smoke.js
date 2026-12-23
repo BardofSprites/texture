@@ -475,6 +475,8 @@
   const smokeRow = () => [...document.querySelectorAll('#login-list .login-provider')].find(b => b.textContent.includes('Smoke AI'));
   await runBuiltin('login', '');
   await until(() => document.querySelector('#login-dialog').open && smokeRow(), 'Login dialog did not list providers: ' + document.querySelector('#login-list').textContent);
+  // Each provider has its logo, or its initial where there is none.
+  if (smokeRow().querySelector('.provider-icon.initial')?.textContent !== 'S' || !providerMarkFor('anthropic') || providerMarkFor('smoke-ai')) throw Error('Provider icons are wrong');
   smokeRow().click();
   if (loginFlow().querySelectorAll('.login-method').length !== 2) throw Error('Login did not offer both ways to sign in: ' + loginFlow().textContent);
   loginFlow().querySelectorAll('.login-method')[0].click();

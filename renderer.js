@@ -4345,6 +4345,15 @@ function loginEl(tag, props = {}, ...children) {
   return el;
 }
 const loginButton = (text, onclick, className = '') => loginEl('button', { type: 'button', className, textContent: text, onclick });
+// A provider's logo (provider-icons.js), or its initial where there is none.
+function providerIcon(p) {
+  const mark = typeof providerMarkFor === 'function' ? providerMarkFor(p.id) : null;
+  const icon = loginEl('span', { className: 'provider-icon' + (mark ? '' : ' initial') });
+  icon.setAttribute('aria-hidden', 'true');
+  if (mark) icon.innerHTML = '<svg viewBox="0 0 24 24" fill-rule="evenodd">' + mark + '</svg>'; // fixed paths from provider-icons.js
+  else icon.textContent = (p.name || p.id).replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase();
+  return icon;
+}
 const methodLabel = type => type === 'oauth' ? 'subscription' : 'API key';
 async function openLogin(mode = 'login', query = '', device = active?.device ?? 'local') {
   login.mode = mode;
@@ -4377,7 +4386,7 @@ function renderLoginList() {
   const rows = shown.map(p => {
     const methods = [p.oauth && 'Subscription', p.apiKey && 'API key'].filter(Boolean).join(' · ');
     const row = loginEl('button', { type: 'button', className: 'login-provider', onclick: () => login.mode === 'login' ? pickProvider(p) : signOut(p) },
-      loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
+      providerIcon(p), loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
         loginEl('span', { className: 'login-provider-meta', textContent: login.mode === 'login' ? methods : 'Signed in with ' + (p.signedIn === 'oauth' ? 'a subscription' : 'an API key') })),
       p.signedIn && login.mode === 'login' ? loginEl('span', { className: 'login-badge', textContent: 'Signed in' }) : null);
     row.setAttribute('role', 'listitem');
@@ -4404,7 +4413,7 @@ function pickProvider(p) {
 function showLoginFlow(p) {
   login.provider = p;
   $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
-  $('login-flow').replaceChildren(loginEl('h3', { className: 'login-provider-name', textContent: p.name }));
+  $('login-flow').replaceChildren(loginEl('h3', { className: 'login-provider-name' }, providerIcon(p), p.name));
 }
 async function startLogin(p, type) {
   showLoginFlow(p);
@@ -4555,7 +4564,7 @@ async function renderSignins() {
   if (load !== signinsLoad) return; // switched meanwhile
   const signed = providers.filter(p => p.signedIn).sort((a, b) => a.name.localeCompare(b.name));
   list.replaceChildren(...signed.map(p => loginEl('div', { className: 'signin-row' },
-    loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
+    providerIcon(p), loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
       loginEl('span', { className: 'login-provider-meta', textContent: p.signedIn === 'oauth' ? 'Subscription' + (p.oauth ? ' · ' + p.oauth : '') : 'API key' })),
     p.oauth || p.apiKey ? loginButton(p.signedIn === 'oauth' ? 'Sign in again' : 'Replace key', () => openLogin('login', p.id, device)) : null,
     loginButton('Sign out', async () => { if (await logoutProvider(p, device)) renderSignins(); }, 'danger'))));

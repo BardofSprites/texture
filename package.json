@@ -60,6 +60,7 @@
       "pi/visualize.mjs",
       "preload.cjs",
       "renderer.js",
+      "provider-icons.js",
       "index.html",
       "style.css",
       "icon.png",

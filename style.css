@@ -1291,3 +1291,11 @@ dialog .actions { display: flex; gap: 8px; }
 .signins-list .login-empty { margin: 4px 0; }
 .signins-foot { margin-top: 16px; }
 @media (max-width: 700px) { .signin-row { flex-wrap: wrap; } .signin-row .login-provider-text { flex-basis: 100%; } }
+
+/* Provider logos in the sign-in lists: the mark in the text colour on a soft tile, or the provider's initial. */
+.provider-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); font-size: 14px; font-weight: 600; line-height: 1; }
+.provider-icon svg { width: 17px; height: 17px; fill: currentColor; }
+.provider-icon.initial { color: var(--muted); }
+.login-provider-name { display: flex; align-items: center; gap: 10px; }
+.login-provider-name .provider-icon { width: 28px; height: 28px; }
+.login-provider-name .provider-icon svg { width: 15px; height: 15px; }
