@@ -218,6 +218,20 @@
       <div class="actions"><button type="button" id="device-remove" class="danger">Remove</button><span class="spacer"></span><button type="button" id="device-cancel">Cancel</button><button id="device-save" class="primary">Save</button></div>
     </form>
   </dialog>
+  <!-- /login and /logout: sign in to a model provider with Pi's own flows (browser, device code or API key). -->
+  <dialog id="login-dialog" class="login-dialog" aria-labelledby="login-title">
+    <div class="login-head">
+      <button type="button" id="login-back" class="login-icon" title="Back" aria-label="Back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <h2 id="login-title">Sign in to a provider</h2>
+      <span id="login-device" class="login-device"></span>
+      <button type="button" id="login-close" class="login-icon" title="Close (Esc)" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    </div>
+    <section id="login-pick" class="login-pick">
+      <input id="login-filter" type="search" placeholder="Search providers" aria-label="Search providers" autocomplete="off" spellcheck="false">
+      <div id="login-list" class="login-list" role="list"></div>
+    </section>
+    <section id="login-flow" class="login-flow" hidden aria-live="polite"></section>
+  </dialog>
   <dialog id="extension-dialog">
     <form method="dialog">
       <h2 id="dialog-title"></h2><p id="dialog-description"></p>

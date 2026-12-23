@@ -218,7 +218,9 @@ handle('removeDevice', async id => { await devicesReady; return devices.remove(i
 // What the window may ask a server for: the chat calls, and reading its chats for this folder.
 const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions',
   // The Packages tab, switched to a server: its own Pi packages.
-  'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages']);
+  'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages',
+  // Signing in to model providers on a server.
+  'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout']);
 handle('deviceCall', async (id, method, args) => {
   await devicesReady;
   if (!deviceMethods.has(method) || !Array.isArray(args)) throw Error('Unknown request');

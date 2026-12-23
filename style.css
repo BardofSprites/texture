@@ -697,6 +697,7 @@ body.keyboard-up .footer-line { order: -1; margin: 0 0 8px; }
 .picker li { display: flex; gap: 8px; align-items: center; padding: 6px 9px; border-radius: 7px; font-size: 13px; cursor: pointer; }
 .picker li .picker-note { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .picker li.selected { background: var(--line); }
+.picker li.picker-action { margin-top: 4px; color: var(--accent); box-shadow: 0 -5px 0 -4px var(--line); }
 /* The current choice: the usual highlight, its name in the accent colour. */
 .picker li[aria-checked="true"] { background: var(--line); color: var(--accent); }
 /* Stars in the model picker (pickFrom's star): starred models first. */
@@ -751,6 +752,17 @@ body.keyboard-up .footer-line { order: -1; margin: 0 0 8px; }
 pre, code { font-family: ui-monospace, monospace; font-size: .9em; background: var(--code-bg); border-radius: 6px; }
 pre { padding: 12px; overflow: auto; white-space: pre; }
 :not(pre) > code { padding: 2px 5px; }
+/* Code blocks: Copy sits in the top right corner, over the code, on hover (always on a touch screen). */
+.code-block { position: relative; margin: 1em 0; }
+.code-block > pre { margin: 0; }
+.artifact-source-box, .widget-source-box { margin: 0; }
+.code-copy { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; padding: 0; display: grid; place-items: center; color: var(--muted); background: var(--code-bg); box-shadow: 0 0 0 6px var(--code-bg); border-color: transparent; border-radius: 6px; opacity: 0; transition: opacity .12s; }
+.artifact-source-box .code-copy { right: 14px; }
+.code-copy svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.code-block:focus-within .code-copy { opacity: 1; }
+.code-copy[data-state="copied"] { color: var(--accent); opacity: 1; }
+@media (hover: hover) { .code-block:hover .code-copy { opacity: 1; } .code-copy:hover { color: var(--text); border-color: var(--line); } }
+@media (hover: none) { .code-copy { opacity: 1; } }
 pre > code { font-size: inherit; }
 blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-left: 14px; color: var(--muted); }
 .artifact { margin: 18px 0 8px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--panel); }
@@ -1219,3 +1231,52 @@ dialog .actions { display: flex; gap: 8px; }
 .theme-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .theme-card .theme-swatch { width: 30px; height: 18px; }
 #settings-nav.active { color: var(--accent); background: color-mix(in srgb, var(--text) 8%, transparent); }
+
+/* /login and /logout: sign in to a model provider. A list of providers, then the steps of the one picked. */
+.login-dialog { width: min(520px, calc(100vw - 32px)); max-height: min(680px, calc(100dvh - 48px)); padding: 0; overflow: hidden; }
+.login-dialog[open] { display: flex; flex-direction: column; }
+.login-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
+.login-head h2 { font-size: 16px; }
+.login-device { margin-right: auto; font-size: 13px; color: var(--muted); }
+.login-icon { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; color: var(--muted); background: none; border-color: transparent; }
+.login-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#login-back { margin-left: -8px; }
+@media (hover: hover) { .login-icon:hover { color: var(--text); background: var(--bg); } }
+.login-pick { display: flex; flex-direction: column; min-height: 0; padding: 0 12px 12px; }
+.login-pick input { margin: 0 8px 8px; width: auto; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.login-list { overflow: auto; min-height: 120px; }
+.login-provider { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 10px; text-align: left; background: none; border-color: transparent; border-radius: 9px; }
+@media (hover: hover) { .login-provider:hover { background: var(--bg); } }
+.login-provider:focus-visible { background: var(--bg); }
+.login-provider-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.login-provider-text strong { font-size: 14px; font-weight: 500; }
+.login-provider-meta { font-size: 12px; color: var(--muted); }
+.login-badge { font-size: 11px; padding: 2px 8px; border-radius: 99px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); white-space: nowrap; }
+.login-empty { margin: 16px 10px; color: var(--muted); font-size: 13px; }
+.login-empty.failed, .login-error { color: var(--danger); overflow-wrap: anywhere; }
+.login-flow { display: flex; flex-direction: column; gap: 12px; padding: 0 20px 20px; overflow: auto; }
+.login-provider-name { margin: 0; font-size: 15px; font-weight: 600; }
+.login-card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.login-card p { margin: 0; font-size: 14px; }
+.login-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.login-hint { font-size: 12px !important; color: var(--muted); overflow-wrap: anywhere; }
+.login-code { font: 600 26px/1.2 ui-monospace, monospace; letter-spacing: .12em; user-select: all; }
+.login-methods, .login-options { display: flex; flex-direction: column; gap: 8px; }
+.login-method { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 14px; text-align: left; border-radius: 10px; background: var(--bg); }
+.login-options .login-method { background: var(--panel); }
+.login-method strong { font-size: 14px; font-weight: 500; }
+.login-method span { font-size: 12px; color: var(--muted); }
+@media (hover: hover) { .login-method:hover { border-color: var(--focus-line, var(--accent)); } }
+.login-label { font-size: 14px; }
+.login-form { display: flex; gap: 8px; }
+.login-form input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); }
+.login-progress { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.login-progress::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: login-spin .8s linear infinite; }
+@keyframes login-spin { to { transform: rotate(360deg); } }
+.login-done { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 4px; text-align: center; }
+.login-done h3 { margin: 4px 0 0; font-size: 16px; }
+.login-done p { margin: 0 0 8px; font-size: 13px; }
+.login-mark { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.login-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 700px) { .login-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; } .login-provider { padding: 12px 10px; } }
+@media (prefers-reduced-motion: reduce) { .login-progress::before { animation: none; } }

@@ -463,6 +463,37 @@
       node.querySelector('[onclick], script, pre .katex')) {
     throw Error('Rich output not rendered safely: ' + JSON.stringify({ strong: !!node.querySelector('strong'), h2: !!node.querySelector('h2'), td: !!node.querySelector('td'), math: node.querySelectorAll('.katex').length, display: !!node.querySelector('.katex-display'), code: !!node.querySelector('pre code'), artifact: !!node.querySelector('html-render[data-source]'), unsafe: !!node.querySelector('[onclick], script, pre .katex'), html: node.innerHTML }));
   }
+  // Each code block has a Copy button that takes just its code.
+  const codeCopy = node.querySelector('.code-block .code-copy');
+  if (!codeCopy || codeCopy.getAttribute('aria-label') !== 'Copy code') throw Error('Code block has no Copy button: ' + node.innerHTML);
+  document.body.append(node);
+  codeCopy.click();
+  await until(async () => await $$smokeCopied() === 'let code = "$x$";' && codeCopy.dataset.state === 'copied', 'Copying a code block failed');
+  node.remove();
+  // /login: pick a provider, pick API key, enter it; /logout signs out again. (A pretend provider, kept in memory.)
+  const loginFlow = () => document.querySelector('#login-flow');
+  const smokeRow = () => [...document.querySelectorAll('#login-list .login-provider')].find(b => b.textContent.includes('Smoke AI'));
+  await runBuiltin('login', '');
+  await until(() => document.querySelector('#login-dialog').open && smokeRow(), 'Login dialog did not list providers: ' + document.querySelector('#login-list').textContent);
+  smokeRow().click();
+  if (loginFlow().querySelectorAll('.login-method').length !== 2) throw Error('Login did not offer both ways to sign in: ' + loginFlow().textContent);
+  loginFlow().querySelectorAll('.login-method')[0].click();
+  await until(() => loginFlow().querySelector('.login-card .primary')?.textContent === 'Open sign-in page' && loginFlow().querySelector('.login-form input'), 'Subscription sign-in did not show its link and code field: ' + loginFlow().textContent);
+  document.querySelector('#login-back').click();
+  if (document.querySelector('#login-pick').hidden || loginFlow().childElementCount) throw Error('Back did not cancel the sign-in');
+  smokeRow().click();
+  loginFlow().querySelectorAll('.login-method')[1].click();
+  await until(() => loginFlow().querySelector('.login-form input[type=password]'), 'API key sign-in did not ask for the key: ' + loginFlow().textContent);
+  loginFlow().querySelector('.login-form input').value = 'smoke-key';
+  loginFlow().querySelector('.login-form').requestSubmit();
+  await until(() => loginFlow().querySelector('.login-done')?.textContent.includes('Saved the API key for Smoke AI'), 'API key sign-in did not finish: ' + loginFlow().textContent);
+  document.querySelector('#login-dialog').close();
+  if ((await pi.loginProviders()).providers[0].signedIn !== 'api_key') throw Error('The backend did not record the sign-in');
+  await runBuiltin('logout', '');
+  await until(() => smokeRow()?.textContent.includes('Signed in with an API key'), 'Logout did not list the signed-in provider: ' + document.querySelector('#login-list').textContent);
+  smokeRow().click();
+  await until(() => document.querySelector('#login-list').textContent.includes('not signed in to any provider'), 'Logout did not sign out: ' + document.querySelector('#login-list').textContent);
+  document.querySelector('#login-dialog').close();
   const message = document.createElement('article');
   const body = document.createElement('div');
   message.append(body);

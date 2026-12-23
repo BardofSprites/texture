@@ -45,6 +45,7 @@
     "productName": "Texture",
     "asarUnpack": [
       "packages.mjs",
+      "login.mjs",
       "pi/visualize.mjs"
     ],
     "files": [
@@ -55,6 +56,7 @@
       "devices.cjs",
       "pisetup.cjs",
       "packages.mjs",
+      "login.mjs",
       "pi/visualize.mjs",
       "preload.cjs",
       "renderer.js",

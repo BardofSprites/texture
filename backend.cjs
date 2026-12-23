@@ -256,6 +256,69 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     if (result.error) throw Error(result.error);
     return result;
   }
+  // Signing in to model providers (Pi's /login and /logout, which need its terminal app) with login.mjs, which runs
+  // Pi's own login flows. One sign-in at a time per client; its steps go to that client as texture_login events.
+  const loginScript = () => join(__dirname, 'login.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
+  // Each sign-in is named by the client (attempt), so steps of one it gave up on are not taken for the next one's.
+  const validAttempt = attempt => typeof attempt === 'string' && /^[\w-]{1,40}$/.test(attempt);
+  const providerId = id => typeof id === 'string' && /^[\w.-]{1,100}$/.test(id);
+  async function loginHelper(...args) {
+    const piDir = await piPackageDir();
+    const stdout = await new Promise((resolve, reject) => execFile(process.execPath, [loginScript(), piDir, ...args],
+      { env: { ...piEnv(), ELECTRON_RUN_AS_NODE: '1' }, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+      (error, out, err) => out ? resolve(out) : reject(Error((err || error?.message || 'Pi login failed').slice(-800)))));
+    const result = JSON.parse(stdout.trim().split('\n').at(-1));
+    if (result.error) throw Error(result.error);
+    return result;
+  }
+  // The smoke test signs in to a pretend provider: a link, then an API key prompt, in memory only.
+  const smokeSignedIn = new Map();
+  const smokeProviders = () => [{ id: 'smoke-ai', name: 'Smoke AI', oauth: 'Smoke AI (subscription)', apiKey: 'Smoke AI API key', signedIn: smokeSignedIn.get('smoke-ai') ?? null }];
+  function smokeLogin(client, id, type, attempt) {
+    if (id !== 'smoke-ai' || !validAttempt(attempt)) throw Error('Invalid login');
+    const emit = record => client.emit({ type: 'texture_login', providerId: id, attempt, ...record });
+    client.smokeLogin = { type, emit };
+    if (type === 'oauth') emit({ event: { type: 'auth_url', url: 'https://example.com/smoke-login', instructions: 'Sign in to Smoke AI.' } });
+    emit({ prompt: type === 'oauth' ? { id: '1', type: 'manual_code', message: 'Paste the code' } : { id: '1', type: 'secret', message: 'Enter Smoke AI API key' } });
+    return { started: true };
+  }
+  function smokeAnswer(client, id, value) {
+    const login = client.smokeLogin;
+    if (!login) return;
+    client.smokeLogin = null;
+    if (id === null || value === null || !value) return login.emit({ error: 'Login cancelled' });
+    smokeSignedIn.set('smoke-ai', login.type);
+    login.emit({ done: { providerId: 'smoke-ai', type: login.type } });
+  }
+  async function startLogin(client, id, type, attempt) {
+    if (!providerId(id) || !['oauth', 'api_key'].includes(type) || !validAttempt(attempt)) throw Error('Invalid login');
+    client.login?.kill();
+    const piDir = await piPackageDir();
+    const proc = spawn(process.execPath, [loginScript(), piDir, 'login', id, type],
+      { env: { ...piEnv(), ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    client.login = proc;
+    const emit = record => { if (client.login === proc) client.emit({ type: 'texture_login', providerId: id, attempt, ...record }); };
+    let buffer = '', stderr = '', finished = false;
+    proc.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-2000); });
+    proc.stdout.setEncoding('utf8').on('data', chunk => {
+      buffer += chunk;
+      for (let at; (at = buffer.indexOf('\n')) !== -1;) {
+        const line = buffer.slice(0, at); buffer = buffer.slice(at + 1);
+        let message;
+        try { message = JSON.parse(line); } catch { continue; }
+        if (message.done || message.error) finished = true;
+        emit(message);
+      }
+    });
+    proc.stdin.on('error', () => {});
+    proc.on('exit', () => {
+      if (!finished) emit({ error: stderr.trim().split('\n').at(-1) || 'Signing in stopped' });
+      if (client.login === proc) client.login = null;
+    });
+    proc.on('error', error => { finished = true; emit({ error: error.message }); });
+    return { started: true };
+  }
+
   // pi install and pi remove, with project files ignored: Texture manages your own (user) packages.
   const packageSource = source => typeof source === 'string' && source.length <= 500 && !/[\0\r\n]/.test(source)
     && /^(?:npm:[@\w]|git:|https:\/\/|ssh:\/\/|git@|\/|~\/|\.\.?\/)/.test(source);
@@ -683,6 +746,20 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           readme: (text(pkg.readme) || text(latest.readme) || local.readme || '').slice(0, 1_000_000), from: 'npm',
         };
       },
+      // Model providers: the ones you can sign in to, and which you are signed in to (never the credentials).
+      loginProviders: async () => smoke ? { providers: smokeProviders() } : loginHelper('providers'),
+      login: (id, type, attempt) => smoke ? smokeLogin(client, id, type, attempt) : startLogin(client, id, type, attempt),
+      loginAnswer: (id, value) => {
+        if (typeof id !== 'string' || id.length > 20 || (value !== null && (typeof value !== 'string' || value.length > 20_000))) throw Error('Invalid answer');
+        if (smoke) return smokeAnswer(client, id, value);
+        client.login?.stdin.write(JSON.stringify(value === null ? { id, cancel: true } : { id, value }) + '\n');
+      },
+      loginCancel: () => { if (smoke) return smokeAnswer(client, null, null); client.login?.stdin.write('{"abort":true}\n'); },
+      logout: async id => {
+        if (!providerId(id)) throw Error('Invalid provider');
+        if (smoke) { smokeSignedIn.delete(id); return { done: { providerId: id } }; }
+        return loginHelper('logout', id);
+      },
       installPackage: source => piPackageCommand('install', source),
       removePackage: source => piPackageCommand('remove', source),
       packageUpdates: packages => packageUpdates(packages),
@@ -744,6 +821,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       eventsSince,
       disconnect() {
         clients.delete(client);
+        client.login?.kill(); client.login = null;
         if (!keepChats) return stopAll();
         for (const chatId of client.attached) { const entry = chats.get(chatId); if (entry) checkIdle(entry); }
       },

@@ -110,9 +110,11 @@ const builtins = [
   { name: 'clone', description: 'Duplicate the session at its current position' },
   { name: 'copy', description: 'Copy the last reply to the clipboard' },
   { name: 'export', description: 'Export the session as HTML', hint: '[path]' },
+  { name: 'login', description: 'Sign in to a model provider', hint: '[provider]' },
+  { name: 'logout', description: 'Sign out of a model provider' },
 ].map(c => ({ ...c, source: 'texture' }));
 // These need Pi's terminal interface, so Texture lists them and explains where to run them.
-const terminalOnly = ['settings', 'scoped-models', 'login', 'logout', 'resume', 'tree', 'reload', 'import', 'share', 'bug', 'trust', 'mcp', 'llama', 'hotkeys', 'changelog', 'quit']
+const terminalOnly = ['settings', 'scoped-models', 'resume', 'tree', 'reload', 'import', 'share', 'bug', 'trust', 'mcp', 'llama', 'hotkeys', 'changelog', 'quit']
   .map(name => ({ name, description: 'Run this in the pi terminal app', source: 'terminal' }));
 let piCommands = [], menuItems = [], menuIndex = 0;
 const argCache = new Map();
@@ -262,12 +264,12 @@ function artifactCard(embed) {
     const code = document.createElement('pre');
     code.className = 'artifact-source';
     code.textContent = source;
-    frame.replaceWith(code);
+    frame.replaceWith(copyableCode(code));
     card.querySelector('.artifact-code').hidden = true;
     card.querySelector('.artifact-preview').hidden = false;
   };
   card.querySelector('.artifact-preview').onclick = () => {
-    card.querySelector('.artifact-source').replaceWith(frame);
+    card.querySelector('.artifact-source').closest('.code-block').replaceWith(frame);
     card.querySelector('.artifact-code').hidden = false;
     card.querySelector('.artifact-preview').hidden = true;
   };
@@ -410,8 +412,8 @@ function widgetCard(chat, call) {
   const codeButton = card.el.querySelector('.widget-code');
   codeButton.onclick = () => {
     const showing = codeButton.getAttribute('aria-pressed') === 'true';
-    if (showing) card.el.querySelector('.widget-source').replaceWith(card.frame);
-    else card.frame.replaceWith(Object.assign(document.createElement('pre'), { className: 'widget-source', textContent: code }));
+    if (showing) card.el.querySelector('.widget-source').closest('.code-block').replaceWith(card.frame);
+    else card.frame.replaceWith(copyableCode(Object.assign(document.createElement('pre'), { className: 'widget-source', textContent: code })));
     codeButton.setAttribute('aria-pressed', String(!showing));
   };
   card.el.querySelector('.widget-open').onclick = () => window.pi.openArtifact(name, title).catch(showError);
@@ -505,6 +507,33 @@ marked.use({
   },
 });
 
+// Every code block gets a Copy button in its top right corner (shown on hover, always on a touch screen). The block
+// goes in a box of its own so the button stays put while the code scrolls sideways.
+const copyIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>';
+const copiedIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function copyableCode(pre) {
+  if (pre.parentElement?.classList.contains('code-block')) return pre.parentElement;
+  const box = document.createElement('div');
+  box.className = 'code-block' + (pre.className ? ' ' + pre.className.split(' ').map(c => c + '-box').join(' ') : '');
+  const copy = document.createElement('button');
+  copy.type = 'button'; copy.className = 'code-copy'; copy.title = 'Copy code'; copy.setAttribute('aria-label', 'Copy code');
+  copy.innerHTML = copyIcon;
+  pre.replaceWith(box);
+  box.append(pre, copy);
+  return box;
+}
+document.addEventListener('click', async event => {
+  const copy = event.target.closest('.code-copy');
+  if (!copy) return;
+  const show = (icon, title, state) => { copy.innerHTML = icon; copy.title = title; copy.setAttribute('aria-label', title); copy.dataset.state = state; };
+  try {
+    await pi.copyText(copy.parentElement.querySelector('pre').textContent.replace(/\n$/, ''));
+    show(copiedIcon, 'Copied', 'copied');
+  } catch { show(copyIcon, 'Could not copy', 'failed'); }
+  clearTimeout(copy.resetTimer);
+  copy.resetTimer = setTimeout(() => show(copyIcon, 'Copy code', ''), 1500);
+});
+
 let plainCode = false;
 // Markdown where a page's code shows as code rather than a live preview: replies still streaming in, your own messages.
 function richCode(node, text, options) {
@@ -531,6 +560,7 @@ function rich(node, text, options) {
     ],
     trust: false, throwOnError: false,
   });
+  for (const pre of node.querySelectorAll('pre')) copyableCode(pre);
   // Wide tables scroll sideways in a box of their own, keeping their columns' width, rather than squeezing to fit.
   for (const table of node.querySelectorAll('table')) {
     const box = document.createElement('div');
@@ -1585,7 +1615,8 @@ function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
         const label = document.createElement('span'); label.textContent = item.label;
         li.append(label);
         if (item.note) { const note = document.createElement('span'); note.className = 'picker-note'; note.textContent = item.note; li.append(note); }
-        if (star) {
+        if (item.action) li.classList.add('picker-action');
+        if (star && !item.action) {
           const button = document.createElement('button');
           button.type = 'button';
           button.className = 'picker-star' + (item.starred ? ' on' : '');
@@ -1602,7 +1633,7 @@ function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
             star(item);
             sort();
             const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-            shown = items.filter(it => words.every(word => (it.label + ' ' + (it.note ?? '')).toLowerCase().includes(word)));
+            shown = items.filter(it => it.action || words.every(word => (it.label + ' ' + (it.note ?? '')).toLowerCase().includes(word)));
             selected = Math.max(0, shown.indexOf(item));
             render();
           };
@@ -1639,7 +1670,7 @@ function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
     input.value = '';
     input.oninput = () => {
       const words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-      shown = items.filter(item => words.every(word => (item.label + ' ' + (item.note ?? '')).toLowerCase().includes(word)));
+      shown = items.filter(item => item.action || words.every(word => (item.label + ' ' + (item.note ?? '')).toLowerCase().includes(word)));
       selected = 0; render();
       if (shown[0]) onPreview?.(shown[0]);
     };
@@ -1695,7 +1726,8 @@ $('model-name').onclick = async () => {
     const choice = await pickFrom($('model-name'), models.map(m => ({
       label: m.name ?? m.id, note: m.provider, model: m, starred: starred.has(m.provider + '/' + m.id),
       current: chat.model?.provider === m.provider && chat.model?.id === m.id,
-    })), { filter: models.length > 8, star: item => starModel(item.model, item.starred) });
+    })).concat({ label: 'Sign in to a provider…', action: 'login' }), { filter: models.length > 8, star: item => starModel(item.model, item.starred) });
+    if (choice?.action === 'login') return void openLogin('login');
     if (choice && !choice.current) await setModel(chat, choice.model.provider, choice.model.id);
   } catch (err) { error(err.message ?? String(err), chat); }
   if (chat === active && refocus) prompt.focus();
@@ -2371,7 +2403,7 @@ function disarmFork(fork) {
 document.addEventListener('pointerdown', event => {
   for (const fork of transcripts.querySelectorAll('.fork-button.armed')) if (!fork.contains(event.target)) disarmFork(fork);
 }, true);
-keepsKeyboard(transcripts, '.message-actions button');
+keepsKeyboard(transcripts, '.message-actions button, .code-copy');
 transcripts.addEventListener('click', async event => {
   const fork = event.target.closest('.fork-button');
   if (fork && active) {
@@ -2397,6 +2429,8 @@ async function runBuiltin(name, args, chat = active) {
   const say = message => notice(message, chat), fail = message => error(message, chat);
   switch (name) {
     case 'new': return $('new').click();
+    case 'login': return openLogin('login', args);
+    case 'logout': return openLogin('logout', args);
     case 'model': {
       let provider, modelId;
       if (args) [provider, modelId] = [args.slice(0, args.indexOf('/')), args.slice(args.indexOf('/') + 1)];
@@ -4298,6 +4332,202 @@ document.addEventListener('keydown', event => {
   prompt.setSelectionRange(prompt.value.length, prompt.value.length);
 });
 
+// Signing in to model providers: /login and /logout, which in Pi need its terminal app. Texture runs Pi's own login
+// flows (login.mjs) on the device the chat in front runs on, and shows each step here: a sign-in page to open, a
+// device code to enter, a field for an API key or a pasted code. Pi saves the credential; Texture never sees it again.
+const loginDialog = $('login-dialog');
+const login = { device: 'local', mode: 'login', providers: [], provider: null, running: false, cancelled: false };
+const loginCall = (method, ...args) => pkgCallOn(login.device, method, ...args);
+const loginRemote = () => !!pi.remote || login.device !== 'local'; // the browser that signs in is not where Pi runs
+function loginEl(tag, props = {}, ...children) {
+  const el = Object.assign(document.createElement(tag), props);
+  el.append(...children.filter(c => c != null && c !== false));
+  return el;
+}
+const loginButton = (text, onclick, className = '') => loginEl('button', { type: 'button', className, textContent: text, onclick });
+const methodLabel = type => type === 'oauth' ? 'subscription' : 'API key';
+async function openLogin(mode = 'login', query = '') {
+  login.mode = mode;
+  login.device = active?.device ?? 'local';
+  $('login-title').textContent = mode === 'login' ? 'Sign in to a provider' : 'Sign out of a provider';
+  $('login-device').textContent = pkgServers().length || login.device !== 'local' ? 'on ' + (login.device === 'local' ? 'this computer' : deviceOf(login.device).name) : '';
+  $('login-filter').value = '';
+  showLoginList();
+  if (!loginDialog.open) loginDialog.showModal();
+  $('login-list').replaceChildren(loginEl('p', { className: 'login-empty', textContent: 'Loading providers…' }));
+  try { login.providers = (await loginCall('loginProviders')).providers ?? []; }
+  catch (err) { return $('login-list').replaceChildren(loginEl('p', { className: 'login-empty failed', textContent: cleanError(err) })); }
+  const exact = query && login.providers.find(p => p.id === query.toLowerCase());
+  if (exact && mode === 'login') return pickProvider(exact);
+  $('login-filter').value = query;
+  renderLoginList();
+  if (!touchScreen.matches) $('login-filter').focus();
+}
+function showLoginList() {
+  login.running = false; login.provider = null;
+  $('login-pick').hidden = false; $('login-flow').hidden = true; $('login-back').hidden = true;
+  $('login-flow').replaceChildren();
+}
+function renderLoginList() {
+  const filter = $('login-filter').value.trim().toLowerCase();
+  const shown = login.providers
+    .filter(p => login.mode === 'login' ? p.oauth || p.apiKey : p.signedIn)
+    .filter(p => !filter || (p.name + ' ' + p.id + ' ' + (p.oauth ?? '') + ' ' + (p.apiKey ?? '')).toLowerCase().includes(filter))
+    .sort((a, b) => (!!b.signedIn - !!a.signedIn) || (!!b.oauth - !!a.oauth) || a.name.localeCompare(b.name));
+  const rows = shown.map(p => {
+    const methods = [p.oauth && 'Subscription', p.apiKey && 'API key'].filter(Boolean).join(' · ');
+    const row = loginEl('button', { type: 'button', className: 'login-provider', onclick: () => login.mode === 'login' ? pickProvider(p) : signOut(p) },
+      loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
+        loginEl('span', { className: 'login-provider-meta', textContent: login.mode === 'login' ? methods : 'Signed in with ' + (p.signedIn === 'oauth' ? 'a subscription' : 'an API key') })),
+      p.signedIn && login.mode === 'login' ? loginEl('span', { className: 'login-badge', textContent: 'Signed in' }) : null);
+    row.setAttribute('role', 'listitem');
+    return row;
+  });
+  if (!rows.length) rows.push(loginEl('p', { className: 'login-empty', textContent: login.mode === 'logout' && !filter ? 'You are not signed in to any provider.' : 'No provider matches “' + filter + '”.' }));
+  $('login-list').replaceChildren(...rows);
+}
+$('login-filter').oninput = renderLoginList;
+$('login-filter').addEventListener('keydown', event => {
+  if (event.key === 'Enter') { event.preventDefault(); $('login-list').querySelector('.login-provider')?.click(); }
+});
+// A provider with both ways to sign in asks which first.
+function pickProvider(p) {
+  if (!(p.oauth && p.apiKey)) return startLogin(p, p.oauth ? 'oauth' : 'api_key');
+  showLoginFlow(p);
+  const choice = (type, title, detail) => loginEl('button', { type: 'button', className: 'login-method', onclick: () => startLogin(p, type) },
+    loginEl('strong', { textContent: title }), loginEl('span', { textContent: detail }));
+  $('login-flow').append(loginEl('div', { className: 'login-methods' },
+    choice('oauth', p.oauth, 'Sign in with your account in the browser'),
+    choice('api_key', p.apiKey, 'Paste a key from the provider’s console')));
+  $('login-flow').querySelector('.login-method').focus();
+}
+function showLoginFlow(p) {
+  login.provider = p;
+  $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
+  $('login-flow').replaceChildren(loginEl('h3', { className: 'login-provider-name', textContent: p.name }));
+}
+async function startLogin(p, type) {
+  showLoginFlow(p);
+  $('login-flow').append(loginEl('p', { className: 'login-progress', textContent: 'Starting…' }));
+  login.running = true; login.cancelled = false; login.type = type; login.attempt = crypto.randomUUID();
+  try { await loginCall('login', p.id, type, login.attempt); }
+  catch (err) { login.running = false; loginFailed(cleanError(err)); }
+}
+function cancelLogin() {
+  if (!login.running) return;
+  login.running = false; login.cancelled = true;
+  loginCall('loginCancel').catch(() => {});
+}
+function loginProgress(text) {
+  const flow = $('login-flow');
+  let line = flow.querySelector('.login-progress');
+  if (!line) line = loginEl('p', { className: 'login-progress' });
+  line.textContent = text;
+  flow.append(line); // stays last
+}
+function loginCard(...children) {
+  const card = loginEl('div', { className: 'login-card' }, ...children);
+  const line = $('login-flow').querySelector('.login-progress');
+  line ? line.before(card) : $('login-flow').append(card);
+  return card;
+}
+async function copyFor(button, text, label) {
+  try { await pi.copyText(text); button.textContent = 'Copied'; }
+  catch { button.textContent = 'Could not copy'; }
+  setTimeout(() => { button.textContent = label; }, 1500);
+}
+const openURL = url => /^https?:\/\//i.test(url) && pi.openExternal(url).catch(err => loginProgress(cleanError(err)));
+function loginEvent(record) {
+  if (!login.running || !loginDialog.open || record.attempt !== login.attempt || (record.device ?? 'local') !== login.device) return;
+  const flow = $('login-flow');
+  flow.querySelector('.login-progress')?.remove();
+  if (record.event) {
+    const e = record.event;
+    if (e.type === 'auth_url') {
+      const copy = loginButton('Copy link', () => copyFor(copy, e.url, 'Copy link'));
+      loginCard(loginEl('p', { textContent: e.instructions || 'Sign in with your browser.' }),
+        loginEl('div', { className: 'login-actions' }, loginButton('Open sign-in page', () => openURL(e.url), 'primary'), copy),
+        loginRemote() ? loginEl('p', { className: 'login-hint', textContent: 'Pi runs on ' + (login.device === 'local' ? 'the server' : deviceOf(login.device).name) + ', so the page may end on a localhost address that doesn’t load. Copy that address from the browser and paste it below.' }) : null);
+      if (!touchScreen.matches) flow.querySelector('.login-card:last-of-type .primary')?.focus();
+    } else if (e.type === 'device_code') {
+      const copy = loginButton('Copy code', () => copyFor(copy, e.userCode, 'Copy code'));
+      loginCard(loginEl('p', { textContent: 'Enter this code on the sign-in page:' }),
+        loginEl('p', { className: 'login-code', textContent: e.userCode }),
+        loginEl('div', { className: 'login-actions' },
+          loginButton('Copy code and open page', async () => { await pi.copyText(e.userCode).catch(() => {}); openURL(e.verificationUri); }, 'primary'), copy),
+        loginEl('p', { className: 'login-hint', textContent: e.verificationUri }));
+      loginProgress('Waiting for you to sign in…');
+    } else if (e.type === 'info') {
+      loginCard(loginEl('p', { textContent: e.message }),
+        e.links?.length ? loginEl('div', { className: 'login-actions' }, ...e.links.map(l => loginButton(l.label || l.url, () => openURL(l.url)))) : null);
+    } else loginProgress(e.message);
+  } else if (record.prompt) loginPrompt(record.prompt);
+  else if (record.closed) flow.querySelector('.login-card[data-prompt="' + CSS.escape(record.closed) + '"]')?.remove();
+  else if (record.done) {
+    login.running = false;
+    argCache.clear(); // model lists change
+    const name = login.provider.name;
+    flow.replaceChildren(loginEl('div', { className: 'login-done' },
+      loginEl('span', { className: 'login-mark', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }),
+      loginEl('h3', { textContent: (record.done.type === 'api_key' ? 'Saved the API key for ' : 'Signed in to ') + name }),
+      loginEl('p', { className: 'muted', textContent: 'New chats can use its models. Chats already open keep what they started with.' }),
+      loginEl('div', { className: 'login-actions' }, loginButton('New chat', () => { loginDialog.close(); $('new').click(); }, 'primary'), loginButton('Done', () => loginDialog.close()))));
+    $('login-back').hidden = true;
+    flow.querySelector('.primary').focus();
+    loginCall('loginProviders').then(r => { login.providers = r.providers ?? login.providers; }).catch(() => {});
+  } else if (record.error) {
+    login.running = false;
+    if (login.cancelled || /cancel|abort/i.test(record.error)) return;
+    loginFailed(record.error);
+  }
+}
+function loginFailed(message) {
+  const flow = $('login-flow');
+  flow.querySelector('.login-progress')?.remove();
+  for (const form of flow.querySelectorAll('.login-card[data-prompt]')) form.remove();
+  const p = login.provider, type = login.type;
+  loginCard(loginEl('p', { className: 'login-error', textContent: message.length > 600 ? message.slice(0, 600) + '…' : message }),
+    loginEl('div', { className: 'login-actions' }, loginButton('Try again', () => startLogin(p, type), 'primary'), loginButton('Back', showLoginList)));
+}
+// What Pi asks for: a choice, an API key (hidden as you type), or a code or address pasted from the browser.
+function loginPrompt(prompt) {
+  const answer = value => {
+    card.remove();
+    loginProgress(value === null ? 'Cancelling…' : 'Checking…');
+    loginCall('loginAnswer', prompt.id, value).catch(err => loginFailed(cleanError(err)));
+  };
+  let card;
+  if (prompt.type === 'select') {
+    card = loginCard(loginEl('p', { textContent: prompt.message }),
+      loginEl('div', { className: 'login-options' }, ...(prompt.options ?? []).map(o => loginEl('button', { type: 'button', className: 'login-method', onclick: () => answer(o.id) },
+        loginEl('strong', { textContent: o.label }), o.description ? loginEl('span', { textContent: o.description }) : null))));
+    card.querySelector('button')?.focus();
+  } else {
+    const input = loginEl('input', { type: prompt.type === 'secret' ? 'password' : 'text', placeholder: prompt.placeholder ?? '', autocomplete: 'off', spellcheck: false, required: true });
+    input.setAttribute('aria-label', prompt.message);
+    const form = loginEl('form', { className: 'login-form', onsubmit: event => { event.preventDefault(); if (input.value.trim()) answer(input.value.trim()); } },
+      input, loginEl('button', { className: 'primary', textContent: prompt.type === 'secret' ? 'Save' : 'Continue' }));
+    card = loginCard(loginEl('label', { className: 'login-label', textContent: prompt.message }), form);
+    if (!touchScreen.matches || prompt.type === 'secret') input.focus();
+  }
+  card.dataset.prompt = prompt.id;
+  if (prompt.type === 'manual_code') loginProgress('Waiting for the browser…');
+}
+async function signOut(p) {
+  if (!confirm('Sign out of ' + p.name + '? Pi forgets its ' + (p.signedIn === 'oauth' ? 'sign-in' : 'API key') + '; new chats can’t use its models until you sign in again.')) return;
+  try {
+    await loginCall('logout', p.id);
+    argCache.clear();
+    p.signedIn = null;
+    renderLoginList();
+    if (active) notice('Signed out of ' + p.name + '. Chats already open keep what they started with.');
+  } catch (err) { alert(cleanError(err)); }
+}
+$('login-back').onclick = () => { cancelLogin(); showLoginList(); renderLoginList(); $('login-filter').focus(); };
+$('login-close').onclick = () => loginDialog.close();
+loginDialog.addEventListener('close', () => { cancelLogin(); showLoginList(); });
+loginDialog.addEventListener('click', event => { if (event.target === loginDialog) loginDialog.close(); }); // the backdrop
+
 const dialog = $('extension-dialog');
 const dialogs = [];
 let activeDialog, dialogTimer;
@@ -4370,6 +4600,7 @@ function onEvent(event) {
   if (event.type === 'texture_menu') return menuAction(event.action);
   if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();
+  if (event.type === 'texture_login') return loginEvent(event);
   if (event.device && !event.chatId) return; // a server's own notices (its folder changing) are main's business
   // Events carry the chat they belong to; the smoke test's synthetic events go to the chat in front.
   const chat = event.chatId ? chats.get(event.chatId) : active;
