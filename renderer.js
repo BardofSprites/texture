@@ -2980,6 +2980,7 @@ const kinds = { extensions: 'Extensions', skills: 'Skills', prompts: 'Prompts' }
 const kindTag = { extensions: 'Extension', skills: 'Skill', prompts: 'Prompt' };
 // A skill is named by its folder, a prompt by its /command, an extension by its file in the package.
 function resourceName(type, resource) {
+  if (resource.name) return resource.name;
   const parts = resource.path.split(/[\\/]/);
   if (type === 'skills') return parts.at(-1) === 'SKILL.md' ? parts.at(-2) : parts.at(-1).replace(/\.md$/, '');
   if (type === 'prompts') return '/' + parts.at(-1).replace(/\.md$/, '');
@@ -2993,13 +2994,15 @@ const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 function packageGroups() {
   const groups = installed.packages.map(pkg => ({ key: pkg.source, pkg, title: packageLabel(pkg.source), resources: [] }));
   const own = { key: ':own', title: 'Your own files', note: installed.agentDir, resources: [] };
+  const texture = { key: ':texture', title: 'Built into Texture', builtIn: true, resources: [] };
   for (const type of Object.keys(kinds)) {
     for (const resource of installed.resources[type] ?? []) {
-      const group = resource.origin === 'package' ? groups.find(g => g.pkg.source === resource.source) : own;
+      const group = resource.origin === 'package' ? groups.find(g => g.pkg.source === resource.source) : resource.origin === 'texture' ? texture : own;
       group?.resources.push({ type, resource, name: resourceName(type, resource) });
     }
   }
   if (own.resources.length) groups.push(own);
+  if (texture.resources.length) groups.push(texture);
   return groups;
 }
 function stage(changes) {
@@ -3063,7 +3066,7 @@ function renderInstalled() {
     const open = pkgOpen.has(group.key) || (narrowed && shown.length > 0);
     const on = group.resources.filter(r => isOn(r.resource)).length;
     const card = document.createElement('article');
-    card.className = 'pkg-card' + (group.pkg ? '' : ' own') + (failure ? ' failed' : '') + (open ? ' open' : '')
+    card.className = 'pkg-card' + (group.pkg ? '' : ' own') + (group.builtIn ? ' built-in' : '') + (failure ? ' failed' : '') + (open ? ' open' : '')
       + (group.resources.some(r => pkgChanges.has(r.resource.path)) ? ' changed' : '');
     const head = document.createElement('div'); head.className = 'pkg-head';
     const expand = button('', 'pkg-expand', null);
@@ -3074,7 +3077,7 @@ function renderInstalled() {
     const meta = document.createElement('span'); meta.className = 'pkg-meta';
     meta.textContent = failure ? failure.message
       : group.pkg ? [sourceKind(group.pkg.source), group.pkg.version && 'v' + group.pkg.version, group.resources.length ? on + ' of ' + group.resources.length + ' on' : 'nothing to load'].filter(Boolean).join(' · ')
-      : [group.note, on + ' of ' + group.resources.length + ' on'].join(' · ');
+      : [group.builtIn ? 'Ships with Texture' : group.note, on + ' of ' + group.resources.length + ' on'].join(' · ');
     const newer = !failure && updateFor(group.pkg);
     if (newer) { // the newer version right after the installed one: v1.2.0 → 1.3.0
       const text = meta.textContent, from = text.indexOf('v' + group.pkg.version), at = from + group.pkg.version.length + 1;
@@ -3095,7 +3098,7 @@ function renderInstalled() {
     if (newer) head.append(iconButton('update', 'Update to v' + newer, () => updatePackage(group.pkg)));
     if (group.pkg) head.append(iconButton('page', 'Page: README and details', () => openPackagePage({ source: group.pkg.source })));
     const folder = group.pkg?.installedPath ?? group.note;
-    if (folder && !pi.remote && pkgDevice === 'local') head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
+    if (folder && !group.builtIn && !pi.remote && pkgDevice === 'local') head.append(iconButton('folder', 'Open folder', () => pi.showPackagePath(folder).catch(err => packageStatus(err.message, true))));
     if (group.pkg) head.append(iconButton('remove', 'Remove ' + group.title, () => removePackage(group.pkg)));
     if (group.resources.length) {
       const all = switchInput(on === group.resources.length, 'Everything in ' + group.title, 'all:' + group.key);
@@ -3107,7 +3110,7 @@ function renderInstalled() {
     for (const { type, resource, name: itemName } of shown) {
       const row = document.createElement('label');
       row.className = 'pkg-resource' + (isOn(resource) ? '' : ' off') + (pkgChanges.has(resource.path) ? ' changed' : '');
-      row.title = resource.path;
+      row.title = resource.origin === 'texture' ? 'Lets the model draw charts, diagrams and small interactive widgets in the chat' : resource.path;
       const tag = document.createElement('span'); tag.className = 'pkg-tag'; tag.textContent = kindTag[type];
       const text = document.createElement('span'); text.className = 'pkg-resource-name'; text.textContent = itemName;
       const box = switchInput(isOn(resource), itemName, 'item:' + resource.path);
@@ -3121,11 +3124,12 @@ function renderInstalled() {
     card.append(body);
     return card;
   }).filter(Boolean);
-  if (!cards.length) {
+  // The built-in card alone still counts as nothing installed: the note goes above it.
+  if (!cards.length || (!narrowed && cards.every(card => card.classList.contains('built-in')))) {
     const p = document.createElement('p'); p.className = 'pkg-empty';
     p.textContent = filter ? 'Nothing installed matches “' + filter + '”. Press Enter to look in the catalog.'
       : pkgKind !== 'all' ? 'Nothing here.' : 'Nothing installed yet. Find packages with Browse catalog.';
-    cards.push(p);
+    cards.unshift(p);
   }
   $('installed-list').replaceChildren(...cards);
   const updates = Object.keys(pkgUpdates).filter(source => installed.packages.some(p => p.source === source)).length;

@@ -36,6 +36,16 @@ const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi',
 //   keepChats   the server: chats keep running when their client changes folder or disconnects
 function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false } = {}) {
   const artifacts = join(dataDir, 'artifacts');
+  // Texture's own settings on this device. widgets: whether chats load the show_widget extension (on unless turned
+  // off in Packages). The smoke test keeps them in memory.
+  const settingsFile = join(dataDir, 'texture-settings.json');
+  let settings = {};
+  if (!smoke) try { settings = JSON.parse(require('node:fs').readFileSync(settingsFile, 'utf8')) ?? {}; } catch {}
+  const widgetsOn = () => settings.widgets !== false;
+  async function saveSetting(key, value) {
+    settings = { ...settings, [key]: value };
+    if (!smoke) await writeFile(settingsFile, JSON.stringify(settings, null, 2));
+  }
   const clients = new Set();
   // A project is worked on in one place at a time. lockedBy(folder): the device that has it now, or null when it is here.
   let lockedBy = () => null;
@@ -96,8 +106,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   // so normally a single Pi runs; one that is still working keeps its own while the next chat gets a new one.
   function startChat(client, chatId) {
     if (typeof chatId !== 'string' || !chatIdPattern.test(chatId) || chats.has(chatId) || !client.workspace) throw Error('Invalid chat');
-    // Texture's own extension (the show_widget visualizer) loads even with --no-extensions; Pi reads it outside the asar.
-    const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : []), '--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer];
+    // Texture's own extension (the show_widget visualizer) loads even with --no-extensions, unless it is turned off in
+    // Packages; Pi reads it outside the asar.
+    const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : []),
+      ...(widgetsOn() ? ['--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer] : [])];
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
     const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
@@ -616,7 +628,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         for (const file of files) for (let i = file.indexOf('/'); i !== -1; i = file.indexOf('/', i + 1)) dirs.add(file.slice(0, i + 1));
         return [...dirs, ...files];
       },
-      packages: () => packageHelper('list'),
+      // Texture's built-in widget extension is listed with Pi's, switchable like them (see togglePackageResources).
+      packages: async () => {
+        const list = await packageHelper('list');
+        const widgets = { path: visualizer, enabled: widgetsOn(), origin: 'texture', name: 'Widgets · show_widget' };
+        return { ...list, resources: { ...list.resources, extensions: [...(list.resources?.extensions ?? []), widgets] } };
+      },
       // Picking a model or thinking level in Texture also makes it the default for new chats (Pi's RPC set_model
       // changes only the chat it is sent to).
       saveDefaults: ({ provider, modelId, thinkingLevel } = {}) => packageHelper('defaults', JSON.stringify({ provider, modelId, thinkingLevel })),
@@ -625,13 +642,15 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return packageHelper('toggle', JSON.stringify({ type, path, enabled }));
       },
       // Several switches saved at once: Pi's settings are written once, with all of them or none.
-      togglePackageResources: changes => {
+      togglePackageResources: async changes => {
         if (!Array.isArray(changes) || !changes.length || changes.length > 1000) throw Error('Invalid changes');
         const clean = changes.map(({ type, path, enabled } = {}) => {
           if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
           return { type, path, enabled };
         });
-        return packageHelper('toggle', JSON.stringify(clean));
+        const own = clean.find(change => change.path === visualizer), rest = clean.filter(change => change !== own);
+        if (rest.length) await packageHelper('toggle', JSON.stringify(rest));
+        if (own) await saveSetting('widgets', own.enabled === true);
       },
       // A package's page: its README and details. An installed one is read from its folder; an npm one that is not
       // installed (or has no README there) comes from the npm registry, which keeps each version's README.

@@ -79,6 +79,17 @@
   if (document.querySelector('#chat-title').textContent !== 'Packages') throw Error('Top bar does not say Packages');
   if (document.querySelector('#packages').hidden || !document.querySelector('#scroll').hidden || !document.querySelector('#composer').parentElement.hidden) throw Error('Packages tab did not replace the chat');
   await until(() => packageText().includes('Nothing installed yet'), 'Packages tab did not list an empty install: ' + status());
+  // Texture's own widget extension is listed as built in, and its switch saves like the others.
+  const builtIn = () => document.querySelector('#installed-list .pkg-card.built-in');
+  const widgetSwitch = () => builtIn()?.querySelector('.pkg-resource input');
+  if (!builtIn() || builtIn().querySelector('.pkg-resource-name')?.textContent !== 'Widgets · show_widget' || !widgetSwitch().checked) throw Error('Packages does not list the built-in widgets as on: ' + builtIn()?.textContent);
+  widgetSwitch().click();
+  document.querySelector('#pkg-save').click();
+  await until(() => status().startsWith('Saved 1 change') && widgetSwitch() && !widgetSwitch().checked, 'Turning widgets off did not save: ' + status());
+  if ((await pi.packages()).resources.extensions.find(r => r.origin === 'texture')?.enabled !== false) throw Error('The backend still loads widgets');
+  widgetSwitch().click();
+  document.querySelector('#pkg-save').click();
+  await until(() => status().startsWith('Saved 1 change') && widgetSwitch()?.checked, 'Turning widgets back on did not save: ' + status());
   // Browse catalog opens a floating window with popular packages; Esc closes it.
   document.querySelector('#browse-catalog').click();
   const catalogText = () => document.querySelector('#catalog-dialog').textContent;
