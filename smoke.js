@@ -489,6 +489,11 @@
   await until(() => loginFlow().querySelector('.login-done')?.textContent.includes('Saved the API key for Smoke AI'), 'API key sign-in did not finish: ' + loginFlow().textContent);
   document.querySelector('#login-dialog').close();
   if ((await pi.loginProviders()).providers[0].signedIn !== 'api_key') throw Error('The backend did not record the sign-in');
+  // Settings › Sign-ins lists it, with Replace key and Sign out.
+  openSettings('signins');
+  await until(() => document.querySelector('#signins-list .signin-row')?.textContent.includes('Smoke AI'), 'Settings did not list the sign-in: ' + document.querySelector('#signins-list').textContent);
+  if ([...document.querySelectorAll('#signins-list .signin-row button')].map(b => b.textContent).join() !== 'Replace key,Sign out') throw Error('Sign-in row has the wrong actions');
+  document.querySelector('#settings-dialog').close();
   await runBuiltin('logout', '');
   await until(() => smokeRow()?.textContent.includes('Signed in with an API key'), 'Logout did not list the signed-in provider: ' + document.querySelector('#login-list').textContent);
   smokeRow().click();

@@ -1206,8 +1206,8 @@ dialog .actions { display: flex; gap: 8px; }
   .settings-head h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .settings-panel { padding: 12px 16px 24px; }
 }
-/* On a touch screen there's no keyboard to press shortcuts on: Settings is just the themes, without the tabs. */
-@media (pointer: coarse) { .settings-tablist { display: none; } }
+/* On a touch screen there's no keyboard to press shortcuts on: Settings has no Shortcuts tab. */
+@media (pointer: coarse) { #settings-tab-shortcuts { display: none; } }
 /* Shortcuts: one row each, grouped; a click on the keys records new ones. */
 .shortcut-list { margin-top: 4px; }
 .shortcut-group { margin: 20px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
@@ -1280,3 +1280,14 @@ dialog .actions { display: flex; gap: 8px; }
 .login-mark svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 @media (max-width: 700px) { .login-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; } .login-provider { padding: 12px 10px; } }
 @media (prefers-reduced-motion: reduce) { .login-progress::before { animation: none; } }
+
+/* Settings › Sign-ins: one row per provider Pi is signed in to, with its actions. */
+.signins-devices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.signins-devices button { border-radius: 99px; padding: 4px 12px; }
+.signins-devices button[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.signins-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.signin-row { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.signin-row button.danger { color: var(--danger); }
+.signins-list .login-empty { margin: 4px 0; }
+.signins-foot { margin-top: 16px; }
+@media (max-width: 700px) { .signin-row { flex-wrap: wrap; } .signin-row .login-provider-text { flex-basis: 100%; } }

@@ -2771,7 +2771,7 @@ $('usage-nav').onclick = () => showView('usage');
 // Settings: a floating window over whatever is open, with Themes and Shortcuts as tabs. The gear (or its shortcut)
 // opens it and closes it again; so do Esc, the close button and a click outside it.
 const settingsDialog = $('settings-dialog');
-const settingsTabs = { themes: 'Themes', shortcuts: 'Keyboard shortcuts' };
+const settingsTabs = { themes: 'Themes', shortcuts: 'Keyboard shortcuts', signins: 'Sign-ins' };
 let settingsTab = 'themes';
 function showSettingsTab(tab) {
   settingsTab = tab;
@@ -2784,10 +2784,10 @@ function showSettingsTab(tab) {
   $('settings-section-title').textContent = settingsTabs[tab];
   stopRecording();
   shortcutNote('');
-  if (tab === 'themes') renderThemes(); else renderShortcuts();
+  if (tab === 'themes') renderThemes(); else if (tab === 'signins') renderSignins(); else renderShortcuts();
 }
 function openSettings(tab = settingsTab) {
-  if (touchScreen.matches) tab = 'themes'; // no Shortcuts tab on a touch screen (see style.css)
+  if (touchScreen.matches && tab === 'shortcuts') tab = 'themes'; // no Shortcuts tab on a touch screen (see style.css)
   if ($('catalog-dialog').open) $('catalog-dialog').close();
   showSettingsTab(tab);
   settingsDialog.showModal();
@@ -2810,7 +2810,7 @@ for (const name of Object.keys(settingsTabs)) $('settings-tab-' + name).onclick 
 document.querySelector('.settings-tablist').addEventListener('keydown', event => {
   if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
   event.preventDefault();
-  const names = Object.keys(settingsTabs);
+  const names = Object.keys(settingsTabs).filter(name => $('settings-tab-' + name).offsetParent); // shown ones only
   const next = names[(names.indexOf(settingsTab) + (event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1) + names.length) % names.length];
   showSettingsTab(next);
   $('settings-tab-' + next).focus();
@@ -4346,9 +4346,9 @@ function loginEl(tag, props = {}, ...children) {
 }
 const loginButton = (text, onclick, className = '') => loginEl('button', { type: 'button', className, textContent: text, onclick });
 const methodLabel = type => type === 'oauth' ? 'subscription' : 'API key';
-async function openLogin(mode = 'login', query = '') {
+async function openLogin(mode = 'login', query = '', device = active?.device ?? 'local') {
   login.mode = mode;
-  login.device = active?.device ?? 'local';
+  login.device = device;
   $('login-title').textContent = mode === 'login' ? 'Sign in to a provider' : 'Sign out of a provider';
   $('login-device').textContent = pkgServers().length || login.device !== 'local' ? 'on ' + (login.device === 'local' ? 'this computer' : deviceOf(login.device).name) : '';
   $('login-filter').value = '';
@@ -4471,10 +4471,11 @@ function loginEvent(record) {
       loginEl('span', { className: 'login-mark', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }),
       loginEl('h3', { textContent: (record.done.type === 'api_key' ? 'Saved the API key for ' : 'Signed in to ') + name }),
       loginEl('p', { className: 'muted', textContent: 'New chats can use its models. Chats already open keep what they started with.' }),
-      loginEl('div', { className: 'login-actions' }, loginButton('New chat', () => { loginDialog.close(); $('new').click(); }, 'primary'), loginButton('Done', () => loginDialog.close()))));
+      loginEl('div', { className: 'login-actions' }, loginButton('New chat', () => { loginDialog.close(); if (settingsDialog.open) settingsDialog.close(); $('new').click(); }, 'primary'), loginButton('Done', () => loginDialog.close()))));
     $('login-back').hidden = true;
     flow.querySelector('.primary').focus();
     loginCall('loginProviders').then(r => { login.providers = r.providers ?? login.providers; }).catch(() => {});
+    if (settingsDialog.open && settingsTab === 'signins') renderSignins();
   } else if (record.error) {
     login.running = false;
     if (login.cancelled || /cancel|abort/i.test(record.error)) return;
@@ -4513,16 +4514,54 @@ function loginPrompt(prompt) {
   card.dataset.prompt = prompt.id;
   if (prompt.type === 'manual_code') loginProgress('Waiting for the browser…');
 }
-async function signOut(p) {
-  if (!confirm('Sign out of ' + p.name + '? Pi forgets its ' + (p.signedIn === 'oauth' ? 'sign-in' : 'API key') + '; new chats can’t use its models until you sign in again.')) return;
+// Signing out asks first; Pi forgets the credential on that device. Returns whether it did.
+async function logoutProvider(p, device) {
+  if (!confirm('Sign out of ' + p.name + '? Pi forgets its ' + (p.signedIn === 'oauth' ? 'sign-in' : 'API key') + '; new chats can’t use its models until you sign in again.')) return false;
   try {
-    await loginCall('logout', p.id);
+    await pkgCallOn(device, 'logout', p.id);
     argCache.clear();
     p.signedIn = null;
-    renderLoginList();
-    if (active) notice('Signed out of ' + p.name + '. Chats already open keep what they started with.');
-  } catch (err) { alert(cleanError(err)); }
+    return true;
+  } catch (err) { alert(cleanError(err)); return false; }
 }
+async function signOut(p) {
+  if (!await logoutProvider(p, login.device)) return;
+  renderLoginList();
+  if (active) notice('Signed out of ' + p.name + '. Chats already open keep what they started with.');
+}
+
+// Settings › Sign-ins: the providers Pi is signed in to, on this computer or a server, each with Sign out, and
+// Sign in to a provider (the /login window).
+let signinsDevice = null, signinsLoad = 0;
+const signinsPlace = id => id === 'local' && pi.remote ? 'the server' : deviceLabel(id);
+async function renderSignins() {
+  const servers = pkgServers();
+  if (!signinsDevice || (signinsDevice !== 'local' && !servers.some(d => d.id === signinsDevice))) signinsDevice = active?.device && servers.some(d => d.id === active.device) ? active.device : 'local';
+  const device = signinsDevice, load = ++signinsLoad;
+  $('signins-devices').hidden = !servers.length;
+  $('signins-devices').replaceChildren(...[{ id: 'local', name: 'This computer', status: 'online' }, ...servers].map(d => {
+    const chip = loginEl('button', { type: 'button', textContent: d.name, disabled: d.status !== 'online' && d.id !== 'local', onclick: () => { signinsDevice = d.id; renderSignins(); } });
+    chip.setAttribute('aria-pressed', String(d.id === device));
+    if (chip.disabled) chip.title = d.problem || d.name + ' is offline';
+    return chip;
+  }));
+  $('signins-intro').textContent = 'Model providers Pi can use on ' + signinsPlace(device) + '. Pi keeps the sign-ins and API keys there; new chats use them.';
+  const list = $('signins-list');
+  if (!list.childElementCount || list.dataset.device !== device) list.replaceChildren(loginEl('p', { className: 'login-empty', textContent: 'Loading…' }));
+  list.dataset.device = device;
+  let providers;
+  try { providers = (await pkgCallOn(device, 'loginProviders')).providers ?? []; }
+  catch (err) { if (load === signinsLoad) list.replaceChildren(loginEl('p', { className: 'login-empty failed', textContent: cleanError(err) })); return; }
+  if (load !== signinsLoad) return; // switched meanwhile
+  const signed = providers.filter(p => p.signedIn).sort((a, b) => a.name.localeCompare(b.name));
+  list.replaceChildren(...signed.map(p => loginEl('div', { className: 'signin-row' },
+    loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
+      loginEl('span', { className: 'login-provider-meta', textContent: p.signedIn === 'oauth' ? 'Subscription' + (p.oauth ? ' · ' + p.oauth : '') : 'API key' })),
+    p.oauth || p.apiKey ? loginButton(p.signedIn === 'oauth' ? 'Sign in again' : 'Replace key', () => openLogin('login', p.id, device)) : null,
+    loginButton('Sign out', async () => { if (await logoutProvider(p, device)) renderSignins(); }, 'danger'))));
+  if (!signed.length) list.append(loginEl('p', { className: 'login-empty', textContent: 'Not signed in to any provider on ' + signinsPlace(device) + ' yet.' }));
+}
+$('signins-add').onclick = () => openLogin('login', '', signinsDevice ?? 'local');
 $('login-back').onclick = () => { cancelLogin(); showLoginList(); renderLoginList(); $('login-filter').focus(); };
 $('login-close').onclick = () => loginDialog.close();
 loginDialog.addEventListener('close', () => { cancelLogin(); showLoginList(); });
