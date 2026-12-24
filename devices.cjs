@@ -103,8 +103,9 @@ function connection(device, { onEvent, onStatus }) {
   };
 }
 
-// file: devices.json; legacy: the single server.json from before; safeStorage: Electron's keyring.
-function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange }) {
+// file: devices.json; legacy: the single server.json from before; safeStorage: Electron's keyring (or a stand-in
+// that says it has none, and keys are kept as they are); localName: this device's name at first (its host name).
+function createDevices({ file, linksFile, legacy, safeStorage, localName, onEvent, onChange }) {
   let data, links;
   const open = new Map(); // server id -> connection
   const changed = () => onChange?.();
@@ -132,7 +133,7 @@ function createDevices({ file, linksFile, legacy, safeStorage, onEvent, onChange
   async function load() {
     data = await readJSON(file, null);
     if (!data) {
-      data = { local: { name: hostname() }, servers: [] };
+      data = { local: { name: localName ?? hostname() }, servers: [] };
       const old = legacy && await readJSON(legacy, null);
       if (old?.url) data.servers.push({ id: randomUUID(), name: new URL(old.url).hostname, url: old.url, ...(old.plain ? { plain: old.plain } : { key: old.key }) });
       await save();

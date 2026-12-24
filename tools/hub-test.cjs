@@ -1,0 +1,109 @@
+// npm run test:hub. Starts a hub server (as the phone runs it, TEXTURE_HUB=1) and a plain server, each with its own scratch home, then drives the hub
+// like the phone page would: add the plain server as a device, move a project there, edit both sides, move it back
+// (a conflict, answered through texture_decide), and check files and owners at each step.
+const { spawn } = require('node:child_process');
+const { mkdirSync, writeFileSync, readFileSync, existsSync } = require('node:fs');
+const { join } = require('node:path');
+const { mkdtempSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const WebSocket = require('ws');
+
+const repo = join(__dirname, '..');
+const base = mkdtempSync(join(tmpdir(), 'texture-hub-test-'));
+const KEY_A = 'hubkey-aaaaaaaaaaaaaaaaaaaaaaaaaa', KEY_B = 'plainkey-bbbbbbbbbbbbbbbbbbbbbbbbb';
+const procs = [];
+function server(name, port, key, extra) {
+  const home = join(base, name);
+  mkdirSync(join(home, 'projects'), { recursive: true });
+  const p = spawn(process.execPath, [join(repo, 'server.cjs')], {
+    env: { PATH: process.env.PATH, HOME: home, PORT: String(port), TEXTURE_HOST: '127.0.0.1', TEXTURE_ACCESS_KEY: key, TEXTURE_SMOKE: '1',
+      PI_CODING_AGENT_DIR: join(home, '.pi/agent'), ...extra },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  p.stdout.on('data', d => process.env.VERBOSE && process.stdout.write(name + ': ' + d));
+  p.stderr.on('data', d => process.stdout.write(name + ' ERR: ' + d));
+  procs.push(p);
+  return home;
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function up(port) { for (let i = 0; i < 50; i++) { try { if ((await fetch('http://127.0.0.1:' + port + '/health')).ok) return; } catch {} await wait(100); } throw Error('server ' + port + ' did not start'); }
+
+function page(port, key, workspace) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws');
+    let id = 1; const pending = new Map(); const events = [];
+    const api = {
+      events,
+      call: (method, ...args) => new Promise((res, rej) => { const n = id++; pending.set(n, { res, rej }); ws.send(JSON.stringify({ id: n, method, args })); }),
+      onDecide: null,
+      close: () => ws.close(),
+    };
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', key, workspace })));
+    ws.on('message', data => {
+      const m = JSON.parse(data);
+      if (m.type === 'welcome') return resolve(api);
+      if (m.type === 'denied') return reject(Error('denied'));
+      if (m.type === 'event') { events.push(m.record); if (m.record.type === 'texture_decide') api.onDecide?.(m.record); return; }
+      if (m.type === 'result') { const c = pending.get(m.id); pending.delete(m.id); m.error != null ? c.rej(Error(m.error)) : c.res(m.result); }
+    });
+    ws.on('error', reject);
+  });
+}
+const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.log('ok  ' + what); };
+
+(async () => {
+  const a = server('phone', 18801, KEY_A, { TEXTURE_HUB: '1' });
+  const b = server('home', 18802, KEY_B, {});
+  await Promise.all([up(18801), up(18802)]);
+  const demo = join(a, 'projects', 'demo');
+  mkdirSync(demo, { recursive: true });
+  writeFileSync(join(demo, 'notes.txt'), 'from the phone\n');
+  const p = await page(18801, KEY_A, demo);
+  await wait(300);
+
+  const list0 = await p.call('devices');
+  check(list0.length === 1 && list0[0].id === 'local' && list0[0].name === 'This phone', 'the hub lists itself as This phone');
+  const added = await p.call('putDevice', null, { name: 'Home server', url: 'http://127.0.0.1:18802', key: KEY_B });
+  check(added.kind === 'server', 'adds the plain server as a device');
+  await wait(800);
+  const list1 = await p.call('devices');
+  check(list1.find(d => d.id === added.id)?.status === 'online', 'the plain server is online');
+  check(p.events.some(e => e.type === 'texture_devices'), 'the page heard the device list change');
+  check((await p.call('projectOwner')).owner === 'local', 'the phone has the project at first');
+
+  const moved = await p.call('moveChat', { to: added.id });
+  check(moved && moved.session == null, 'moves the project to the home server');
+  const remote = join(b, 'projects', 'demo');
+  check(existsSync(join(remote, 'notes.txt')) && readFileSync(join(remote, 'notes.txt'), 'utf8') === 'from the phone\n', 'the file arrived on the home server');
+  check((await p.call('projectOwner')).owner === added.id, 'the home server has the project now');
+  check(p.events.some(e => e.type === 'texture_handoff' && e.text), 'the page heard the move\'s progress');
+  const sessions = await p.call('deviceSessions');
+  check(Array.isArray(sessions.lists) && sessions.owner === added.id, 'deviceSessions answers for the folder');
+  const running = await p.call('deviceCall', added.id, 'running', []);
+  check(Array.isArray(running), 'deviceCall reaches the home server');
+
+  // Both sides change the file: moving back is a conflict, which the page settles.
+  writeFileSync(join(remote, 'notes.txt'), 'edited on the home server\n');
+  writeFileSync(join(demo, 'notes.txt'), 'edited on the phone meanwhile\n');
+  let asked;
+  p.onDecide = record => { asked = record; p.call('decided', record.id, 'from'); };
+  const back = await p.call('moveChat', { to: 'local' });
+  check(asked && asked.conflicts.includes('notes.txt'), 'the conflict was asked of the page');
+  check(back && readFileSync(join(demo, 'notes.txt'), 'utf8') === 'edited on the home server\n', 'the moving side\'s version won, as chosen');
+  check((await p.call('projectOwner')).owner === 'local', 'the phone has the project again');
+
+  // Cancelling a conflict leaves everything where it was.
+  writeFileSync(join(demo, 'notes.txt'), 'phone v3\n');
+  await p.call('moveChat', { to: added.id });
+  writeFileSync(join(remote, 'notes.txt'), 'home v4\n');
+  writeFileSync(join(demo, 'notes.txt'), 'phone v4\n');
+  p.onDecide = record => p.call('decided', record.id, null);
+  const cancelled = await p.call('moveChat', { to: 'local' });
+  check(cancelled === null && (await p.call('projectOwner')).owner === added.id, 'a cancelled conflict leaves the project on the home server');
+
+  await p.call('removeDevice', added.id);
+  check((await p.call('devices')).length === 1, 'removes the device');
+  check(!JSON.parse(readFileSync(join(a, '.texture-server', 'devices.json'), 'utf8')).servers.length, 'devices.json is in the hub server\'s folder');
+  p.close();
+  console.log('Hub test passed');
+})().catch(e => { console.error(e.message); process.exitCode = 1; }).finally(() => { for (const p of procs) p.kill(); setTimeout(() => rmSync(base, { recursive: true, force: true }), 500); });

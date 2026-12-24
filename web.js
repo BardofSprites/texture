@@ -34,6 +34,7 @@
       store.setItem('textureServer', server); store.setItem('textureKey', key);
       phoneUp = true;
       connect();
+      if (started.toolsError) setTimeout(() => alert(started.toolsError), 1500);
     } catch (err) {
       store.removeItem('textureOnPhone');
       setBanner(null);
@@ -93,6 +94,7 @@
     };
   }
   function deliver(record) {
+    if (record.type === 'texture_decide') return decideConflicts(record);
     if (record.seq) seq = Math.max(seq, record.seq);
     if (record.type === 'texture_workspace') store.setItem('textureFolder:' + server, record.cwd);
     listener?.(record);
@@ -137,6 +139,22 @@
     return dialog;
   }
 
+  // A project moving between devices (on a phone that is a hub) found files changed on both sides: which to keep.
+  function decideConflicts({ id, conflicts, movingSide, otherSide }) {
+    const list = conflicts.slice(0, 12).join('\n') + (conflicts.length > 12 ? '\n… and ' + (conflicts.length - 12) + ' more' : '');
+    const answer = choice => { dialog.close(); call('decided', id, choice).catch(() => {}); };
+    const dialog = modal('connect-dialog',
+      el('h2', { textContent: 'Changed in both places' }),
+      el('p', { className: 'connect-note', textContent: conflicts.length + (conflicts.length === 1 ? ' file was' : ' files were') + ' changed both on ' + movingSide + ' and on ' + otherSide + ' since the chat last moved. The version you don’t keep is saved in a backup folder.' }),
+      el('pre', { className: 'runtime-test-output', textContent: list }),
+      el('div', { className: 'actions' },
+        el('button', { type: 'button', textContent: 'Cancel', onclick: () => answer(null) }),
+        el('button', { type: 'button', textContent: 'Keep ' + otherSide + '’s', onclick: () => answer('to') }),
+        el('button', { type: 'button', className: 'primary', textContent: 'Use ' + movingSide + '’s', onclick: () => answer('from') })));
+    dialog.addEventListener('cancel', event => { event.preventDefault(); answer(null); });
+    dialog.showModal();
+  }
+
   // Where to connect and with which key; shown until the server accepts.
   let connectDialog, connectNote;
   function showConnect(problem) {
@@ -159,13 +177,8 @@
     takeLink(address); takeLink(secret);
     if (canRunHere) {
       const here = el('button', { type: 'button', textContent: 'Run on this phone', title: 'Downloads about 100 MB once: Ubuntu, Node and Pi' });
-      here.onclick = () => {
-        store.setItem('textureOnPhone', '1');
-        phoneUp = false;
-        note.classList.remove('error');
-        for (const button of form.querySelectorAll('button')) button.disabled = true;
-        connect();
-      };
+      // The page starts again, as the phone's server is a hub with device calls this page doesn't have yet.
+      here.onclick = () => { store.setItem('textureOnPhone', '1'); location.reload(); };
       form.querySelector('.actions').prepend(here);
       connectNote = text => { note.textContent = text; };
     }
@@ -278,9 +291,13 @@
   const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
     'packages', 'togglePackageResource', 'togglePackageResources', 'packageReadme', 'saveDefaults', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages', 'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout', 'searchPackages', 'catalogPage', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
     'reply', 'running', 'attachChat'];
+  // The phone's own server keeps your devices too (TEXTURE_HUB in server.cjs): the desktop's device calls.
+  const hubCalls = onPhone() ? ['devices', 'putDevice', 'removeDevice', 'deviceCall', 'deviceSessions', 'projectOwner', 'takeOverProject', 'openLinkedFolder',
+    'deviceFolder', 'deviceUpload', 'moveChat', 'copyPiSetup', 'pullPiSetup'] : [];
   window.pi = {
-    ...Object.fromEntries(passthrough.map(name => [name, (...args) => call(name, ...args)])),
+    ...Object.fromEntries([...passthrough, ...hubCalls].map(name => [name, (...args) => call(name, ...args)])),
     remote: true,
+    hub: onPhone(),
     pageURL: artifactURL,
     folder: pickFolder,
     pickFiles,

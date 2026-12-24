@@ -8,6 +8,9 @@
 //   TEXTURE_ACCESS_KEY   the key clients must give; generated and saved on first start when unset
 //   TEXTURE_DATA         where the server keeps its key, previews and uploads (default ~/.texture-server)
 //   TEXTURE_PROJECTS     the folder clients start in (default ~/projects)
+//   TEXTURE_HUB=1        this server also keeps your devices and moves projects between them, as the desktop app
+//                        does (hub.cjs): the Android app's own server ("Run on this phone")
+//   TEXTURE_DEVICE_NAME  with TEXTURE_HUB, what this device is called at first (default "This phone")
 // Pi's own settings, sessions and API keys are Pi's as usual (~/.pi/agent, or keys like ANTHROPIC_API_KEY).
 const http = require('node:http');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
@@ -19,6 +22,8 @@ const { createBackend, attachment, mergeUsage, validUsage } = require('./backend
 const web = require('./web-files.cjs');
 const sync = require('./sync.cjs');
 const pisetup = require('./pisetup.cjs');
+const { createDevices } = require('./devices.cjs');
+const { createHub } = require('./hub.cjs');
 
 const port = Number(process.env.PORT) || 8787;
 const dataDir = process.env.TEXTURE_DATA || join(homedir(), '.texture-server');
@@ -61,6 +66,47 @@ try { away = JSON.parse(require('node:fs').readFileSync(awayFile, 'utf8')) ?? {}
 const saveAway = async () => { await mkdir(dataDir, { recursive: true }); await writeFile(awayFile, JSON.stringify(away), { mode: 0o600 }); };
 backend.setLock(folder => away[folder] ?? null);
 
+// The hub (TEXTURE_HUB=1): your other devices, as the desktop app keeps them. Their events go to every page here,
+// tagged with the device; keys are kept as they are in devices.json, in this server's own folder.
+const clients = new Map(); // clientId -> { backendClient, socket, events, timer }
+const broadcast = record => { for (const e of clients.values()) if (e.socket?.readyState === 1) e.socket.send(JSON.stringify({ type: 'event', record })); };
+let devices, hub;
+if (process.env.TEXTURE_HUB === '1') {
+  devices = createDevices({
+    file: join(dataDir, 'devices.json'), linksFile: join(dataDir, 'handoffs.json'),
+    safeStorage: { isAsyncEncryptionAvailable: async () => false },
+    localName: process.env.TEXTURE_DEVICE_NAME || 'This phone',
+    onEvent: (device, record) => broadcast({ ...record, device }),
+    onChange: () => broadcast({ type: 'texture_devices' }),
+  });
+  const ready = mkdir(dataDir, { recursive: true, mode: 0o700 }).then(() => devices.load()).catch(error => console.error(error));
+  hub = createHub({ devices, ready, backend });
+  // A folder here that moved to another device can be read but not continued: moved from the desktop (away), or
+  // from here (the hub's own links).
+  backend.setLock(folder => away[folder] ?? (devices.ownerOf(folder) === 'local' ? null : devices.name(devices.ownerOf(folder))));
+}
+// One page's hub calls. A conflict in a move is asked of that page (texture_decide, answered with decided).
+function hubHandlers(entry) {
+  if (!hub) return {};
+  const decisions = entry.decisions = new Map();
+  const send = record => { if (entry.socket?.readyState === 1) entry.socket.send(JSON.stringify({ type: 'event', record })); };
+  const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
+  return {
+    ...hub.handlersFor(entry.client, {
+      progress: text => send({ type: 'texture_handoff', text }),
+      decide: (conflicts, movingSide, otherSide) => new Promise(resolve => {
+        const id = randomUUID();
+        const timer = setTimeout(() => { decisions.delete(id); resolve(null); }, 30 * 60_000);
+        decisions.set(id, choice => { clearTimeout(timer); decisions.delete(id); resolve(choice); });
+        send({ type: 'texture_decide', id, conflicts, movingSide, otherSide });
+      }),
+      backups: join(dataDir, 'handoff-backups'),
+      setupBackups: () => join(dataDir, 'backups', 'pi-setup-' + stamp()),
+    }),
+    decided: (id, choice) => decisions.get(id)?.(['from', 'to'].includes(choice) ? choice : null),
+  };
+}
+
 // Usage other devices sent (the desktop app sends its own chats' usage), by device id: { device: { id, name }, at,
 // usage }. The Usage tab here adds them to this server's own, so a phone sees the laptop's chats too.
 const usageDir = join(dataDir, 'usage');
@@ -97,8 +143,7 @@ const server = http.createServer(async (request, response) => {
   reply(404, 'Not found');
 });
 
-// Clients, kept by the id each page picks, for a while after they disconnect, so a phone that slept keeps its chats.
-const clients = new Map(); // clientId -> { backendClient, socket, events, timer }
+// Clients (above), kept by the id each page picks, for a while after they disconnect, so a phone that slept keeps its chats.
 const keepClient = 15 * 60_000;
 
 function inProjects(folder) {
@@ -287,7 +332,7 @@ async function main() {
         } else {
           entry = { client: null };
           entry.client = backend.connect(record => { if (entry.socket?.readyState === 1) entry.socket.send(JSON.stringify({ type: 'event', record })); });
-          entry.handlers = { ...entry.client.handlers, ...serverHandlers(entry) };
+          entry.handlers = { ...entry.client.handlers, ...serverHandlers(entry), ...hubHandlers(entry) };
           clients.set(clientId, entry);
         }
         entry.socket = socket;

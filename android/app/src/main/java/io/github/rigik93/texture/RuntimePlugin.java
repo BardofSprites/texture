@@ -61,6 +61,7 @@ public class RuntimePlugin extends Plugin {
     private static final String GUEST_PATH = "/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
     private volatile boolean busy;
+    private String toolsError;
     // The server outlives the page (a reload connects to it again), not the app.
     private static Process server;
 
@@ -129,6 +130,8 @@ public class RuntimePlugin extends Plugin {
                     stop();
                     install();
                     installServer();
+                    trim();
+                    try { installTools(); } catch (IOException e) { toolsError = e.getMessage(); }
                     installPi();
                     progress("Starting Pi on this phone…");
                     File log = new File(root(), "server.log");
@@ -138,6 +141,7 @@ public class RuntimePlugin extends Plugin {
                     guest.put("TEXTURE_ACCESS_KEY", key);
                     guest.put("TEXTURE_PROJECTS", "/root/projects");
                     guest.put("NODE_ENV", "production");
+                    guest.put("TEXTURE_HUB", "1"); // it keeps your other devices too, as the desktop app does (hub.cjs)
                     ProcessBuilder pb = builder("mkdir -p /root/projects && exec node /opt/texture/server.cjs", false, guest)
                         .redirectErrorStream(true).redirectOutput(log);
                     server = pb.start();
@@ -151,6 +155,7 @@ public class RuntimePlugin extends Plugin {
                 JSObject result = new JSObject();
                 result.put("url", "http://127.0.0.1:" + PORT);
                 result.put("key", key);
+                if (toolsError != null) result.put("toolsError", toolsError);
                 call.resolve(result);
             } catch (Throwable e) {
                 call.reject(e.getMessage() != null ? e.getMessage() : e.toString());
@@ -211,7 +216,56 @@ public class RuntimePlugin extends Plugin {
         delete(dest);
         dest.mkdirs();
         try (InputStream in = new GzipCompressorInputStream(new BufferedInputStream(getContext().getAssets().open("texture-server.tgz")))) { untar(in, dest, 0); }
+        // What Pi is told about this machine: Pi reads AGENTS.md from the project's folder and every folder above it.
+        Files.copy(new File(dest, "phone-agents.md").toPath(), new File(rootfs(), "AGENTS.md").toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
         Files.write(stamp.toPath(), String.valueOf(version).getBytes());
+    }
+
+    // The tools Pi reaches for, from Ubuntu's own packages: once, and again when this list changes.
+    // apt under proot: its download helper normally drops to the _apt user, which proot's pretend root can't do.
+    // Docs and man pages are left out (dpkg's path-exclude, as Ubuntu's minimal images do).
+    private static final String TOOLS = "ca-certificates git openssh-client curl ripgrep fd-find jq less tree zip unzip xz-utils procps python3 python3-pip python3-venv python-is-python3";
+
+    // Pi still works without them, so a failure is reported, not fatal, and not retried on every start until the list
+    // changes (/runtime-test remove starts over).
+    private void installTools() throws Exception {
+        File stamp = new File(root(), ".tools"), failed = new File(root(), ".tools-failed");
+        if (stamp.exists() && new String(Files.readAllBytes(stamp.toPath())).equals(TOOLS)) return;
+        if (failed.exists() && new String(Files.readAllBytes(failed.toPath())).equals(TOOLS)) return;
+        progress("Installing git, Python and other tools (a few minutes)…");
+        String script = String.join("\n",
+            "set -e",
+            "export DEBIAN_FRONTEND=noninteractive",
+            "echo 'APT::Sandbox::User \"root\";' > /etc/apt/apt.conf.d/01texture",
+            "printf 'path-exclude=/usr/share/doc/*\\npath-include=/usr/share/doc/*/copyright\\npath-exclude=/usr/share/man/*\\npath-exclude=/usr/share/info/*\\n' > /etc/dpkg/dpkg.cfg.d/01texture",
+            "apt-get update -q",
+            "apt-get install -y -q --no-install-recommends " + TOOLS,
+            "apt-get clean",
+            "rm -rf /var/lib/apt/lists/*",
+            "ln -sf /usr/bin/fdfind /usr/local/bin/fd",
+            "git --version && python --version && rg --version | head -1");
+        Run run = run(script + " 2>&1", false, 1200);
+        if (run.code != 0) {
+            Files.write(failed.toPath(), TOOLS.getBytes());
+            throw new IOException("Installing git, Python and the other tools failed, so Pi runs without them:\n" + tail(run.output));
+        }
+        Files.write(stamp.toPath(), TOOLS.getBytes());
+    }
+
+    // What the server never needs, from the official downloads as they are: Node's C headers (for building native
+    // add-ons, which node-gyp fetches itself when needed) and docs. Cheap to repeat, so it runs on every start.
+    private void trim() {
+        File rootfs = rootfs();
+        for (String path : new String[] { "opt/node/include", "opt/node/share/doc", "opt/node/CHANGELOG.md", "opt/node/README.md",
+                "usr/share/doc", "usr/share/man", "usr/share/info" }) {
+            File f = new File(rootfs, path);
+            if (f.exists()) delete(f);
+        }
+    }
+
+    private static String tail(String output) {
+        String[] lines = output.trim().split("\n");
+        return String.join("\n", Arrays.copyOfRange(lines, Math.max(0, lines.length - 15), lines.length));
     }
 
     // Pi, from npm, with Ubuntu's npm: once, and again when the version above changes.
@@ -220,7 +274,7 @@ public class RuntimePlugin extends Plugin {
         if (stamp.exists() && new String(Files.readAllBytes(stamp.toPath())).equals(PI)) return;
         progress("Installing Pi (about a minute)…");
         Run run = run("npm install -g --no-fund --no-audit --loglevel=error " + PI + " 2>&1 && pi --version", false, 600);
-        if (run.code != 0) throw new IOException("Couldn't install Pi:\n" + run.output.trim());
+        if (run.code != 0) throw new IOException("Couldn't install Pi:\n" + tail(run.output));
         Files.write(stamp.toPath(), PI.getBytes());
     }
 

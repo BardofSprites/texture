@@ -882,12 +882,13 @@ function controls() {
 }
 
 // Devices (desktop app): the top bar shows where the chat in front runs, this computer or one of your Texture servers.
-// Picking another device moves the chat there, with this folder's files (see moveChat in main.cjs); its gear changes
+// Picking another device moves the chat there, with this folder's files (see moveChat in hub.cjs); its gear changes
 // a device's name, address or key, and Add device adds a server. Each server is one more device: add as many as you like.
 let deviceList = [];
 // Whose packages the Packages tab shows: this computer's or a server's (picked with the same button, see renderDevice).
 let pkgDevice = 'local';
-const pkgServers = () => pi.devices && !pi.remote ? deviceList.filter(d => d.kind === 'server') : [];
+// pi.hub: a phone running its own server, which keeps your devices as the desktop does (hub.cjs).
+const pkgServers = () => pi.devices && (!pi.remote || pi.hub) ? deviceList.filter(d => d.kind === 'server') : [];
 const deviceIcons = {
   local: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>',
   server: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>',
@@ -906,7 +907,7 @@ async function loadOwner() {
   else if (pi.projectHolder) project.holder = await pi.projectHolder().catch(() => null);
 }
 // Why a chat can only be read here: the device that has its project, or null.
-const heldElsewhere = chat => !chat ? null : pi.remote ? project.holder : chat.device !== project.owner ? project.name : null;
+const heldElsewhere = chat => !chat ? null : pi.remote && !pi.hub ? project.holder : chat.device !== project.owner ? project.name : null;
 // Where new chats of this folder run: the device that has it, if it can be reached.
 const reachable = id => id === 'local' || !['offline', 'denied'].includes(deviceOf(id).status);
 const workDevice = () => !pi.projectOwner || reachable(project.owner) ? project.owner : 'local';
@@ -917,7 +918,7 @@ function setHandoff(text) { handoffText = text; controls(); }
 function renderOwnerBar(held) {
   $('owner-bar').hidden = !held;
   if (!held) return;
-  if (pi.remote) {
+  if (pi.remote && !pi.hub) {
     $('owner-text').textContent = 'This project is on ' + held + '. Move it back from there to continue here.';
     $('owner-move').hidden = $('owner-take').hidden = true;
     return;
@@ -4675,7 +4676,7 @@ async function signOut(p) {
 // Settings › Sign-ins: the providers Pi is signed in to, on this computer or a server, each with Sign out, and
 // Sign in to a provider (the /login window).
 let signinsDevice = null, signinsLoad = 0;
-const signinsPlace = id => id === 'local' && pi.remote ? 'the server' : deviceLabel(id);
+const signinsPlace = id => id === 'local' && pi.remote && !pi.hub ? 'the server' : deviceLabel(id);
 async function renderSignins() {
   const servers = pkgServers();
   if (!signinsDevice || (signinsDevice !== 'local' && !servers.some(d => d.id === signinsDevice))) signinsDevice = active?.device && servers.some(d => d.id === active.device) ? active.device : 'local';

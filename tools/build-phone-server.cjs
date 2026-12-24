@@ -11,7 +11,7 @@ const root = join(__dirname, '..');
 const out = join(root, 'android', 'app', 'src', 'main', 'assets', 'texture-server.tgz');
 
 // The Dockerfile's COPY lines name the server's files: take them from there, so the two can't drift apart.
-const files = ['package.json'];
+const files = ['package.json', 'phone-agents.md']; // phone-agents.md: what Pi is told about the phone (RuntimePlugin.java)
 for (const line of readFileSync(join(root, 'Dockerfile'), 'utf8').split('\n')) {
   const m = /^COPY (?!--)(.+) \S+$/.exec(line.trim());
   if (m && /\b(server|backend)\.cjs\b|^pi\//.test(m[1])) files.push(...m[1].split(/\s+/));
