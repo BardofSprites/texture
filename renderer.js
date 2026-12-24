@@ -843,10 +843,13 @@ function textOf(content) {
 let handoffText = null; // a chat moving between devices: see Devices below
 // In the Android app: while any chat works, the app is kept running out of sight (WorkService.java), so it stays
 // connected and can say when Pi finishes; it is let go as soon as nothing is working.
-let workingText = null;
+// So is a sign-in, when Pi runs on the phone itself: you finish it in the browser, with the app out of sight, and
+// Android cuts a background app off the internet (all but 127.0.0.1), so Pi could take the browser's answer but
+// not fetch the key with it ("fetch failed").
+let workingText = null, signingIn = null;
 function keepRunning() {
   const busy = [...chats.values()].filter(c => c.busy);
-  const text = !busy.length ? null : busy.length === 1 ? busy[0].title || 'New chat' : busy.length + ' chats';
+  const text = !busy.length ? signingIn : busy.length === 1 ? busy[0].title || 'New chat' : busy.length + ' chats';
   if (text === workingText) return;
   // A new title for the notification only while you're here: Android won't let it be started again from the background.
   if (text !== null && workingText !== null && document.hidden) return;
@@ -1163,7 +1166,8 @@ function editDevice(device) {
     catch (err) { note(cleanError(err), true); }
   };
   $('device-dialog').showModal();
-  $('device-name-input').focus();
+  // On a touch screen the keyboard comes up only when you tap a field (it would cover the form).
+  if (touchScreen.matches) document.activeElement?.blur(); else $('device-name-input').focus();
 }
 $('device-cancel').onclick = () => $('device-dialog').close();
 // Dialogs close on a click outside them (on the dimmed backdrop), as on Escape: a press and release both outside, so
@@ -4411,7 +4415,15 @@ document.addEventListener('keydown', event => {
 // flows (login.mjs) on the device the chat in front runs on, and shows each step here: a sign-in page to open, a
 // device code to enter, a field for an API key or a pasted code. Pi saves the credential; Texture never sees it again.
 const loginDialog = $('login-dialog');
-const login = { device: 'local', mode: 'login', providers: [], provider: null, running: false, cancelled: false };
+const login = { device: 'local', mode: 'login', providers: [], provider: null, cancelled: false };
+{ // running: a sign-in underway, which keeps the app running out of sight when Pi is on this phone (see keepRunning)
+  let running = false;
+  Object.defineProperty(login, 'running', { enumerable: true, get: () => running, set: value => {
+    running = value;
+    signingIn = running && pi.hub && login.device === 'local' ? 'Signing in' + (login.provider?.name ? ' to ' + login.provider.name : '') : null;
+    keepRunning();
+  } });
+}
 const loginCall = (method, ...args) => pkgCallOn(login.device, method, ...args);
 const loginRemote = () => !!pi.remote || login.device !== 'local'; // the browser that signs in is not where Pi runs
 function loginEl(tag, props = {}, ...children) {

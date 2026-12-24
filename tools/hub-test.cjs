@@ -62,7 +62,7 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   await wait(300);
 
   const list0 = await p.call('devices');
-  check(list0.length === 1 && list0[0].id === 'local' && list0[0].name === 'This phone', 'the hub lists itself as This phone');
+  check(list0.length === 1 && list0[0].id === 'local' && list0[0].name === 'Local', 'the hub lists itself as Local');
   const added = await p.call('putDevice', null, { name: 'Home server', url: 'http://127.0.0.1:18802', key: KEY_B });
   check(added.kind === 'server', 'adds the plain server as a device');
   await wait(800);

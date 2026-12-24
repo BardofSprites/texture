@@ -10,7 +10,7 @@
 //   TEXTURE_PROJECTS     the folder clients start in (default ~/projects)
 //   TEXTURE_HUB=1        this server also keeps your devices and moves projects between them, as the desktop app
 //                        does (hub.cjs): the Android app's own server ("Run on this phone")
-//   TEXTURE_DEVICE_NAME  with TEXTURE_HUB, what this device is called at first (default "This phone")
+//   TEXTURE_DEVICE_NAME  with TEXTURE_HUB, what this device is called at first (default "Local")
 // Pi's own settings, sessions and API keys are Pi's as usual (~/.pi/agent, or keys like ANTHROPIC_API_KEY).
 const http = require('node:http');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
@@ -75,12 +75,14 @@ if (process.env.TEXTURE_HUB === '1') {
   devices = createDevices({
     file: join(dataDir, 'devices.json'), linksFile: join(dataDir, 'handoffs.json'),
     safeStorage: { isAsyncEncryptionAvailable: async () => false },
-    localName: process.env.TEXTURE_DEVICE_NAME || 'This phone',
+    localName: process.env.TEXTURE_DEVICE_NAME || 'Local',
     onEvent: (device, record) => broadcast({ ...record, device }),
     onChange: () => broadcast({ type: 'texture_devices' }),
   });
   const ready = mkdir(dataDir, { recursive: true, mode: 0o700 }).then(() => devices.load()).catch(error => console.error(error));
   hub = createHub({ devices, ready, backend });
+  // Called "This phone" by the first version: now "Local", unless you renamed it.
+  ready.then(() => { if (devices.me().name === 'This phone') return devices.put('local', { name: 'Local' }); }).catch(() => {});
   // A folder here that moved to another device can be read but not continued: moved from the desktop (away), or
   // from here (the hub's own links).
   backend.setLock(folder => away[folder] ?? (devices.ownerOf(folder) === 'local' ? null : devices.name(devices.ownerOf(folder))));

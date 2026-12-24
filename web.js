@@ -34,7 +34,8 @@
       store.setItem('textureServer', server); store.setItem('textureKey', key);
       phoneUp = true;
       connect();
-      if (started.toolsError) setTimeout(() => alert(started.toolsError), 1500);
+      // A notice in the chat, not a popup: Pi works without the extra tools, so nothing has to stop for it.
+      if (started.toolsError) setTimeout(() => typeof notice === 'function' ? notice(started.toolsError) : alert(started.toolsError), 1500);
     } catch (err) {
       store.removeItem('textureOnPhone');
       setBanner(null);
@@ -201,7 +202,9 @@
     connectDialog = modal('connect-dialog', form);
     connectDialog.addEventListener('cancel', event => event.preventDefault());
     connectDialog.showModal();
-    (sameOrigin || server ? secret : address).focus();
+    // On a touch screen the keyboard comes up only when you tap a field: it would cover the buttons (Run on this phone).
+    if (matchMedia('(pointer: coarse)').matches) document.activeElement?.blur();
+    else (sameOrigin || server ? secret : address).focus();
   }
   function hideConnect() { connectDialog?.close(); connectDialog = null; connectNote = null; }
 

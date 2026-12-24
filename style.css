@@ -1070,6 +1070,7 @@ body[data-view="usage"] .bar .device-wrap { margin-left: 0; }
 
 /* Texture server (web.js): connecting, the folder picker, files shown from the server. */
 #connection-banner { position: fixed; z-index: 60; top: env(safe-area-inset-top); left: 50%; transform: translateX(-50%); margin-top: 8px; padding: 6px 14px;
+  width: max-content; max-width: calc(100vw - 32px); box-sizing: border-box; text-align: center;
   border-radius: 999px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); font-size: 13px; box-shadow: 0 4px 20px var(--shadow); }
 .connect-dialog form, .folder-dialog, .file-dialog { display: flex; flex-direction: column; gap: 12px; }
 .connect-dialog label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
@@ -1143,6 +1144,8 @@ dialog .actions { display: flex; gap: 8px; }
 .pi-setup-icon { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .pi-setup-icon svg { width: 19px; height: 19px; }
 .pi-setup-text { flex: 1; min-width: 0; }
+/* A phone: Send and Get go under the text, which otherwise gets a word per line. */
+@media (max-width: 700px) { .pi-setup-head { flex-wrap: wrap; } .pi-setup-text { flex-basis: calc(100% - 46px); } .pi-setup-head .pi-setup-buttons { flex: 1 1 100%; gap: 8px; } .pi-setup-head .pi-setup-button { flex: 1; justify-content: center; } }
 .device-form .pi-setup-text h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .device-form .pi-setup-text p { margin: 1px 0 0; font-size: 12.5px; color: var(--muted); }
 .pi-setup-buttons { display: flex; gap: 6px; flex: none; }
@@ -1304,7 +1307,15 @@ dialog .actions { display: flex; gap: 8px; }
 .login-progress { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .login-progress::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: login-spin .8s linear infinite; }
 @keyframes login-spin { to { transform: rotate(360deg); } }
-@media (max-width: 700px) { .login-dialog { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; border: 0; } .login-provider { padding: 12px 10px; } }
+/* A phone: the whole screen, as the catalog and Settings are: clear of the status and navigation bars (#66), and
+   fitted to the part above the keyboard (--view-top, --view-height; see renderer.js), so the keyboard can't push it up. */
+@media (max-width: 700px) {
+  .login-dialog { position: fixed; inset: auto; left: 0; top: var(--view-top, 0px); width: 100%; max-width: none; height: var(--view-height, 100dvh); max-height: none;
+    margin: 0; border-radius: 0; border: 0; box-sizing: border-box;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .login-dialog.in-flow { --login-top: 0px; }
+  .login-provider { padding: 12px 10px; }
+}
 @media (prefers-reduced-motion: reduce) { .login-progress::before { animation: none; } }
 
 /* Settings › Sign-ins: one row per provider Pi is signed in to, with its actions. */
