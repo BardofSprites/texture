@@ -484,18 +484,18 @@
   await until(() => document.querySelector('#login-dialog').open && smokeRow(), 'Login dialog did not list providers: ' + document.querySelector('#login-list').textContent);
   // Each provider has its logo, or its initial where there is none.
   if (smokeRow().querySelector('.provider-icon.initial')?.textContent !== 'S' || !providerMarkFor('anthropic') || providerMarkFor('smoke-ai')) throw Error('Provider icons are wrong');
-  // Picking it shows two cards, Subscription and API key, and starts nothing. The subscription card opens the browser
+  // Picking it shows two cards, Sign in and API key, and starts nothing. The sign-in card opens the browser
   // (stubbed here), with the paste box open below and a switch above to the API key.
   smokeRow().click();
   const loginTabs = () => [...loginFlow().querySelectorAll('.login-tabs [role=tab]')];
   const loginCards = () => [...loginFlow().querySelectorAll('.login-choice strong')].map(c => c.textContent).join();
-  if (loginCards() !== 'Subscription,API key' || loginTabs().length || login.running || !document.querySelector('#login-title').textContent.includes('Smoke AI')) throw Error('Login did not offer the two ways to sign in: ' + loginFlow().textContent);
+  if (loginCards() !== 'Sign in,API key' || loginTabs().length || login.running || !document.querySelector('#login-title').textContent.includes('Smoke AI')) throw Error('Login did not offer the two ways to sign in: ' + loginFlow().textContent);
   loginFlow().querySelector('.login-choice').click();
-  await until(() => loginTabs().map(t => t.textContent + ':' + t.getAttribute('aria-selected')).join() === 'Subscription:true,API key:false' && loginFlow().textContent.includes('Waiting for the browser…') && loginFlow().querySelector('.login-paste .login-form input'), 'Subscription sign-in did not wait for the browser: ' + loginFlow().textContent);
+  await until(() => loginTabs().map(t => t.textContent + ':' + t.getAttribute('aria-selected')).join() === 'Sign in:true,API key:false' && loginFlow().textContent.includes('Waiting for the browser…') && loginFlow().querySelector('.login-paste .login-form input'), 'Account sign-in did not wait for the browser: ' + loginFlow().textContent);
   document.querySelector('#login-back').click();
   if (document.querySelector('#login-pick').hidden || loginFlow().childElementCount || document.querySelector('#login-title').textContent !== 'Sign in to a provider') throw Error('Back did not cancel the sign-in');
   smokeRow().click();
-  if (loginCards() !== 'Subscription,API key') throw Error('The cards did not come back');
+  if (loginCards() !== 'Sign in,API key') throw Error('The cards did not come back');
   loginFlow().querySelectorAll('.login-choice')[1].click();
   await until(() => loginTabs()[1]?.getAttribute('aria-selected') === 'true' && loginFlow().querySelector('.login-form input[type=password]') && !loginFlow().querySelector('.login-paste'), 'API key sign-in did not ask for the key: ' + loginFlow().textContent);
   loginFlow().querySelector('.login-form input').value = 'smoke-key';

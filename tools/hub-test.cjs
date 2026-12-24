@@ -55,6 +55,15 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   const a = server('phone', 18801, KEY_A, { TEXTURE_HUB: '1' });
   const b = server('home', 18802, KEY_B, {});
   await Promise.all([up(18801), up(18802)]);
+  // A project the home server had before the phone knew it.
+  const own = join(b, 'projects', 'own-app'), ownChats = join(b, '.pi/agent/sessions', '--' + own.slice(1).replace(/\//g, '-') + '--');
+  mkdirSync(own, { recursive: true }); mkdirSync(ownChats, { recursive: true });
+  writeFileSync(join(own, 'app.txt'), 'made on the home server\n');
+  const at = new Date().toISOString();
+  writeFileSync(join(ownChats, 'own.jsonl'), [
+    { type: 'session', version: 3, id: 'own', timestamp: at, cwd: own },
+    { type: 'message', id: 'm1', parentId: null, timestamp: at, message: { role: 'user', content: 'Chat from the server', timestamp: Date.now() } },
+  ].map(JSON.stringify).join('\n') + '\n');
   const demo = join(a, 'projects', 'demo');
   mkdirSync(demo, { recursive: true });
   writeFileSync(join(demo, 'notes.txt'), 'from the phone\n');
@@ -70,6 +79,22 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   check(list1.find(d => d.id === added.id)?.status === 'online', 'the plain server is online');
   check(p.events.some(e => e.type === 'texture_devices'), 'the page heard the device list change');
   check((await p.call('projectOwner')).owner === 'local', 'the phone has the project at first');
+
+  // Its own projects are listed at once, nothing is made here until one is opened.
+  const listed = await p.call('deviceSessions');
+  const offer = listed.lists.find(l => l.offered);
+  const ownHere = join(a, 'projects', 'own-app');
+  check(offer?.cwd === ownHere && offer.sessions[0].title === 'Chat from the server' && listed.owners[ownHere] === added.id, 'a server\'s own chats are listed when it is added');
+  check(!existsSync(ownHere), 'no folder is made for them yet');
+  await p.call('openLinkedFolder', ownHere);
+  check((await p.call('projectOwner')).owner === added.id, 'opening one links it, still on the home server');
+  const linkedList = await p.call('deviceSessions');
+  check(!linkedList.lists.some(l => l.offered) && linkedList.lists.some(l => !l.cwd && l.sessions.length === 1), 'it is then listed once, as this folder\'s');
+  const transcript = await p.call('deviceCall', added.id, 'readTranscript', [offer.sessions[0].path]);
+  check(JSON.stringify(transcript).includes('Chat from the server'), 'its chat can be read');
+  await p.call('moveChat', { to: 'local' });
+  check(readFileSync(join(ownHere, 'app.txt'), 'utf8') === 'made on the home server\n' && (await p.call('sessions')).some(s => s.here && s.title === 'Chat from the server'), 'it moves here with its files and chats');
+  await p.call('setFolder', demo);
 
   const moved = await p.call('moveChat', { to: added.id });
   check(moved && moved.session == null, 'moves the project to the home server');

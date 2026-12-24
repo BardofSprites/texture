@@ -1104,6 +1104,8 @@ dialog .actions { display: flex; gap: 8px; }
 .device-dot[data-status="connecting"] { background: var(--warn); }
 .device-dot[data-status="denied"] { background: var(--danger); }
 .device-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 230px; max-width: 320px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); box-shadow: 0 10px 30px var(--shadow); }
+/* Opened from a folder in the sidebar it sits on the page itself, above the phone's sidebar drawer (50). */
+body > .device-menu { z-index: 55; }
 .device-row { display: flex; align-items: center; border-radius: 8px; }
 .device-button, .device-option, .device-gear, .device-add { border: 0; }
 .device-row.current { background: var(--panel); }
@@ -1241,7 +1243,7 @@ dialog .actions { display: flex; gap: 8px; }
 #settings-nav.active { color: var(--accent); background: color-mix(in srgb, var(--text) 8%, transparent); }
 
 /* /login and /logout: sign in to a model provider. A list of providers, then the steps of the one picked. */
-/* Its top edge stays put and it grows downward, so the Subscription / API key switch doesn't move as screens change
+/* Its top edge stays put and it grows downward, so the Sign in / API key switch doesn't move as screens change
    height. The provider list sits high, as it is tall; a provider's screens are short, so they sit lower, nearer the
    middle where the mouse is. On phones it fills the screen instead (below). */
 .login-dialog { --login-top: min(14vh, 120px); width: min(520px, calc(100vw - 32px)); margin: var(--login-top) auto auto; max-height: min(680px, calc(100dvh - var(--login-top) - 24px)); padding: 0; overflow: hidden; }

@@ -231,7 +231,7 @@ async function decide(conflicts, movingSide, otherSide) {
 const backupsDir = () => join(app.getPath('userData'), 'handoff-backups');
 const progress = text => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_handoff', text }); };
 // Devices and moving projects between them (hub.cjs, shared with the phone's own server).
-const hubHandlers = createHub({ devices, ready: devicesReady, backend }).handlersFor(client, {
+const hubHandlers = createHub({ devices, ready: devicesReady, backend, projects: join(app.getPath('home'), 'projects') }).handlersFor(client, {
   setWorkspace, decide, progress, backups: backupsDir(),
   setupBackups: () => join(app.getPath('userData'), 'pi-setup-backups', new Date().toISOString().replace(/[:.]/g, '-')),
 });

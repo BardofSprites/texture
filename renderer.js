@@ -939,6 +939,7 @@ $('owner-take').onclick = async () => {
   try { await pi.takeOverProject(); await loadOwner(); controls(); refreshHistory(); notice('This project is on ' + deviceOf('local').name + ' now.'); }
   catch (err) { error(cleanError(err)); }
 };
+let serversOnline = [];
 async function loadDevices() {
   if (!pi.devices) return;
   deviceList = await pi.devices().catch(() => deviceList);
@@ -948,6 +949,11 @@ async function loadDevices() {
     if (chat === active) { active = undefined; activate(createChat()); }
   }
   controls();
+  // A server that was just added, or can be reached again, has chats to list.
+  const online = deviceList.filter(d => d.kind === 'server' && d.status === 'online').map(d => d.id);
+  const joined = online.some(id => !serversOnline.includes(id));
+  serversOnline = online;
+  if (joined) refreshHistory();
   if (!$('device-menu').hidden) renderDeviceMenu();
   if (pkgDevice !== 'local' && !deviceList.some(d => d.id === pkgDevice)) switchPkgDevice('local'); // a removed server
   renderDevice();
@@ -2008,14 +2014,15 @@ async function refreshHistory() {
   const remote = servers ? await pi.deviceSessions().catch(() => null) : null;
   if (remote) linkedOwners = remote.owners ?? {};
   if (remote?.lists.length) {
-    for (const { device, cwd, folder, sessions: list, running } of remote.lists) {
-      const where = cwd ? { here: false, cwd, folder } : {}; // another folder's chats, kept on a server
+    for (const { device, cwd, folder, offered, sessions: list, running } of remote.lists) {
+      const where = cwd ? { here: false, cwd, folder, offered } : {}; // another folder's chats, kept on a server
       for (const s of list) all.push({ ...s, ...where, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
     }
     const fileName = path => path.split(/[\\/]/).pop();
     // Both sides have a copy of each chat that moved: the list shows the one where its project is.
     const ownerOf = s => s.here === false ? linkedOwners[s.cwd] ?? 'local' : project.owner;
-    all = all.filter(s => s.device === ownerOf(s) || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
+    // A server's own project (offered) isn't linked to a folder here: where one here has the same chat, that one shows.
+    all = all.filter(s => (s.device === ownerOf(s) && !s.offered) || !all.some(o => o !== s && fileName(o.path) === fileName(s.path)));
     all.sort((a, b) => b.modified - a.modified);
   }
   if (round < historyShown) return;
@@ -4473,7 +4480,7 @@ function renderLoginList() {
     .filter(p => !filter || (p.name + ' ' + p.id + ' ' + (p.oauth ?? '') + ' ' + (p.apiKey ?? '')).toLowerCase().includes(filter))
     .sort((a, b) => (!!b.signedIn - !!a.signedIn) || (!!b.oauth - !!a.oauth) || a.name.localeCompare(b.name));
   const rows = shown.map(p => {
-    const methods = [p.oauth && 'Subscription', p.apiKey && 'API key'].filter(Boolean).join(' · ');
+    const methods = [p.oauth && 'Sign in', p.apiKey && 'API key'].filter(Boolean).join(' · ');
     const row = loginEl('button', { type: 'button', className: 'login-provider', onclick: () => login.mode === 'login' ? pickProvider(p) : signOut(p) },
       providerIcon(p), loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
         loginEl('span', { className: 'login-provider-meta', textContent: login.mode === 'login' ? methods : 'Signed in with ' + (p.signedIn === 'oauth' ? 'a subscription' : 'an API key') })),
@@ -4504,18 +4511,18 @@ function pickProvider(p, type) {
   const card = (t, title, line) => loginEl('button', { type: 'button', className: 'login-choice', title: t === 'oauth' ? p.oauth : p.apiKey, onclick: () => startLogin(p, t) },
     loginEl('span', { className: 'login-choice-icon', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true">' + choiceIcons[t] + '</svg>' }),
     loginEl('span', { className: 'login-choice-text' }, loginEl('strong', { textContent: title }), loginEl('span', { textContent: line })));
-  const cards = loginEl('div', { className: 'login-choices' }, card('oauth', 'Subscription', 'Sign in with browser'), p.apiKey ? card('api_key', 'API key', 'Paste a key') : null);
+  const cards = loginEl('div', { className: 'login-choices' }, card('oauth', 'Sign in', 'With your account, in the browser'), p.apiKey ? card('api_key', 'API key', 'Paste a key') : null);
   loginBody().append(cards);
   if (!touchScreen.matches) cards.querySelector('button').focus();
 }
-// One screen per provider: its name up top, the Subscription / API key switch once one is picked (when it has both),
+// One screen per provider: its name up top, the Sign in / API key switch once one is picked (when it has both),
 // then Pi's steps.
 function showLoginFlow(p, type) {
   login.provider = p;
   $('login-title').replaceChildren(providerIcon(p), loginEl('span', { textContent: p.name }));
   $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
   loginDialog.classList.add('in-flow');
-  const tabs = type && p.oauth && p.apiKey ? loginEl('div', { className: 'login-tabs', role: 'tablist' }, ...[['oauth', 'Subscription', p.oauth], ['api_key', 'API key', p.apiKey]].map(([t, label, detail]) => {
+  const tabs = type && p.oauth && p.apiKey ? loginEl('div', { className: 'login-tabs', role: 'tablist' }, ...[['oauth', 'Sign in', p.oauth], ['api_key', 'API key', p.apiKey]].map(([t, label, detail]) => {
     const tab = loginButton(label, () => { if (t !== login.type) startLogin(p, t); });
     tab.setAttribute('role', 'tab');
     tab.setAttribute('aria-selected', String(t === type));
@@ -4711,7 +4718,7 @@ async function renderSignins() {
   const signed = providers.filter(p => p.signedIn).sort((a, b) => a.name.localeCompare(b.name));
   list.replaceChildren(...signed.map(p => loginEl('div', { className: 'signin-row' },
     providerIcon(p), loginEl('span', { className: 'login-provider-text' }, loginEl('strong', { textContent: p.name }),
-      loginEl('span', { className: 'login-provider-meta', textContent: p.signedIn === 'oauth' ? 'Subscription' + (p.oauth ? ' · ' + p.oauth : '') : 'API key' })),
+      loginEl('span', { className: 'login-provider-meta', textContent: p.signedIn === 'oauth' ? 'Account' + (p.oauth ? ' · ' + p.oauth : '') : 'API key' })),
     p.oauth || p.apiKey ? loginButton(p.signedIn === 'oauth' ? 'Sign in again' : 'Replace key', () => openLogin('login', p.id, device, p.signedIn)) : null,
     loginButton('Sign out', async () => { if (await logoutProvider(p, device)) renderSignins(); }, 'danger'))));
   if (!signed.length) list.append(loginEl('p', { className: 'login-empty', textContent: 'Not signed in to any provider on ' + signinsPlace(device) + ' yet.' }));

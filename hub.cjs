@@ -4,9 +4,9 @@
 // the phone gets the same device picker, shared sidebar and moving chats.
 //
 // createHub is one per process (one device list); handlersFor gives one page's calls, for its folder (client).
-const { basename, dirname, isAbsolute, resolve } = require('node:path');
+const { basename, dirname, isAbsolute, join, resolve } = require('node:path');
 const { homedir } = require('node:os');
-const { readFile, stat } = require('node:fs/promises');
+const { mkdir, readdir, readFile, stat } = require('node:fs/promises');
 const handoffs = require('./handoff.cjs');
 const pisetup = require('./pisetup.cjs');
 
@@ -17,9 +17,40 @@ const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 
   // Signing in to model providers on a server.
   'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout']);
 
-// devices: createDevices(); ready: its load(); backend: createBackend().
-function createHub({ devices, ready, backend }) {
+// devices: createDevices(); ready: its load(); backend: createBackend(). projects: where a server's own projects get
+// their folder here.
+function createHub({ devices, ready, backend, projects }) {
   let moving = false;
+
+  // Projects a server has of its own, never moved there from here. Their chats are listed too, each under the folder
+  // it would have here; that folder is made, and linked to the server's, once you open or move the project (adopt).
+  const offered = new Map(); // folder here -> { id, remote }
+  async function offer(id, remote) {
+    const slug = text => text.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '');
+    const name = slug(basename(remote)) || 'project', other = name + '-' + (slug(devices.name(id)).toLowerCase() || 'server');
+    for (let n = 0; ; n++) {
+      const local = join(projects, n === 0 ? name : n === 1 ? other : other + '-' + n);
+      // Never a folder with something in it, or one that is linked: it isn't this project.
+      const files = await readdir(local).catch(err => err.code === 'ENOENT' ? [] : null);
+      for (const [had, o] of offered) if (o.id === id && o.remote === remote) return had;
+      if (offered.has(local) || devices.linkedFolders().includes(local) || !files || files.length) continue;
+      offered.set(local, { id, remote });
+      return local;
+    }
+  }
+  async function adopt(local) {
+    const o = offered.get(local);
+    if (!o) return;
+    if (!devices.ids().includes(o.id)) { offered.delete(local); throw Error('That device was removed.'); }
+    const conn = devices.conn(o.id);
+    await conn.call('setFolder', o.remote);
+    const holder = await conn.call('projectHolder');
+    if (holder) throw Error('This project is on ' + holder + ' now. Move it to ' + devices.name(o.id) + ' from there first.');
+    await mkdir(local, { recursive: true });
+    await devices.setLink(local, o.id, { remote: o.remote, base: null });
+    await devices.setOwner(local, o.id);
+    offered.delete(local);
+  }
   const { sessionRoot } = backend;
 
   // A folder on the server for a project moved there the first time: its name, or its name with a number if a
@@ -96,15 +127,44 @@ function createHub({ devices, ready, backend }) {
           owners[cwd] = devices.ownerOf(cwd);
           return Object.entries(devices.link(cwd).devices).filter(([id]) => devices.ids().includes(id) && devices.conn(id).status === 'online')
             .map(async ([id, { remote }]) => {
-              try { return { device: id, cwd, folder: folderName(cwd), sessions: await devices.conn(id).call('folderSessions', remote), running: [] }; }
+              const conn = devices.conn(id);
+              // folderSessions reads only inside the server's projects folder. A project of its own from elsewhere
+              // there (or that folder itself) is found in its general list.
+              const list = () => conn.call('folderSessions', remote).catch(async () => (await conn.call('sessions')).filter(s => (s.cwd ?? conn.workspace) === remote));
+              try { return { device: id, cwd, folder: folderName(cwd), sessions: await list(), running: [] }; }
               catch { return null; }
             });
         });
-        return { lists: [...lists, ...await Promise.all(others)].filter(Boolean), owner, ownerName: devices.name(owner), owners };
+        const known = [...lists, ...await Promise.all(others)].filter(Boolean);
+        // The servers' own projects. (Asked after the lists above, which put each connection in this folder's copy.)
+        const own = await Promise.all(devices.online().map(async id => {
+          try {
+            const conn = devices.conn(id);
+            if (!conn.workspace) await conn.call('setFolder', (await conn.call('syncInfo')).projects); // just connected
+            const [sessions, running] = await Promise.all([conn.call('sessions'), conn.call('running')]);
+            const linked = new Set(devices.linkedFolders().map(cwd => devices.link(cwd).devices[id]?.remote));
+            const folders = new Map();
+            for (const s of sessions) {
+              const remote = s.cwd ?? conn.workspace;
+              if (!remote || s.held || linked.has(remote)) continue;
+              if (!folders.has(remote)) folders.set(remote, []);
+              folders.get(remote).push(s);
+            }
+            const found = [];
+            for (const [remote, list] of folders) {
+              const cwd = await offer(id, remote);
+              owners[cwd] = id;
+              found.push({ device: id, cwd, folder: folderName(cwd), offered: true, sessions: list, running });
+            }
+            return found;
+          } catch { return []; }
+        }));
+        return { lists: [...known, ...own.flat()], owner, ownerName: devices.name(owner), owners };
       },
       // Switching to one of your folders that is linked to a server, for opening its chats there or starting one.
       openLinkedFolder: async cwd => {
         await ready;
+        if (typeof cwd === 'string') await adopt(cwd);
         if (typeof cwd !== 'string' || !devices.linkedFolders().includes(cwd)) throw Error('Unknown folder');
         if (!(await stat(cwd).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + cwd);
         if (cwd !== client.workspace) setWorkspace(cwd);
@@ -159,6 +219,7 @@ function createHub({ devices, ready, backend }) {
         if (moving) throw Error('A project is already moving.');
         const elsewhere = folder != null && folder !== client.workspace;
         if (elsewhere && (typeof folder !== 'string' || !isAbsolute(folder) || resolve(folder) !== folder || sessionFile != null)) throw Error('Unknown folder');
+        if (elsewhere) await adopt(folder);
         if (elsewhere && !(await stat(folder).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + folder);
         const local = elsewhere ? folder : client.workspace, from = devices.ownerOf(local);
         if (!['local', ...devices.ids()].includes(to) || from === to) throw Error('Unknown device');

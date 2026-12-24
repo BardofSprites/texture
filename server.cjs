@@ -80,7 +80,7 @@ if (process.env.TEXTURE_HUB === '1') {
     onChange: () => broadcast({ type: 'texture_devices' }),
   });
   const ready = mkdir(dataDir, { recursive: true, mode: 0o700 }).then(() => devices.load()).catch(error => console.error(error));
-  hub = createHub({ devices, ready, backend });
+  hub = createHub({ devices, ready, backend, projects });
   // Called "This phone" by the first version: now "Local", unless you renamed it.
   ready.then(() => { if (devices.me().name === 'This phone') return devices.put('local', { name: 'Local' }); }).catch(() => {});
   // A folder here that moved to another device can be read but not continued: moved from the desktop (away), or
@@ -236,6 +236,11 @@ function serverHandlers(entry) {
       return join(dir, name);
     },
     folderSessions: folder => client.handlers.folderSessions(inProjects(folder)),
+    // held: the device a chat's project moved to, so another device doesn't offer the copy left here (see hub.cjs).
+    sessions: async () => (await client.handlers.sessions()).map(s => {
+      const held = away[s.here ? client.workspace : s.cwd];
+      return held ? { ...s, held } : s;
+    }),
     // A project moving away from here, or back. Moving away waits for its chats to finish.
     projectHolder: () => (client.workspace && away[client.workspace]) ?? null,
     releaseProject: async (folder, holder) => {
