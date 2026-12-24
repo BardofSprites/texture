@@ -2431,6 +2431,33 @@ transcripts.addEventListener('click', async event => {
 
 const fmt = n => (n ?? 0).toLocaleString();
 
+// A hidden test, in the Android app only, of running Pi on the phone itself (RuntimePlugin.java): /runtime-test
+// downloads Ubuntu and Node (about 60 MB, once) and runs a few commands in them; /runtime-test remove deletes them.
+async function runtimeTest(args, chat = active) {
+  const native = method => window.Capacitor.nativePromise('TextureRuntime', method, {});
+  const line = item('Texture', 'notice', chat);
+  if (args === 'remove') {
+    line.textContent = 'Removing the test files…';
+    try { await native('remove'); line.textContent = 'Removed the test files.'; } catch (err) { line.textContent = 'Couldn\'t remove them: ' + (err.message ?? err); }
+    return;
+  }
+  line.textContent = 'Starting the test…';
+  window.textureRuntimeProgress = text => { line.textContent = text; };
+  try {
+    const r = await native('test');
+    line.textContent = (r.ok ? 'The test ran' : 'The test failed (exit ' + r.code + ')') + ' in ' + (r.ms / 1000).toFixed(1) + ' s'
+      + (r.installMs ? ' · setup took ' + Math.round(r.installMs / 1000) + ' s' : '') + ' · ' + r.sizeMB + ' MB on the phone';
+    const out = document.createElement('pre');
+    out.className = 'runtime-test-output';
+    out.textContent = r.output.trim() || '(no output)';
+    line.append(out);
+  } catch (err) {
+    line.textContent = 'The test stopped: ' + (err.message ?? err);
+  } finally {
+    window.textureRuntimeProgress = null;
+  }
+}
+
 async function runBuiltin(name, args, chat = active) {
   const call = (type, params) => rpc(type, params, chat);
   const say = message => notice(message, chat), fail = message => error(message, chat);
@@ -2570,6 +2597,10 @@ $('composer').addEventListener('submit', async event => {
   const command = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(typed.trim());
   if (command) {
     const [, name, args = ''] = command;
+    if (name === 'runtime-test' && window.Capacitor?.isNativePlatform?.()) {
+      prompt.value = ''; saveDraftNow();
+      return runtimeTest(args.trim());
+    }
     if (builtins.some(c => c.name === name)) {
       prompt.value = ''; saveDraftNow();
       const chat = active;

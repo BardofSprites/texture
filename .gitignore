@@ -5,3 +5,8 @@ www/
 # Android signing keys: keep them out of the repository.
 *.jks
 *.keystore
+
+# proot for the Android app, downloaded by tools/fetch-proot.cjs.
+android/app/src/main/jniLibs/
+# Texture's server for the Android app to run on the phone, packed by tools/build-phone-server.cjs.
+android/app/src/main/assets/texture-server.tgz

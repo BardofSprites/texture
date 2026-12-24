@@ -4,6 +4,7 @@
 //
 // Settings, from the environment:
 //   PORT                 where to listen (default 8787)
+//   TEXTURE_HOST         the address to listen on (default all of them; the Android app's own server uses 127.0.0.1)
 //   TEXTURE_ACCESS_KEY   the key clients must give; generated and saved on first start when unset
 //   TEXTURE_DATA         where the server keeps its key, previews and uploads (default ~/.texture-server)
 //   TEXTURE_PROJECTS     the folder clients start in (default ~/projects)
@@ -320,7 +321,7 @@ async function main() {
     });
   });
 
-  server.listen(port, () => {
+  server.listen(port, process.env.TEXTURE_HOST || undefined, () => {
     console.log('Texture server on port ' + port + '. Projects: ' + projects);
     if (!process.env.TEXTURE_ACCESS_KEY) console.log('Access key (also in ' + join(dataDir, 'access-key') + '): ' + key);
     else console.log('Access key: from TEXTURE_ACCESS_KEY');

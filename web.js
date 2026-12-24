@@ -17,9 +17,38 @@
   if (fromHash && /^[\w-]{24,}$/.test(fromHash)) { key = fromHash; store.setItem('textureKey', key); }
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
 
+  // The Android app can also run the server on the phone itself (RuntimePlugin.java): set up once (about 100 MB of
+  // Ubuntu, Node and Pi), then started whenever the app opens, before connecting to it like to any other server.
+  const native = method => window.Capacitor.nativePromise('TextureRuntime', method, {});
+  const canRunHere = bundled && !!window.Capacitor?.isNativePlatform?.();
+  const onPhone = () => canRunHere && store.getItem('textureOnPhone') === '1';
+  let phoneUp = false, phoneStarting = false;
+  async function startPhone(show) {
+    if (phoneStarting) return;
+    phoneStarting = true;
+    window.textureRuntimeProgress = show;
+    show('Starting Pi on this phone…');
+    try {
+      const started = await native('startServer');
+      server = started.url; key = started.key;
+      store.setItem('textureServer', server); store.setItem('textureKey', key);
+      phoneUp = true;
+      connect();
+    } catch (err) {
+      store.removeItem('textureOnPhone');
+      setBanner(null);
+      showConnect('Couldn\'t run Pi on this phone. ' + (err.message ?? err));
+    } finally {
+      phoneStarting = false;
+      window.textureRuntimeProgress = null;
+    }
+  }
+
   const wsURL = base => base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
   function connect() {
     clearTimeout(retryTimer);
+    // The server on the phone stops with the app: start it again first (quick once it's set up).
+    if (onPhone() && !phoneUp) return startPhone(text => connectNote ? connectNote(text) : setBanner(text));
     if (!server || !key) return showConnect();
     let ws;
     try { ws = new WebSocket(wsURL(server)); } catch (err) { return showConnect(err.message); }
@@ -53,6 +82,7 @@
     ws.onclose = event => {
       if (socket !== ws) return;
       welcomed = false;
+      if (onPhone()) phoneUp = false;
       for (const call of pending.values()) call.reject(Error('Lost the connection to the server'));
       pending.clear();
       if (denied || event.code === 4003) { store.removeItem('textureKey'); key = ''; return showConnect('The server refused that access key.'); }
@@ -108,7 +138,7 @@
   }
 
   // Where to connect and with which key; shown until the server accepts.
-  let connectDialog;
+  let connectDialog, connectNote;
   function showConnect(problem) {
     if (!document.body) return addEventListener('DOMContentLoaded', () => showConnect(problem), { once: true });
     connectDialog?.remove();
@@ -127,6 +157,18 @@
       if (match) { address.value = match[1]; secret.value = match[2]; }
     });
     takeLink(address); takeLink(secret);
+    if (canRunHere) {
+      const here = el('button', { type: 'button', textContent: 'Run on this phone', title: 'Downloads about 100 MB once: Ubuntu, Node and Pi' });
+      here.onclick = () => {
+        store.setItem('textureOnPhone', '1');
+        phoneUp = false;
+        note.classList.remove('error');
+        for (const button of form.querySelectorAll('button')) button.disabled = true;
+        connect();
+      };
+      form.querySelector('.actions').prepend(here);
+      connectNote = text => { note.textContent = text; };
+    }
     form.addEventListener('submit', event => {
       event.preventDefault();
       if (!sameOrigin) {
@@ -148,7 +190,7 @@
     connectDialog.showModal();
     (sameOrigin || server ? secret : address).focus();
   }
-  function hideConnect() { connectDialog?.close(); connectDialog = null; }
+  function hideConnect() { connectDialog?.close(); connectDialog = null; connectNote = null; }
 
   // Open folder: browse the server's folders, or make a new one.
   async function pickFolder() {
@@ -253,7 +295,10 @@
     copyText: text => navigator.clipboard.writeText(text),
     showPackagePath: async path => { throw Error('That folder is on the server: ' + path); },
     onEvent: callback => { listener = callback; },
-    disconnect: () => { store.removeItem('textureKey'); store.removeItem('textureServer'); location.reload(); },
+    disconnect: async () => {
+      if (onPhone()) { store.removeItem('textureOnPhone'); await native('stopServer').catch(() => {}); }
+      store.removeItem('textureKey'); store.removeItem('textureServer'); location.reload();
+    },
   };
   connect();
 })();

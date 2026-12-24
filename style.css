@@ -1322,3 +1322,7 @@ dialog .actions { display: flex; gap: 8px; }
 .provider-icon { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); font-size: 14px; font-weight: 600; line-height: 1; }
 .provider-icon svg { width: 17px; height: 17px; fill: currentColor; }
 .provider-icon.initial { color: var(--muted); }
+
+/* /runtime-test's output (runtimeTest in renderer.js), a hidden test in the Android app. */
+.runtime-test-output { margin: 8px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--side); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.connect-dialog .actions { flex-wrap: wrap; }

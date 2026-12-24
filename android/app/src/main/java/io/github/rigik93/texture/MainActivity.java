@@ -15,6 +15,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(KeyboardPlugin.class);
         registerPlugin(NotifyPlugin.class);
+        registerPlugin(RuntimePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         // Back first asks the page to close what's on top (image viewer, dialog, menu, sidebar, Packages or Usage);

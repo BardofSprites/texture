@@ -38,6 +38,11 @@ android {
             }
         }
     }
+    // proot and its helpers go in as lib*.so files (tools/fetch-proot.cjs), and Android must unpack them to disk:
+    // the native library folder is the only place an app may run programs from (RuntimePlugin.java).
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
     buildTypes {
         release {
             if (keystore) signingConfig signingConfigs.release
@@ -53,6 +58,9 @@ dependencies {
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
+    // Unpacking the downloaded Ubuntu and Node archives (RuntimePlugin.java).
+    implementation "org.apache.commons:commons-compress:1.27.1"
+    implementation "org.tukaani:xz:1.10"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
