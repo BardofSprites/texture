@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { createBackend, attachment, mergeUsage } = require('./backend.cjs');
+const { received } = require('./files.cjs');
 const { createDevices } = require('./devices.cjs');
 const { createHub } = require('./hub.cjs');
 const piInstall = require('./piinstall.cjs');
@@ -70,6 +71,18 @@ handle('openPath', async target => {
     else { const failure = await shell.openPath(path); if (failure) throw Error(failure); }
   }
   return { action, path };
+});
+// A file card's button (file-cards.js): shows the file in its folder, or saves a copy of one that is on a server.
+handle('showFile', async target => {
+  const file = await backend.files.locate(client, target);
+  if (!file) throw Error('This file no longer exists.');
+  if (!smoke) shell.showItemInFolder(file.path);
+  return file.path;
+});
+handle('saveDeviceFile', async (id, target) => {
+  const { name, data } = received(await hubHandlers.deviceCall(id, 'fileData', [target]));
+  const { filePath, canceled } = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), name) });
+  if (!canceled && filePath) await writeFile(filePath, data);
 });
 // Copy buttons and /copy. The smoke test keeps the text instead of replacing what you have on the clipboard.
 let smokeCopied;
@@ -317,6 +330,8 @@ async function open() {
     await writeSmokeSession(cwd);
     await writeSmokePackage();
     await writeFile(join(app.getPath('userData'), 'smoke-run.sh'), 'echo hi\n', { mode: 0o755 });
+    await mkdir(join(app.getPath('userData'), 'uploads'), { recursive: true });
+    await writeFile(join(app.getPath('userData'), 'uploads', 'smoke.pdf'), '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
     await writeFile(join(app.getPath('userData'), 'smoke pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   }
   setWorkspace(cwd);

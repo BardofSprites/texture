@@ -17,6 +17,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Chats that render.** Markdown, math, code, scrollable tables and live HTML previews. Click an image to view it full size and zoom in.
 - **Sign-ins.** `/login` signs in to a model provider with Pi's own flows: a subscription in the browser, a device code, or an API key, on this computer or a server. `/logout` signs out, and the model picker has a shortcut.
 - **Starter set.** After your first sign-in, Texture offers a few recommended Pi packages (web search and subagents). Pick the ones you want, or skip it. They are marked in Browse catalog too.
+- **Files.** A document, spreadsheet, image or web page Pi makes gets a card under its answer: click it to open it beside the chat (on a phone, full screen), or download it (on the desktop, show it in its folder). Links to such files open the same preview. Word (`.docx`), Excel (`.xlsx`), PDF, CSV and HTML files show in a sandboxed, offline page in your theme's colors, up to 25 MB; macros and linked content are left out. PowerPoint and older formats open in their own app.
 - **Widgets.** Pi can draw diagrams, charts, maps and small interactive tools right in the chat (its `show_widget` tool, which Texture adds). They follow your theme, run offline with Texture's own copies of Chart.js and D3, and a button in one can suggest your next message.
 - **Tidy work.** Tool calls fold into one line. While Pi works, it shows a live status and the output's last lines; when done, the steps, time and cost.
 - **Queue and steer.** Keep typing while Pi works: messages wait above the box and go out in order. Steer sends one into the current work; you can also edit or remove it. Stop ends the work but keeps the queue, which waits until you send something.
@@ -53,7 +54,8 @@ Pi runs with your permissions, so only open projects you trust.
 
 - [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
-- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`:test:handoff`, `npm run test:schedule`: tests
+- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`, `npm run test:schedule`, `npm run test:files`: tests
+- `npm run test:files`: file cards and previews, with hostile and broken files it makes itself
 - `npm run test:connectors [folder of @earendil-works/pi-coding-agent]…`: tests connectors with the Pi you have (or those), as they use its insides
 - `npm run logo`: redraws the pie
 

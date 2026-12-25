@@ -19,6 +19,13 @@ contextBridge.exposeInMainWorld('pi', {
   abort: chatId => ipcRenderer.invoke('pi:abort', chatId),
   files: () => ipcRenderer.invoke('pi:files'),
   resolvePaths: tokens => ipcRenderer.invoke('pi:resolvePaths', tokens),
+  // Files Pi made (files.cjs, file-cards.js).
+  fileInfo: targets => ipcRenderer.invoke('pi:fileInfo', targets),
+  fileData: target => ipcRenderer.invoke('pi:fileData', target),
+  filePreview: (target, source, page) => ipcRenderer.invoke('pi:filePreview', target, source, page),
+  deviceFilePreview: (id, target, source, page) => ipcRenderer.invoke('pi:deviceFilePreview', id, target, source, page),
+  showFile: target => ipcRenderer.invoke('pi:showFile', target),
+  saveDeviceFile: (id, target) => ipcRenderer.invoke('pi:saveDeviceFile', id, target),
   openPath: target => ipcRenderer.invoke('pi:openPath', target),
   openExternal: url => ipcRenderer.invoke('pi:openExternal', url),
   sessions: () => ipcRenderer.invoke('pi:sessions'),

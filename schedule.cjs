@@ -256,7 +256,7 @@ async function runInChat(openChat, task, { onSession = () => {}, limit = 120 * m
   const outcome = new Promise(resolve => { over = resolve; });
   const failed = error => ({ status: 'failed', error });
   const ready = new Promise(resolve => waiting.set('get_state', resolve));
-  const chat = openChat(task.cwd, record => {
+  const chat = openChat(task.cwd, (record, queued) => {
     if (record.type === 'response') {
       const key = waiting.has(record.id) ? record.id : record.command;
       waiting.get(key)?.(record);
@@ -270,7 +270,7 @@ async function runInChat(openChat, task, { onSession = () => {}, limit = 120 * m
     else if (record.type === 'message_end' && record.message?.role === 'assistant') {
       last = record.message;
       if (!began && session) { began = true; onSession(session); } // Pi saves the chat from its first reply on
-    } else if (record.type === 'agent_settled') {
+    } else if (record.type === 'agent_settled' && !queued) { // (queued: you wrote in its chat, and that goes next)
       over(last?.stopReason === 'aborted' || record.aborted ? { status: 'stopped' }
         : last?.stopReason === 'error' ? failed(last.errorMessage || 'Pi could not answer.') : { status: 'ok' });
     }

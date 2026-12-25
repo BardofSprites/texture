@@ -794,6 +794,40 @@ blockquote { margin-inline: 0; border-left: 2px solid var(--accent); padding-lef
 .artifact iframe { display: block; width: 100%; height: 100%; border: 0; background: white; }
 .artifact-source { max-height: 420px; margin: 0; border-top: 1px solid var(--line); border-radius: 0; }
 @media (max-width: 650px) { .artifact-bar { flex-wrap: wrap; } .artifact-name { min-width: 45%; } }
+/* Files Pi made (file-cards.js): one line each, opening into a preview. */
+.file-cards { display: grid; gap: 6px; margin: 4px 0 22px; }
+.file-card { min-width: 0; margin: 0; border-radius: 10px; }
+.file-card .artifact-bar { flex-wrap: nowrap; gap: 0; padding: 3px; }
+.file-card .artifact-bar button { padding: 0; border-color: transparent; background: none; }
+.file-card .artifact-bar .file-main { flex: 1; min-width: 0; min-height: 36px; display: flex; align-items: center; gap: 9px; padding: 0 9px; font-size: 14px; text-align: start; }
+.file-icon { flex: none; display: grid; color: var(--accent); }
+.file-card svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-meta { flex: none; margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.file-card .file-action { flex: none; width: 36px; height: 36px; display: grid; place-items: center; color: var(--muted); }
+.file-card .file-action[hidden] { display: none; }
+.file-card .file-action svg { width: 15px; height: 15px; }
+@media (hover: hover) { .file-card .file-main:hover { background: color-mix(in srgb, var(--text) 5%, transparent); } .file-card .file-action:hover { color: var(--text); background: var(--line); } }
+.file-card.loading .file-icon { animation: work-pulse 1.2s ease-in-out infinite; }
+.file-problem { margin: 0; padding: 0 12px 9px 37px; font-size: 13px; color: var(--muted); }
+/* The open file (fileViewer), beside the chat, or over everything where there is no room for both. */
+.file-viewer { flex: none; box-sizing: border-box; display: flex; flex-direction: column; width: var(--file-width); min-width: 0; border-left: 1px solid var(--line); background: var(--bg); }
+.file-viewer[hidden], .file-resize[hidden] { display: none; }
+body.file-full .file-viewer { position: fixed; z-index: 55; inset: 0; width: auto; border: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.file-viewer-bar { flex: none; box-sizing: border-box; display: flex; align-items: center; gap: 2px; min-height: 49px; padding: 2px 10px; border-bottom: 1px solid var(--line); app-region: drag; }
+.file-viewer-bar button { app-region: no-drag; }
+.file-viewer-bar .file-name { flex: 1; min-width: 0; margin: 0 6px; font-size: 14px; font-weight: 500; }
+.file-viewer-bar .file-action { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border-color: transparent; background: none; color: var(--muted); }
+.file-viewer-bar .file-action svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.file-viewer-bar .window-controls { margin: 0 0 0 8px; }
+.file-viewer iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
+.file-viewer.themed iframe { background: var(--bg); }
+.file-card.shown { border-color: var(--accent); }
+@media (hover: hover) { .file-viewer-bar .file-action:hover { color: var(--text); background: var(--panel); } }
+@media (pointer: coarse) { .file-viewer-bar .file-action { width: 44px; height: 44px; } .file-viewer-bar .file-window { display: none; } }
+@media (max-width: 700px) { .file-viewer-bar { padding: 2px 4px; } }
+.file-more { justify-self: start; padding: 4px 11px; font-size: 13px; color: var(--muted); background: none; }
 /* A widget Pi drew (show_widget): on the chat itself, with no frame of its own; its name and actions sit quietly below. */
 .message.widget { margin: 14px 0 26px; }
 .widget-frame { height: 0; transition: height .15s; }

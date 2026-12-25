@@ -9,6 +9,7 @@ const { mkdir, open, readdir, readFile, realpath, stat, writeFile } = require('n
 const registry = require('./registry.cjs');
 const { createQueues } = require('./queue.cjs');
 const { createScheduler, runInChat } = require('./schedule.cjs');
+const { createFiles } = require('./files.cjs');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -141,7 +142,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         let record;
         try { record = JSON.parse(line); } catch { continue; }
         const queued = track(entry, record);
-        const shown = entry.onRecord?.(record); // undefined: as it is; null: not at all
+        const shown = entry.onRecord?.(record, queued); // undefined: as it is; null: not at all
         if (shown !== null) broadcast({ ...shown ?? record, chatId: entry.chatId, ...(queued ? { queued } : {}),
           ...(record.type === 'response' && ['prompt', 'abort'].includes(record.command) ? { busy: entry.pi.running || queues.pending(entry) } : {}) });
       }
@@ -165,7 +166,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     const queued = queues.track(entry, record);
     if (record.type === 'agent_start') { if (!entry.busy) entry.since = Date.now(); entry.busy = true; clearTimeout(entry.idleTimer); }
     if (record.type === 'agent_settled') { entry.busy = queued; checkIdle(entry); }
-    else if (record.type === 'response' && entry.busy && !entry.pi.running && !queues.pending(entry)) { entry.busy = false; checkIdle(entry); }
+    else if (record.type === 'response' && entry.busy && !entry.unattended && !entry.pi.running && !queues.pending(entry)) { entry.busy = false; checkIdle(entry); }
     if (record.type === 'response' && record.success && record.data?.sessionFile !== undefined && record.command === 'get_state') {
       entry.sessionFile = record.data.sessionFile ?? null;
       queues.open(entry, entry.sessionFile);
@@ -652,6 +653,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     if (typeof name !== 'string' || !/^[0-9a-f-]{36}\.html$/.test(name)) throw Error('Invalid artifact');
     return join(artifacts, name);
   }
+  const files = createFiles({ dataDir, artifactPath }); // the files Pi makes: cards, previews and downloads
 
   // A client: one window of the desktop app, or one connection to the server. It has its own open folder, and the
   // chats it has open (attached) are kept running for it.
@@ -1053,6 +1055,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return { cwd, switched };
       },
     };
+    Object.assign(handlers, files.handlersFor({ get workspace() { return client.workspace; }, resolveLink }));
     return {
       handlers, setWorkspace, resolveLink,
       get workspace() { return client.workspace; },
@@ -1068,7 +1071,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   }
 
   return {
-    connect, stopAll, schedule, artifactPath, sessionRoot, imageTypes, imageLimit,
+    connect, stopAll, schedule, artifactPath, files, sessionRoot, imageTypes, imageLimit,
     relay: broadcast, // other devices' events (the hub), numbered with this one's so a client catches up on both
     get seq() { return seq; },
     setLock: fn => { lockedBy = fn; },

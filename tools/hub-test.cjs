@@ -2,7 +2,7 @@
 // like the phone page would: add the plain server as a device, move a project there, edit both sides, move it back
 // (a conflict, answered through texture_decide), and check files and owners at each step.
 const { spawn } = require('node:child_process');
-const { mkdirSync, writeFileSync, readFileSync, existsSync } = require('node:fs');
+const { mkdirSync, writeFileSync, readFileSync, existsSync, symlinkSync, unlinkSync } = require('node:fs');
 const { join } = require('node:path');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -163,6 +163,23 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   await p.call('deviceCall', added.id, 'running', []);
   check(Date.now() - from < 6000, 'a dead connection to the home server is replaced (' + (Date.now() - from) + ' ms)');
   await p.call('deviceCall', added.id, 'closeChat', [chat]);
+
+  // A file a chat made there: known, previewed and downloaded through the phone; nothing outside the project is.
+  writeFileSync(join(remote, 'data.csv'), 'a,b\n1,2\n');
+  writeFileSync(join(b, 'private.csv'), 'secret\n');
+  symlinkSync(join(b, 'private.csv'), join(remote, 'link.csv'));
+  const info = await p.call('deviceCall', added.id, 'fileInfo', [['data.csv', join(remote, 'data.csv'), 'notes.txt']]);
+  check(info.files['data.csv']?.kind === 'csv' && info.files[join(remote, 'data.csv')]?.size === 8 && !info.files['notes.txt'], 'the phone knows of a file on the home server');
+  const page1 = randomUUID() + '.html';
+  await p.call('deviceFilePreview', added.id, 'data.csv', '<body><script data-texture-file></script></body>', page1);
+  const shown = await fetch('http://127.0.0.1:18801/artifact/' + page1);
+  check((await shown.text()).includes(Buffer.from('a,b\n1,2\n').toString('base64')) && /sandbox/.test(shown.headers.get('content-security-policy')), 'it is previewed on the phone, sandboxed');
+  const ticket = await p.call('deviceFileTicket', added.id, 'data.csv');
+  check(await (await fetch('http://127.0.0.1:18801/download/' + ticket)).text() === 'a,b\n1,2\n', 'and downloaded there');
+  for (const target of ['link.csv', '../../private.csv', join(b, 'private.csv')]) {
+    check(/outside/.test(await p.call('deviceCall', added.id, 'fileData', [target]).catch(e => e.message)), 'but not ' + target.replace(b, ''));
+  }
+  unlinkSync(join(remote, 'link.csv'));
 
   // Both sides change the file: moving back is a conflict, which the page settles.
   writeFileSync(join(remote, 'notes.txt'), 'edited on the home server\n');
