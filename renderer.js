@@ -1839,7 +1839,7 @@ async function rejoin(chat, info) {
 }
 // show: false when a chat of this folder is about to open (from the sidebar), so nothing else flashes up first.
 async function startFolder(show = true) {
-  const running = pi.running ? await pi.running().catch(() => []) : [];
+  const running = (pi.running ? await pi.running().catch(() => []) : []).filter(info => !info.unattended); // a scheduled task's run waits in the sidebar
   if (!running.length) return show && activate(createChat());
   let front;
   for (const info of running) {
@@ -2032,7 +2032,7 @@ async function refreshHistory() {
   if (remote?.lists.length) {
     for (const { device, cwd, folder, offered, sessions: list, running } of remote.lists) {
       const where = cwd ? { here: false, cwd, folder, offered } : {}; // another folder's chats, kept on a server
-      for (const s of list) all.push({ ...s, ...where, device, working: running.some(r => r.sessionFile === s.path && r.busy) });
+      for (const s of list) all.push({ ...s, ...where, device, working: s.working || running.some(r => r.sessionFile === s.path && r.busy) });
     }
     const fileName = path => path.split(/[\\/]/).pop();
     // Both sides have a copy of each chat that moved: the list shows the one where its project is.
@@ -2107,7 +2107,7 @@ function renderHistory() {
     }
     const state = document.createElement('span');
     if (row.chat?.busy || (!row.chat && row.working)) { state.className = 'history-working'; state.textContent = 'Working'; }
-    else if (unread.has(row.path)) { state.className = 'history-unread'; state.textContent = 'Done'; }
+    else if (unread.has(row.path) || row.unread) { state.className = 'history-unread' + (row.unread === 'failed' ? ' failed' : ''); state.textContent = row.unread === 'failed' ? 'Failed' : 'Done'; }
     else { state.className = 'history-when'; state.textContent = row.modified ? ago(row.modified) : ''; }
     button.append(label, state);
     button.onclick = () => row.chat ? activate(row.chat) : openSaved(row.path);
@@ -2310,12 +2310,12 @@ async function showOnceRead(chat, path, listing) {
 async function openSaved(path, device = sessions.find(s => s.path === path)?.device ?? 'local', listing = null) {
   if (sessions.find(s => s.path === path && s.device === device)?.here === false) return openInItsFolder(path, device);
   unread.delete(path);
-  if (pi.remote || device !== 'local') {
-    // On a server it may still be running (from your phone, or overnight): join it rather than open a second one.
-    const running = (await api(device).running().catch(() => [])).find(r => r.sessionFile === path);
-    if (running && chats.has(running.chatId)) return activate(chats.get(running.chatId));
-    if (running) return showOnceRead(createChat({ attach: { ...running, device } }), path, listing);
-  }
+  taskChatOpened(path, device);
+  // It may still be running: on a server (from your phone, or overnight) or, on this computer, a scheduled task's run.
+  // Join it rather than open a second one.
+  const running = (await api(device).running().catch(() => [])).find(r => r.sessionFile === path && (pi.remote || device !== 'local' || r.unattended));
+  if (running && chats.has(running.chatId)) return activate(chats.get(running.chatId));
+  if (running) return showOnceRead(createChat({ attach: { ...running, device } }), path, listing);
   const chat = createChat({ from: active, device });
   Object.assign(chat, { sessionFile: path, opening: true });
   if (!await showOnceRead(chat, path, listing)) return;
@@ -2817,7 +2817,7 @@ $('rename').onclick = () => {
 // Packages: what Pi loads for you, each extension, skill and prompt switchable, and the catalog to add more.
 // The sidebar's Packages and Usage open in place of the chat; picking a chat or New chat goes back.
 let view = null, installed, catalogQuery;
-const viewTitles = { packages: 'Packages', usage: 'Usage' };
+const viewTitles = { packages: 'Packages', scheduled: 'Scheduled', usage: 'Usage' };
 function showView(name) {
   if (view === name) return;
   view = name;
@@ -2833,6 +2833,7 @@ function showView(name) {
   // With a keyboard the search is ready to type in; on a touch screen focusing it would pop up the keyboard unasked.
   if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); if (!touchScreen.matches) $('installed-filter').focus(); }
   if (name === 'usage') loadUsage();
+  if (name === 'scheduled') loadTasks();
   if (!$('device-menu').hidden) closeDeviceMenu();
   renderHistory();
   renderDevice();
@@ -4887,6 +4888,8 @@ function setUpModel({ installed, connect } = {}) {
 
 pi.onEvent(onEvent);
 function onEvent(event) {
+  window.scheduleEvent?.(event); // scheduled.js
+  if (event.type === 'texture_schedule') return;
   if (event.type === 'texture_workspace' && !event.device) {
     // Main has stopped every chat's Pi; start over with one chat in the new folder.
     closeDialogs();

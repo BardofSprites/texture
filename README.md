@@ -21,6 +21,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Tidy work.** Tool calls fold into one line. While Pi works, it shows a live status and the output's last lines; when done, the steps, time and cost.
 - **Queue and steer.** Keep typing while Pi works: messages wait above the box and go out in order. Steer sends one into the current work; you can also edit or remove it. Stop ends the work but keeps the queue, which waits until you send something.
 - **A ping when it's done.** A notification on the desktop, a buzz on the phone.
+- **Scheduled tasks.** Let Pi run a prompt in a project once, daily, on chosen weekdays or every few hours. Each run is an ordinary chat, marked in the sidebar when it is done or failed. On a desktop or phone they run while Texture is open, on a server always.
 - **Search** across every chat, on this computer and on your servers.
 - **Fork and copy** any message in one click.
 - **Model and thinking pickers.** Your last pick is the default for new chats.
@@ -52,7 +53,7 @@ Pi runs with your permissions, so only open projects you trust.
 
 - [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
-- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`: tests
+- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`:test:handoff`, `npm run test:schedule`: tests
 - `npm run test:connectors [folder of @earendil-works/pi-coding-agent]…`: tests connectors with the Pi you have (or those), as they use its insides
 - `npm run logo`: redraws the pie
 

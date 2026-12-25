@@ -19,6 +19,8 @@
   <script defer src="connector-picks.js"></script>
   <script defer src="connectors.js"></script>
   <script defer src="starter-set.js"></script>
+  <script defer src="schedule-times.js"></script>
+  <script defer src="scheduled.js"></script>
 </head>
 <body>
   <aside class="sidebar" id="sidebar">
@@ -28,6 +30,7 @@
         <button id="new" class="nav-item" disabled><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg></span>New chat</button>
         <button id="folder" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg></span>Open folder</button>
         <button id="packages-nav" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><polyline points="3.29 7 12 12 20.71 7"/><path d="m7.5 4.27 9 5.15"/></svg></span>Packages</button>
+        <button id="scheduled-nav" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>Scheduled<span id="scheduled-mark" class="nav-mark" role="img" hidden></span></button>
         <button id="usage-nav" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg></span>Usage</button>
       </nav>
       <div class="folder-head" hidden><button type="button" class="folder-toggle" id="cwd-toggle" aria-expanded="true"><svg class="folder-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span id="cwd"></span></button><button type="button" class="folder-new" id="cwd-new" title="New chat in this folder" aria-label="New chat in this folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
@@ -187,6 +190,13 @@
         <div id="usage-tables"></div>
       </div>
     </main>
+    <main id="scheduled" hidden>
+      <div class="column scheduled-home">
+        <h1 class="visually-hidden">Scheduled</h1>
+        <div class="scheduled-head"><p id="scheduled-status" class="packages-status" role="status"></p><button id="task-new" class="pkg-button primary" type="button">New task</button></div>
+        <div id="scheduled-list" class="scheduled-list"></div>
+      </div>
+    </main>
     <main id="scroll">
       <div class="column">
         <header id="welcome"><h1>What are we building?</h1><p>Ask Pi about your code, plan a change, or get to work.</p></header>
@@ -264,6 +274,26 @@
       <p id="connector-warning" class="login-muted" hidden></p>
       <p id="connector-note" class="connector-error" role="status"></p>
       <div class="actions"><span class="spacer"></span><button type="button" id="connector-cancel">Cancel</button><button id="connector-save" class="primary">Add</button></div>
+    </form>
+  </dialog>
+  <!-- A scheduled task: scheduled.js. -->
+  <dialog id="task-dialog" class="task-dialog" aria-labelledby="task-title">
+    <form id="task-form" class="device-form" novalidate>
+      <h2 id="task-title">New task</h2>
+      <label>What Pi should do<textarea id="task-prompt" rows="4"></textarea></label>
+      <label>Name<input id="task-name" maxlength="100" placeholder="From the text above" autocomplete="off"></label>
+      <label hidden>Device<select id="task-device"></select></label>
+      <div class="task-pair"><label>Project<select id="task-cwd"></select></label><label>Model<select id="task-model"></select></label></div>
+      <div class="task-when">
+        <div id="task-repeat" class="usage-ranges" role="group" aria-label="When"><button type="button" data-type="once">Once</button><button type="button" data-type="daily" aria-pressed="true">Daily</button><button type="button" data-type="days">Days</button><button type="button" data-type="hours">Hours</button></div>
+        <input id="task-at" type="datetime-local" aria-label="Date and time" hidden><input id="task-time" type="time" aria-label="Time">
+        <span id="task-hours" class="task-hours" hidden>Every <input id="task-every" type="number" min="1" max="720" inputmode="numeric" aria-label="Hours between runs"> hours</span>
+        <div id="task-days" class="task-days" role="group" aria-label="Days" hidden></div>
+        <p id="task-next" class="task-next-line" aria-live="polite"></p>
+      </div>
+      <p id="task-place-note" class="muted"></p>
+      <p id="task-error" class="connector-error" role="alert"></p>
+      <div class="actions"><span class="spacer"></span><button type="button" id="task-cancel">Cancel</button><button id="task-save" class="primary">Add</button></div>
     </form>
   </dialog>
   <dialog id="extension-dialog">

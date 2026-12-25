@@ -307,7 +307,7 @@ async function open() {
   });
   win.webContents.on('will-navigate', event => event.preventDefault());
   lockFrames(win.webContents);
-  win.on('closed', () => { stopAll(); devices.closeAll(); win = undefined; });
+  win.on('closed', () => { if (process.platform !== 'darwin') backend.schedule.stop(); stopAll(); devices.closeAll(); win = undefined; });
   await win.loadFile(page);
   // Started from an app menu, the folder is / and PATH may lack where Pi is installed (~/bin, nvm, ~/.local/bin).
   let cwd = process.env.TEXTURE_CWD || process.env.INIT_CWD || process.cwd();
@@ -320,6 +320,7 @@ async function open() {
     await writeFile(join(app.getPath('userData'), 'smoke pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   }
   setWorkspace(cwd);
+  if (!smoke) backend.schedule.start();
   if (smoke) {
     const test = require('node:fs').readFileSync(join(__dirname, 'smoke.js'), 'utf8');
     await win.webContents.executeJavaScript(test);
@@ -429,5 +430,5 @@ app.whenReady().then(async () => {
   require('./sync.cjs').pruneBackups(backupsDir()).catch(() => {});
 }).catch(fail);
 app.on('activate', () => { if (!win) open().catch(fail); });
-app.on('will-quit', () => { rm(join(app.getPath('userData'), 'artifacts'), { recursive: true, force: true }).catch(() => {}); });
+app.on('will-quit', () => { backend.schedule.stop(); rm(join(app.getPath('userData'), 'artifacts'), { recursive: true, force: true }).catch(() => {}); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
