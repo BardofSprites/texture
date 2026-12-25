@@ -3511,6 +3511,7 @@ function renderCatalog() {
     name.title = 'Open ' + pkg.name + '’s page';
     head.append(name);
     const installedHere = isInstalled(pkg.name);
+    if (isStarter(pkg.name)) { const badge = document.createElement('span'); badge.className = 'catalog-badge recommended'; badge.textContent = 'Recommended'; head.append(badge); }
     if (installedHere) { const badge = document.createElement('span'); badge.className = 'catalog-badge'; badge.textContent = 'Installed'; head.append(badge); }
     li.append(head);
     if (pkg.author) li.append(catalogLine('author', 'By ' + pkg.author));
@@ -4514,7 +4515,7 @@ async function openLogin(mode = 'login', query = '', device = active?.device ?? 
   showLoginList();
   if (!loginDialog.open && !login.setup) loginDialog.showModal();
   $('login-list').replaceChildren(loginEl('p', { className: 'login-empty', textContent: 'Loading providers…' }));
-  try { login.providers = (await loginCall('loginProviders')).providers ?? []; }
+  try { login.providers = (await loginCall('loginProviders')).providers ?? []; if (mode === 'login') prepareStarterSet(login.device, login.providers); }
   catch (err) { return $('login-list').replaceChildren(loginEl('p', { className: 'login-empty failed', textContent: cleanError(err) })); }
   const exact = query && login.providers.find(p => p.id === query.toLowerCase());
   if (exact && mode === 'login') return pickProvider(exact, type);
@@ -4668,9 +4669,14 @@ function loginEvent(record) {
     if (login.provider.connector) { const { connector } = login.provider; loginDialog.close(); return connectorSignedIn(connector); }
     argCache.clear(); // model lists change
     const name = login.provider.name;
-    const setup = login.setup;
-    if (setup) textureWelcome.signedIn({ name, onStart: () => { textureWelcome.close(); activate(createChat({ device: 'local' })); /* with its own Pi, which knows of the sign-in */ }, onMore: () => setUpModel() });
-    else loginDialog.close();
+    const setup = login.setup, device = login.device;
+    const signedIn = added => textureWelcome.signedIn({ name, added, onStart: () => { textureWelcome.close(); activate(createChat({ device })); /* with its own Pi, which knows of the sign-in */ }, onMore: () => setup ? setUpModel() : (textureWelcome.close(), openLogin('login', '', device)) });
+    // The first sign-in on a device is followed by the starter set (starter-set.js).
+    if (setup) offerStarterSet(device, signedIn, () => textureWelcome.screen === 'signin');
+    else {
+      loginDialog.close();
+      offerStarterSet(device, added => added?.length ? signedIn(added) : added && textureWelcome.close(), () => !document.querySelector('dialog[open]'));
+    }
     loginCall('loginProviders').then(r => { login.providers = r.providers ?? login.providers; }).catch(() => {});
     if (setup) return;
     if (settingsDialog.open && settingsTab === 'signins') renderSignins();

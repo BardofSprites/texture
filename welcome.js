@@ -256,9 +256,20 @@ window.textureWelcome = (() => {
     signingIn(null);
     art.draw(1);
   }
-  function signedIn({ name, onStart, onMore }) {
+  // A screen that another file fills (starter-set.js): what is between its heading and its buttons. Returns a function
+  // that changes the heading.
+  function page(name, { title, text = '', onBack }, content, buttons) {
+    back = onBack;
+    const head = heading(title, text);
+    head.setAttribute('role', 'status');
+    show(name, head, ...content, actions(...buttons));
+    art.draw(1);
+    return (title, text) => { head.firstChild.textContent = title; head.lastChild.textContent = text; };
+  }
+  // added: what was just installed (starter-set.js). onMore: signing in to another provider.
+  function signedIn({ name, added, onStart, onMore }) {
     back = onStart;
-    show('signed-in', heading('You’re ready to go', 'Signed in to ' + name + '.'),
+    show('signed-in', heading('You’re ready to go', 'Signed in to ' + name + '.' + (added?.length ? ' Added ' + added.join(' and ') + '.' : '')),
       actions(button('Start a chat', onStart, 'primary'), button('Sign in to another provider', onMore, 'quiet')));
     body.querySelector('.primary').focus();
   }
@@ -275,5 +286,5 @@ window.textureWelcome = (() => {
       actions(button('Try again', onRetry, 'primary'), button('Connect to a server instead', onConnect, 'quiet'), onSkip && button('Not now', onSkip, 'quiet')));
   }
 
-  return { welcome, connect, install, progress, finish, meanwhile, ready, signIn, signInTo: (name, icon) => signingIn(name, icon), signedIn, failed, close, back: goBack, get screen() { return screen; } };
+  return { welcome, connect, install, progress, finish, meanwhile, ready, signIn, signInTo: (name, icon) => signingIn(name, icon), page, signedIn, failed, close, back: goBack, get screen() { return screen; } };
 })();
