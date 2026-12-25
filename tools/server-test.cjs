@@ -54,7 +54,7 @@ async function main() {
   // The page and its files, with the client script and a policy that keeps it to this server.
   const page = await (await fetch(base + '/')).text();
   if (!page.includes('src="web.js"') || !page.includes("connect-src 'self'")) fail('Page is missing web.js or its policy');
-  if (!(await fetch(base + '/web.js')).ok || !(await fetch(base + '/node_modules/marked/lib/marked.umd.js')).ok) fail('Assets missing');
+  if (!(await fetch(base + '/web.js')).ok || !(await fetch(base + '/welcome.js')).ok || !(await fetch(base + '/node_modules/marked/lib/marked.umd.js')).ok) fail('Assets missing');
   if ((await fetch(base + '/server.cjs')).status !== 404 || (await fetch(base + '/../package.json')).status !== 404) fail('Serves files it should not');
 
   // A wrong key is refused.

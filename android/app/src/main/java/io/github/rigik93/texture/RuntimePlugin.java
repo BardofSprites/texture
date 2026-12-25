@@ -60,8 +60,13 @@ public class RuntimePlugin extends Plugin {
     private static final int PORT = 18787;
     private static final String GUEST_PATH = "/opt/node/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-    private volatile boolean busy;
-    private String toolsError;
+    // Shared by every instance: a setup goes on when the app's window is closed and opened again, and the new page
+    // joins it (starting: the pages waiting for the server; lastStep: where it is).
+    private static volatile boolean busy;
+    private static String toolsError, lastStep;
+    private static final List<PluginCall> starting = new ArrayList<>();
+    private static RuntimePlugin current;
+    private static boolean settingUp;
     // The server outlives the page (a reload connects to it again), not the app.
     private static Process server;
 
@@ -69,9 +74,29 @@ public class RuntimePlugin extends Plugin {
 
     private File rootfs() { return new File(root(), "rootfs"); }
 
-    private void progress(String text) {
-        getBridge().executeOnMainThread(() -> getBridge().getWebView().evaluateJavascript(
-            "window.textureRuntimeProgress && window.textureRuntimeProgress(" + JSONObject.quote(text) + ")", null));
+    @Override
+    public void load() { current = this; }
+
+    private void progress(String text) { tell(JSONObject.quote(text)); }
+
+    private static void tell(String args) {
+        RuntimePlugin plugin = current;
+        plugin.getBridge().executeOnMainThread(() -> plugin.getBridge().getWebView().evaluateJavascript(
+            "window.textureRuntimeProgress && window.textureRuntimeProgress(" + args + ")", null));
+    }
+
+    // A step of the setup, for the page's install screen (steps in welcome.js has their names) and the notification:
+    // ubuntu, node, texture, tools, pi or start. done of total: megabytes, for a download; otherwise 0.
+    private void step(String id, String text, long done, long total) {
+        lastStep = JSONObject.quote(text) + ", {step: '" + id + "', done: " + done + ", total: " + total + "}";
+        tell(lastStep);
+        // Only what takes a while keeps the app running: not an ordinary start, nor the app's own update.
+        if (!settingUp && !id.equals("texture") && !id.equals("start")) {
+            settingUp = true;
+            WorkService.stayAwake(getContext(), true);
+            try { WorkService.start(getContext(), "Setting up Pi", text, 0); } catch (RuntimeException ignored) { } // in the background already
+        }
+        if (settingUp) WorkService.update(getContext(), "Setting up Pi", text, 0, (int) done, (int) total);
     }
 
     @PluginMethod
@@ -121,8 +146,13 @@ public class RuntimePlugin extends Plugin {
 
     @PluginMethod
     public void startServer(PluginCall call) {
-        if (busy) { call.reject("Texture is still setting up on this phone"); return; }
-        busy = true;
+        synchronized (starting) {
+            if (busy && starting.isEmpty()) { call.reject("The runtime test is still running"); return; }
+            starting.add(call);
+            if (starting.size() > 1) { if (lastStep != null) tell(lastStep); return; }
+            busy = true;
+            lastStep = null;
+        }
         new Thread(() -> {
             try {
                 String key = accessKey();
@@ -133,7 +163,7 @@ public class RuntimePlugin extends Plugin {
                     trim();
                     try { installTools(); } catch (IOException e) { toolsError = e.getMessage(); }
                     installPi();
-                    progress("Starting Pi on this phone…");
+                    step("start", "Starting Pi on this phone…", 0, 0);
                     File log = new File(root(), "server.log");
                     Map<String, String> guest = new java.util.LinkedHashMap<>();
                     guest.put("PORT", String.valueOf(PORT));
@@ -156,13 +186,26 @@ public class RuntimePlugin extends Plugin {
                 result.put("url", "http://127.0.0.1:" + PORT);
                 result.put("key", key);
                 if (toolsError != null) result.put("toolsError", toolsError);
-                call.resolve(result);
+                for (PluginCall waiting : started()) waiting.resolve(result);
             } catch (Throwable e) {
-                call.reject(e.getMessage() != null ? e.getMessage() : e.toString());
-            } finally {
-                busy = false;
+                for (PluginCall waiting : started()) waiting.reject(e.getMessage() != null ? e.getMessage() : e.toString());
             }
         }).start();
+    }
+
+    // The setup is over, one way or the other: who was waiting for it.
+    private List<PluginCall> started() {
+        if (settingUp) {
+            settingUp = false;
+            WorkService.stop(getContext());
+            WorkService.stayAwake(getContext(), false);
+        }
+        synchronized (starting) {
+            List<PluginCall> all = new ArrayList<>(starting);
+            starting.clear();
+            busy = false;
+            return all;
+        }
     }
 
     @PluginMethod
@@ -212,7 +255,7 @@ public class RuntimePlugin extends Plugin {
         long version = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0).lastUpdateTime;
         File stamp = new File(root(), ".server"), dest = new File(rootfs(), "opt/texture");
         if (stamp.exists() && new String(Files.readAllBytes(stamp.toPath())).equals(String.valueOf(version))) return;
-        progress("Unpacking Texture…");
+        step("texture", "Unpacking Texture…", 0, 0);
         delete(dest);
         dest.mkdirs();
         try (InputStream in = new GzipCompressorInputStream(new BufferedInputStream(getContext().getAssets().open("texture-server.tgz")))) { untar(in, dest, 0); }
@@ -232,7 +275,7 @@ public class RuntimePlugin extends Plugin {
         File stamp = new File(root(), ".tools"), failed = new File(root(), ".tools-failed");
         if (stamp.exists() && new String(Files.readAllBytes(stamp.toPath())).equals(TOOLS)) return;
         if (failed.exists() && new String(Files.readAllBytes(failed.toPath())).equals(TOOLS)) return;
-        progress("Installing git, Python and other tools (a few minutes)…");
+        step("tools", "Adding Git, Python and tools…", 0, 0);
         String script = String.join("\n",
             "set -e",
             "export DEBIAN_FRONTEND=noninteractive",
@@ -272,7 +315,7 @@ public class RuntimePlugin extends Plugin {
     private void installPi() throws Exception {
         File stamp = new File(root(), ".pi");
         if (stamp.exists() && new String(Files.readAllBytes(stamp.toPath())).equals(PI)) return;
-        progress("Installing Pi (about a minute)…");
+        step("pi", "Installing Pi…", 0, 0);
         Run run = run("npm install -g --no-fund --no-audit --loglevel=error " + PI + " 2>&1 && pi --version", false, 600);
         if (run.code != 0) throw new IOException("Couldn't install Pi:\n" + tail(run.output));
         Files.write(stamp.toPath(), PI.getBytes());
@@ -287,10 +330,10 @@ public class RuntimePlugin extends Plugin {
         File dl = new File(getContext().getCacheDir(), "runtime-download");
         dl.mkdirs();
         File ubuntu = download(UBUNTU, UBUNTU_SHA256, new File(dl, "ubuntu.tar.gz"), "Ubuntu");
-        progress("Unpacking Ubuntu…");
+        step("ubuntu", "Unpacking Ubuntu…", 0, 0);
         try (InputStream in = new GzipCompressorInputStream(new BufferedInputStream(new FileInputStream(ubuntu)))) { untar(in, rootfs, 0); }
         File node = download(NODE, NODE_SHA256, new File(dl, "node.tar.xz"), "Node");
-        progress("Unpacking Node…");
+        step("node", "Unpacking Node…", 0, 0);
         File opt = new File(rootfs, "opt/node");
         opt.mkdirs();
         try (InputStream in = new XZCompressorInputStream(new BufferedInputStream(new FileInputStream(node)))) { untar(in, opt, 1); }
@@ -306,6 +349,7 @@ public class RuntimePlugin extends Plugin {
     }
 
     private File download(String url, String sha256, File to, String name) throws Exception {
+        step(name.toLowerCase(java.util.Locale.ROOT), "Downloading " + name + "…", 0, 0);
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setConnectTimeout(20000);
         conn.setReadTimeout(60000);
@@ -319,7 +363,8 @@ public class RuntimePlugin extends Plugin {
                 digest.update(buf, 0, n);
                 done += n;
                 long mb = done / (1024 * 1024);
-                if (mb != shown) { shown = mb; progress("Downloading " + name + " · " + mb + (total > 0 ? " of " + total / (1024 * 1024) : "") + " MB"); }
+                long all = Math.max(0, total) / (1024 * 1024);
+                if (mb != shown) { shown = mb; step(name.toLowerCase(java.util.Locale.ROOT), "Downloading " + name + " · " + mb + (all > 0 ? " of " + all : "") + " MB", mb, all); }
             }
         }
         StringBuilder hex = new StringBuilder();

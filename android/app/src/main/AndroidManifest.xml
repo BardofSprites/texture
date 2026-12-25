@@ -49,4 +49,6 @@
     <!-- Staying connected while Pi works in the background (WorkService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Setting up Pi on this phone with the screen off (WorkService.stayAwake). -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 </manifest>

@@ -846,15 +846,15 @@ let handoffText = null; // a chat moving between devices: see Devices below
 // So is a sign-in, when Pi runs on the phone itself: you finish it in the browser, with the app out of sight, and
 // Android cuts a background app off the internet (all but 127.0.0.1), so Pi could take the browser's answer but
 // not fetch the key with it ("fetch failed").
-let workingText = null, signingIn = null;
+// Its notification counts how long Pi has been at it: since the first of the chats still working started.
+let workingText = null, workingSince = 0, signingIn = null;
 function keepRunning() {
-  const busy = [...chats.values()].filter(c => c.busy);
+  for (const c of chats.values()) c.busySince = c.busy ? c.busySince ?? c.runStarted ?? Date.now() : null;
+  const busy = [...chats.values()].filter(c => c.busy), since = busy.length ? Math.min(...busy.map(c => c.busySince)) : 0;
   const text = !busy.length ? signingIn : busy.length === 1 ? busy[0].title || 'New chat' : busy.length + ' chats';
-  if (text === workingText) return;
-  // A new title for the notification only while you're here: Android won't let it be started again from the background.
-  if (text !== null && workingText !== null && document.hidden) return;
-  workingText = text;
-  androidNotify(text === null ? 'idle' : 'working', { text: text ?? '' })?.catch(() => {});
+  if (text === workingText && since === workingSince) return;
+  workingText = text; workingSince = since;
+  androidNotify(text === null ? 'idle' : 'working', { text: text ?? '', since })?.catch(() => {});
 }
 function controls() {
   keepRunning();
@@ -1538,13 +1538,15 @@ document.addEventListener('mousedown', event => {
 }, true);
 
 // The footer shows the model and its thinking level, as Pi's own footer does. Click either to change it.
+const noModel = model => !model || model.provider === 'unknown'; // which is what Pi calls having none
 function showModel(chat) {
   if (chat !== active) return;
-  const name = chat.model ? chat.model.name ?? chat.model.id : chat.ready ? 'No model selected' : '';
-  const level = chat.model && chat.thinking;
+  const model = noModel(chat.model) ? null : chat.model;
+  const name = model ? model.name ?? model.id : chat.ready ? 'No model selected' : '';
+  const level = model && chat.thinking;
   $('model-name').textContent = name;
   $('model-name').hidden = !name;
-  $('model-name').title = chat.model ? 'Change model (' + chat.model.provider + '/' + chat.model.id + ')' : 'Choose a model';
+  $('model-name').title = model ? 'Change model (' + model.provider + '/' + model.id + ')' : 'Choose a model';
   $('thinking-level').textContent = level || '';
   $('thinking-level').hidden = $('model-sep').hidden = !level;
   $('model-name').disabled = $('thinking-level').disabled = !chat.ready || !!chat.opening;
@@ -1809,7 +1811,7 @@ function createChat({ from, fresh, attach, device = attach?.device ?? workDevice
 // On a Texture server, chats keep running while you are away: a page that (re)connects joins them again, showing
 // their messages so far and whatever they are still doing.
 async function rejoin(chat, info) {
-  Object.assign(chat, { opening: true, busy: !!info.busy, sessionFile: info.sessionFile ?? chat.sessionFile });
+  Object.assign(chat, { opening: true, busy: !!info.busy, runStarted: info.ran ? Date.now() - info.ran : null, sessionFile: info.sessionFile ?? chat.sessionFile });
   try {
     const joined = await api(chat.device).attachChat(chat.id);
     if (!joined) throw Error('This chat stopped on the server.');
@@ -4114,6 +4116,7 @@ addEventListener('keydown', event => {
 
 window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
+  if (open?.matches('.setup')) return textureWelcome.back(); // the welcome (welcome.js)
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
   if (closeFind(false)) return true;
   if (!$('device-menu').hidden) { closeDeviceMenu(); return true; }
@@ -4422,7 +4425,8 @@ document.addEventListener('keydown', event => {
 // flows (login.mjs) on the device the chat in front runs on, and shows each step here: a sign-in page to open, a
 // device code to enter, a field for an API key or a pasted code. Pi saves the credential; Texture never sees it again.
 const loginDialog = $('login-dialog');
-const login = { device: 'local', mode: 'login', providers: [], provider: null, cancelled: false };
+// setup: the sign-in is a part of the first screens (setUpModel) rather than in its window.
+const login = { device: 'local', mode: 'login', providers: [], provider: null, cancelled: false, setup: false };
 { // running: a sign-in underway, which keeps the app running out of sight when Pi is on this phone (see keepRunning)
   let running = false;
   Object.defineProperty(login, 'running', { enumerable: true, get: () => running, set: value => {
@@ -4453,10 +4457,10 @@ const loginTitle = () => login.mode === 'login' ? 'Sign in to a provider' : 'Sig
 async function openLogin(mode = 'login', query = '', device = active?.device ?? 'local', type = null) {
   login.mode = mode;
   login.device = device;
-  $('login-device').textContent = pkgServers().length || login.device !== 'local' ? 'on ' + (login.device === 'local' ? 'this computer' : deviceOf(login.device).name) : '';
+  $('login-device').textContent = pkgServers().length || login.device !== 'local' ? 'on ' + (login.device === 'local' ? pi.hub ? 'this phone' : 'this computer' : deviceOf(login.device).name) : '';
   $('login-filter').value = '';
   showLoginList();
-  if (!loginDialog.open) loginDialog.showModal();
+  if (!loginDialog.open && !login.setup) loginDialog.showModal();
   $('login-list').replaceChildren(loginEl('p', { className: 'login-empty', textContent: 'Loading providers…' }));
   try { login.providers = (await loginCall('loginProviders')).providers ?? []; }
   catch (err) { return $('login-list').replaceChildren(loginEl('p', { className: 'login-empty failed', textContent: cleanError(err) })); }
@@ -4472,6 +4476,7 @@ function showLoginList() {
   $('login-pick').hidden = false; $('login-flow').hidden = true; $('login-back').hidden = true;
   loginDialog.classList.remove('in-flow');
   $('login-flow').replaceChildren();
+  if (login.setup) textureWelcome.signInTo(null);
 }
 function renderLoginList() {
   const filter = $('login-filter').value.trim().toLowerCase();
@@ -4522,6 +4527,7 @@ function showLoginFlow(p, type) {
   $('login-title').replaceChildren(providerIcon(p), loginEl('span', { textContent: p.name }));
   $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
   loginDialog.classList.add('in-flow');
+  if (login.setup) textureWelcome.signInTo(p.name, providerIcon(p));
   const tabs = type && p.oauth && p.apiKey ? loginEl('div', { className: 'login-tabs', role: 'tablist' }, ...[['oauth', 'Sign in', p.oauth], ['api_key', 'API key', p.apiKey]].map(([t, label, detail]) => {
     const tab = loginButton(label, () => { if (t !== login.type) startLogin(p, t); });
     tab.setAttribute('role', 'tab');
@@ -4577,7 +4583,7 @@ function autoOption(options = []) {
   return loginRemote() ? remote ?? usual : usual;
 }
 function loginEvent(record) {
-  if (!login.running || !loginDialog.open || record.attempt !== login.attempt || (record.device ?? 'local') !== login.device) return;
+  if (!login.running || !(loginDialog.open || login.setup) || record.attempt !== login.attempt || (record.device ?? 'local') !== login.device) return;
   const body = loginBody();
   if (record.event) {
     const e = record.event;
@@ -4609,8 +4615,11 @@ function loginEvent(record) {
     login.running = false;
     argCache.clear(); // model lists change
     const name = login.provider.name;
-    loginDialog.close();
+    const setup = login.setup;
+    if (setup) textureWelcome.signedIn({ name, onStart: () => { textureWelcome.close(); activate(createChat({ device: 'local' })); /* with its own Pi, which knows of the sign-in */ }, onMore: () => setUpModel() });
+    else loginDialog.close();
     loginCall('loginProviders').then(r => { login.providers = r.providers ?? login.providers; }).catch(() => {});
+    if (setup) return;
     if (settingsDialog.open && settingsTab === 'signins') renderSignins();
     else if (active) {
       const line = item('Texture', 'notice');
@@ -4724,9 +4733,13 @@ async function renderSignins() {
   if (!signed.length) list.append(loginEl('p', { className: 'login-empty', textContent: 'Not signed in to any provider on ' + signinsPlace(device) + ' yet.' }));
 }
 $('signins-add').onclick = () => openLogin('login', '', signinsDevice ?? 'local');
-$('login-back').onclick = () => { cancelLogin(); showLoginList(); renderLoginList(); $('login-filter').focus(); };
+const loginBack = () => { cancelLogin(); showLoginList(); renderLoginList(); $('login-filter').focus(); };
+$('login-back').onclick = loginBack;
 $('login-close').onclick = () => loginDialog.close();
-loginDialog.addEventListener('close', () => { cancelLogin(); showLoginList(); });
+loginDialog.addEventListener('close', () => {
+  if (loginDialog.open || login.setup) return; // this comes a moment late: another sign-in has begun since
+  cancelLogin(); showLoginList();
+});
 loginDialog.addEventListener('click', event => { if (event.target === loginDialog) loginDialog.close(); }); // the backdrop
 
 const dialog = $('extension-dialog');
@@ -4767,6 +4780,52 @@ dialog.addEventListener('close', () => {
 });
 function closeDialogs() { for (const d of dialogs.splice(0)) d.resolve?.(null); if (dialog.open) dialog.close('expired'); }
 
+// The desktop app without Pi: a chat here could not start, so this offers to install it (piinstall.cjs), with the
+// screens the phone has for that (welcome.js). Resolves what to say in the chat, or null when Pi is here. A server's chats work without it.
+// With a server added you may well not want it, so then the app starting up only says so.
+let askingForPi, saidNoPi = false;
+function askForPi() {
+  return askingForPi ??= pi.piStatus().then(({ found, node }) => {
+    const quietly = !saidNoPi && pkgServers().length;
+    if (!found) saidNoPi = true;
+    if (!found && !quietly && !textureWelcome.screen) offerPi(node);
+    return found ? null : quietly ? 'Pi isn’t installed on this computer. Start another chat here to install it.' : 'Pi isn’t installed on this computer.';
+  }, () => null).finally(() => { askingForPi = null; });
+}
+function offerPi(node) {
+  const leave = () => textureWelcome.close();
+  textureWelcome.welcome({ computer: true, node, onRun: () => installPi(true), onConnect: () => { leave(); editDevice(null); }, onSkip: leave });
+}
+async function installPi(tapped) {
+  askedForModel = true; // it does so itself, once Pi is there
+  textureWelcome.install({ computer: true, lift: tapped });
+  try {
+    await pi.installPi();
+    textureWelcome.finish(() => setUpModel({ installed: true }));
+  } catch (err) {
+    textureWelcome.failed({ message: cleanError(err), onRetry: () => installPi(), onSkip: () => textureWelcome.close(), onConnect: () => { textureWelcome.close(); editDevice(null); } });
+  }
+}
+
+// The desktop app without a model to talk to: signing in to a provider, as the last of the first screens. After
+// installing Pi, or when a chat here starts without one (askForModel): once each time the app runs, and not when you
+// have a server, whose models are its own.
+let askedForModel = false;
+async function askForModel(chat) {
+  if (askedForModel || chat.device !== 'local' || !pi.piStatus || window.$$smokeDataDir || pkgServers().length) return;
+  askedForModel = true;
+  const models = await rpc('get_available_models', undefined, chat).then(data => data.models, () => null);
+  if (models?.length === 0 && !textureWelcome.screen && !document.querySelector('dialog[open]')) setUpModel({ connect: true });
+}
+function setUpModel({ installed, connect } = {}) {
+  const pick = $('login-pick'), flow = $('login-flow'), place = $('login-back').closest('.login-head');
+  login.setup = true;
+  textureWelcome.signIn({ installed, parts: [pick, flow], onBack: loginBack, onSkip: () => textureWelcome.close(),
+    onConnect: connect && (() => { textureWelcome.close(); editDevice(null); }),
+    onLeave: () => { cancelLogin(); login.setup = false; place.after(pick, flow); showLoginList(); } });
+  return openLogin('login', '', 'local');
+}
+
 pi.onEvent(onEvent);
 function onEvent(event) {
   if (event.type === 'texture_workspace' && !event.device) {
@@ -4802,6 +4861,7 @@ function onEvent(event) {
   if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();
   if (event.type === 'texture_login') return loginEvent(event);
+  if (event.type === 'texture_setup') return textureWelcome.progress(event);
   if (event.device && !event.chatId) return; // a server's own notices (its folder changing) are main's business
   // Events carry the chat they belong to; the smoke test's synthetic events go to the chat in front.
   const chat = event.chatId ? chats.get(event.chatId) : active;
@@ -4812,7 +4872,8 @@ function onEvent(event) {
       chat.resolveReady(false);
       controls();
       if (chat === active) $('status').textContent = 'Disconnected';
-      error(event.message, chat);
+      if (chat.device === 'local' && pi.piStatus) askForPi().then(missing => error(missing ?? event.message, chat));
+      else error(event.message, chat);
       break;
     case 'response':
       if (pending.has(event.id)) {
@@ -4831,6 +4892,7 @@ function onEvent(event) {
         if (chat === active) focusPrompt();
         controls();
         refreshStats(chat);
+        if (noModel(event.data.model)) askForModel(chat);
         if (!piCommands.length) rpc('get_commands', undefined, chat).then(data => { piCommands = data?.commands ?? []; }).catch(() => {});
       }
       if ((event.command === 'prompt' && (!event.success || event.data?.disposition === 'handled')) || event.command === 'abort') {

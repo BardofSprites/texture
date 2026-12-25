@@ -350,7 +350,7 @@
   if (!document.querySelector('#fork-banner').hidden) throw Error('The original shows a forked-from bar');
   document.querySelector('#prompt').value = '';
   document.querySelector('#new').click();
-  await until(() => active.ready && !document.querySelector('#transcript').textContent, 'New chat after opening history did not clear');
+  await until(() => active.ready && !active.opening && !document.querySelector('#transcript').textContent, 'New chat after opening history did not clear');
   // References become clickable: existing paths open in their app (runnable files are revealed), web links in the browser.
   $$onEventForSmoke({ type: 'message_start', message: { role: 'user', content: 'Check @main.cjs please' } });
   $$onEventForSmoke({ type: 'message_start', message: { role: 'assistant' } });
@@ -504,6 +504,21 @@
   await until(() => !document.querySelector('#login-dialog').open && [...document.querySelectorAll('.login-notice')].pop()?.textContent.includes('Signed in to Smoke AI'), 'API key sign-in did not finish: ' + loginFlow().textContent);
   if ((await pi.loginProviders()).providers[0].signedIn !== 'api_key') throw Error('The backend did not record the sign-in');
   [...document.querySelectorAll('.login-notice')].pop().remove();
+  // The same sign-in as a part of the first screens, whose parts then go back to the window.
+  setUpModel({ installed: true });
+  await until(() => document.querySelector('.setup .login-provider'), 'The first screens did not list providers');
+  smokeRow().click();
+  if (document.querySelector('.setup h1').textContent !== 'SSmoke AI' || document.querySelector('#login-dialog').open) throw Error('The first screens did not show the provider');
+  textureWelcome.back();
+  if (textureWelcome.screen !== 'signin' || document.querySelector('#login-pick').hidden) throw Error('Back did not show the providers');
+  smokeRow().click();
+  loginFlow().querySelectorAll('.login-choice')[1].click();
+  await until(() => loginFlow().querySelector('.login-form input[type=password]'), 'The first screens did not ask for the key');
+  loginFlow().querySelector('.login-form input').value = 'smoke-key';
+  loginFlow().querySelector('.login-form').requestSubmit();
+  await until(() => textureWelcome.screen === 'signed-in', 'The first screens did not finish the sign-in');
+  textureWelcome.close();
+  if (login.setup || !document.querySelector('#login-dialog').contains(loginFlow())) throw Error('The sign-in window did not get its parts back');
   // Settings › Sign-ins lists it, with Replace key and Sign out.
   openSettings('signins');
   await until(() => document.querySelector('#signins-list .signin-row')?.textContent.includes('Smoke AI'), 'Settings did not list the sign-in: ' + document.querySelector('#signins-list').textContent);

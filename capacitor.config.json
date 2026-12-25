@@ -3,6 +3,7 @@
   "appName": "Texture",
   "webDir": "www",
   "backgroundColor": "#262624",
+  "loggingBehavior": "none",
   "server": {
     "cleartext": true
   },

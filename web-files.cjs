@@ -1,4 +1,5 @@
-// The files of Texture's web client: the desktop interface plus web.js, which stands in for Electron's preload.
+// The files of Texture's web client: the desktop interface plus web.js, which stands in for Electron's preload,
+// and welcome.js, its first screens.
 // The server serves them; tools/build-web.cjs writes them out for the Android app.
 const { readFileSync, readdirSync } = require('node:fs');
 const { join } = require('node:path');
@@ -6,7 +7,7 @@ const { join } = require('node:path');
 const root = __dirname;
 const katexFonts = join(root, 'node_modules/katex/dist/fonts');
 const files = [
-  'renderer.js', 'provider-icons.js', 'style.css', 'web.js', 'icon.png', 'icon.svg',
+  'renderer.js', 'provider-icons.js', 'style.css', 'welcome.js', 'web.js', 'icon.png', 'icon.svg',
   'node_modules/dompurify/dist/purify.min.js', 'node_modules/marked/lib/marked.umd.js',
   'node_modules/katex/dist/katex.min.js', 'node_modules/katex/dist/katex.min.css', 'node_modules/katex/dist/contrib/auto-render.min.js',
   ...readdirSync(katexFonts).map(name => 'node_modules/katex/dist/fonts/' + name),

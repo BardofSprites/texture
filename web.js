@@ -23,35 +23,71 @@
   const canRunHere = bundled && !!window.Capacitor?.isNativePlatform?.();
   const onPhone = () => canRunHere && store.getItem('textureOnPhone') === '1';
   let phoneUp = false, phoneStarting = false;
-  async function startPhone(show) {
+  // Once it is set up: started with the app, with a line at the top while that takes.
+  async function startPhone() {
     if (phoneStarting) return;
     phoneStarting = true;
-    window.textureRuntimeProgress = show;
-    show('Starting Pi on this phone…');
+    window.textureRuntimeProgress = setBanner;
+    setBanner('Starting Pi on this phone…');
     try {
       const started = await native('startServer');
       server = started.url; key = started.key;
+      store.setItem('textureInstalled', '1');
       store.setItem('textureServer', server); store.setItem('textureKey', key);
       phoneUp = true;
       connect();
       // A notice in the chat, not a popup: Pi works without the extra tools, so nothing has to stop for it.
       if (started.toolsError) setTimeout(() => typeof notice === 'function' ? notice(started.toolsError) : alert(started.toolsError), 1500);
     } catch (err) {
-      store.removeItem('textureOnPhone');
       setBanner(null);
-      showConnect('Couldn\'t run Pi on this phone. ' + (err.message ?? err));
+      phoneFailed(err);
     } finally {
       phoneStarting = false;
       window.textureRuntimeProgress = null;
     }
+  }
+  // The first time: the install screen follows it. The page then starts again, as the phone's server is a hub with
+  // device calls this page doesn't have yet. tapped: from the welcome, rather than picking up a setup the app was
+  // closed on (textureInstalling), which goes on, or starts again where it can.
+  async function setUpPhone(tapped) {
+    if (phoneStarting) return;
+    phoneStarting = true;
+    store.setItem('textureInstalling', '1');
+    window.textureRuntimeProgress = (text, step) => { if (step) welcome.progress(step); };
+    whenPage(() => {
+      welcome.install({ lift: tapped });
+      // Its progress shows in a notification with the app out of sight, if you allow those.
+      window.Capacitor.nativePromise('TextureNotify', 'requestPermission', {}).then(answer => {
+        store.setItem('notifyAsked', '1');
+        if (answer?.granted) welcome.meanwhile('You can use other apps meanwhile. The notification shows how far along it is.');
+      }, () => {});
+    });
+    try {
+      const started = await native('startServer');
+      const first = store.getItem('textureInstalled') !== '1';
+      store.setItem('textureServer', started.url); store.setItem('textureKey', started.key);
+      store.setItem('textureOnPhone', '1'); store.setItem('textureInstalled', '1');
+      if (first) store.setItem('textureReady', '1');
+      welcome.finish(() => location.reload());
+    } catch (err) {
+      phoneFailed(err);
+    } finally {
+      phoneStarting = false;
+      window.textureRuntimeProgress = null;
+      store.removeItem('textureInstalling');
+    }
+  }
+  function phoneFailed(err) {
+    store.removeItem('textureOnPhone');
+    whenPage(() => welcome.failed({ message: String(err.message ?? err), onRetry: () => setUpPhone(), onConnect: () => showConnect() }));
   }
 
   const wsURL = base => base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/ws';
   function connect() {
     clearTimeout(retryTimer);
     // The server on the phone stops with the app: start it again first (quick once it's set up).
-    if (onPhone() && !phoneUp) return startPhone(text => connectNote ? connectNote(text) : setBanner(text));
-    if (!server || !key) return showConnect();
+    if (onPhone() && !phoneUp) return startPhone();
+    if (!server || !key) return canRunHere && !server ? showWelcome() : showConnect();
     let ws;
     try { ws = new WebSocket(wsURL(server)); } catch (err) { return showConnect(err.message); }
     socket = ws;
@@ -156,57 +192,33 @@
     dialog.showModal();
   }
 
-  // Where to connect and with which key; shown until the server accepts.
-  let connectDialog, connectNote;
-  function showConnect(problem) {
-    if (!document.body) return addEventListener('DOMContentLoaded', () => showConnect(problem), { once: true });
-    connectDialog?.remove();
-    const address = el('input', { type: 'url', placeholder: 'https://texture.example.com', value: server, autocomplete: 'url', required: true });
-    const secret = el('input', { type: 'password', placeholder: 'Access key', value: key, autocomplete: 'current-password', required: true });
-    const note = el('p', { className: 'connect-note', textContent: problem || 'The server shows its access key when it starts. You can also paste its pairing link here.' });
-    if (problem) note.classList.add('error');
-    const form = el('form', { method: 'dialog' },
-      el('h2', { textContent: 'Connect to your Texture server' }), note,
-      ...(sameOrigin ? [] : [el('label', {}, 'Server address', address)]),
-      el('label', {}, 'Access key', secret),
-      el('div', { className: 'actions' }, el('button', { type: 'submit', className: 'primary', textContent: 'Connect' })));
-    // A pasted pairing link fills both fields.
-    const takeLink = input => input.addEventListener('input', () => {
-      const match = /^(https?:\/\/[^#\s]+?)\/?#key=([\w-]{24,})$/.exec(input.value.trim());
-      if (match) { address.value = match[1]; secret.value = match[2]; }
-    });
-    takeLink(address); takeLink(secret);
-    if (canRunHere) {
-      const here = el('button', { type: 'button', textContent: 'Run on this phone', title: 'Downloads about 100 MB once: Ubuntu, Node and Pi' });
-      // The page starts again, as the phone's server is a hub with device calls this page doesn't have yet.
-      here.onclick = () => { store.setItem('textureOnPhone', '1'); location.reload(); };
-      form.querySelector('.actions').prepend(here);
-      connectNote = text => { note.textContent = text; };
-    }
-    form.addEventListener('submit', event => {
-      event.preventDefault();
-      if (!sameOrigin) {
-        let url;
-        try { url = new URL(address.value.trim()); } catch { return note.textContent = 'That is not a web address.'; }
-        // Over plain HTTP the key travels unencrypted: fine at home, not across the internet.
-        const home = /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1\]?$|[\w-]+\.local$)/.test(url.hostname);
-        if (url.protocol === 'http:' && !home && !confirm(url.host + ' does not use HTTPS, so your access key would be sent unencrypted. Connect anyway?')) return;
-        server = url.origin;
-        store.setItem('textureServer', server);
-      }
-      key = secret.value.trim();
-      store.setItem('textureKey', key);
-      note.textContent = 'Connecting…'; note.classList.remove('error');
-      connect();
-    });
-    connectDialog = modal('connect-dialog', form);
-    connectDialog.addEventListener('cancel', event => event.preventDefault());
-    connectDialog.showModal();
-    // On a touch screen the keyboard comes up only when you tap a field: it would cover the buttons (Run on this phone).
-    if (matchMedia('(pointer: coarse)').matches) document.activeElement?.blur();
-    else (sameOrigin || server ? secret : address).focus();
+  // Where to connect and with which key; shown until the server accepts. A new install of the app starts with the
+  // welcome, where running Pi on the phone itself is the other choice.
+  const welcome = window.textureWelcome;
+  const whenPage = show => document.body ? show() : addEventListener('DOMContentLoaded', show, { once: true });
+  function showWelcome() {
+    whenPage(() => welcome.welcome({ installed: store.getItem('textureInstalled') === '1', onRun: () => setUpPhone(true), onConnect: () => showConnect() }));
   }
-  function hideConnect() { connectDialog?.close(); connectDialog = null; connectNote = null; }
+  function showConnect(problem) {
+    whenPage(() => welcome.connect({
+      address: sameOrigin ? null : server, key, problem, onBack: canRunHere ? showWelcome : null,
+      onSubmit: (address, secret) => {
+        if (!sameOrigin) {
+          let url;
+          try { url = new URL(address); } catch { return 'That is not a web address.'; }
+          // Over plain HTTP the key travels unencrypted: fine at home, not across the internet.
+          const home = /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|\[?::1\]?$|[\w-]+\.local$)/.test(url.hostname);
+          if (url.protocol === 'http:' && !home && !confirm(url.host + ' does not use HTTPS, so your access key would be sent unencrypted. Connect anyway?')) return 'Not connected.';
+          server = url.origin;
+          store.setItem('textureServer', server);
+        }
+        key = secret;
+        store.setItem('textureKey', key);
+        connect();
+      },
+    }));
+  }
+  function hideConnect() { if (welcome.screen && welcome.screen !== 'ready') welcome.close(); }
 
   // Open folder: browse the server's folders, or make a new one.
   async function pickFolder() {
@@ -320,5 +332,11 @@
       store.removeItem('textureKey'); store.removeItem('textureServer'); location.reload();
     },
   };
-  connect();
+  if (canRunHere && store.getItem('textureInstalling') === '1') setUpPhone();
+  else connect();
+  // Just set up: Pi still needs a model provider. Texture connects behind this screen.
+  if (onPhone() && store.getItem('textureReady') === '1') {
+    const leave = () => { store.removeItem('textureReady'); welcome.close(); };
+    whenPage(() => welcome.ready({ onSkip: leave, onSignIn: () => { leave(); openLogin(); } }));
+  }
 })();

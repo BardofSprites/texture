@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('pi', {
   catalogPage: (query, offset, limit) => ipcRenderer.invoke('pi:catalogPage', query, offset, limit),
   showPackagePath: path => ipcRenderer.invoke('pi:showPackagePath', path),
   usage: () => ipcRenderer.invoke('pi:usage'),
+  piStatus: () => ipcRenderer.invoke('pi:piStatus'),
+  installPi: () => ipcRenderer.invoke('pi:installPi'),
   appMenu: (x, y) => ipcRenderer.invoke('pi:appMenu', x, y),
   setTheme: (bg, id) => ipcRenderer.invoke('pi:setTheme', bg, id),
   setShortcuts: keys => ipcRenderer.invoke('pi:setShortcuts', keys),

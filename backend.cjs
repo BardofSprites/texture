@@ -138,11 +138,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     };
     proc.on('error', error => ended('Could not start Pi. Check that pi is on PATH. ' + error.message));
     proc.on('close', (code, signal) => ended('Pi exited (' + (code ?? signal) + '). ' + stderr));
-    return send(chatId, { type: 'get_state', id: randomUUID() });
+    // A Pi that could not start can't take this either; the handlers above say why.
+    return send(chatId, { type: 'get_state', id: randomUUID() }).catch(() => {});
   }
   // What a reconnecting client needs to know about a running chat: whether it is working, and its session.
   function track(entry, record) {
-    if (record.type === 'agent_start') { entry.busy = true; clearTimeout(entry.idleTimer); }
+    if (record.type === 'agent_start') { if (!entry.busy) entry.since = Date.now(); entry.busy = true; clearTimeout(entry.idleTimer); }
     if (record.type === 'agent_settled') { entry.busy = false; checkIdle(entry); }
     if (record.type === 'response' && record.success && record.data?.sessionFile !== undefined && record.command === 'get_state') entry.sessionFile = record.data.sessionFile ?? null;
   }
@@ -522,7 +523,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       },
       // Chats that are running in this client's folder, for a client that (re)connects to pick up.
       running: () => [...chats.values()].filter(e => e.cwd === client.workspace)
-        .map(({ chatId, busy, sessionFile }) => ({ chatId, busy, sessionFile })),
+        .map(({ chatId, busy, sessionFile, since }) => ({ chatId, busy, sessionFile, ran: busy && since ? Date.now() - since : 0 })), // ran: for how long, in ms
       attachChat: chatId => {
         const entry = chats.get(chatId);
         if (!entry || entry.cwd !== client.workspace) return false;

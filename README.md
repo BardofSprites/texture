@@ -31,7 +31,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 
 ## Run
 
-Install Pi first. Sign in to a provider with `/login`, in Texture or in `pi`.
+The desktop app uses the Pi you have, and offers to install it if you don't, along with the Node.js it needs. Sign in to a provider with `/login`, in Texture or in `pi`.
 
 **Desktop.** On Debian/Ubuntu, grab the `.deb` from [Releases](https://github.com/RIGIK93/texture/releases). Otherwise:
 

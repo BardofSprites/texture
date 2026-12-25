@@ -8,6 +8,7 @@ const { mkdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
 const { createBackend, attachment, mergeUsage } = require('./backend.cjs');
 const { createDevices } = require('./devices.cjs');
 const { createHub } = require('./hub.cjs');
+const piInstall = require('./piinstall.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'texture-artifact', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }]);
 
@@ -130,16 +131,12 @@ if (smoke) handle('smokeFrame', async () => {
   return readFile(artifactPath(decodeURIComponent(new URL(frame.url).pathname.slice(1))), 'utf8');
 });
 
-// Takes PATH from the user's login shell, as a terminal would have it, so the installed app finds pi.
-function loginPath() {
-  return new Promise(resolve => {
-    execFile(process.env.SHELL || '/bin/sh', ['-ilc', 'printf "\\n__PATH__%s" "$PATH"'], { timeout: 5000, encoding: 'utf8' }, (_error, stdout) => {
-      const found = /__PATH__(.*)$/.exec(stdout ?? '')?.[1]?.trim();
-      if (found) process.env.PATH = [...new Set([...found.split(':'), ...(process.env.PATH ?? '').split(':')])].filter(Boolean).join(':');
-      resolve();
-    });
-  });
-}
+// Whether Pi is installed here, and installing it (see askForPi in renderer.js).
+handle('piStatus', () => piInstall.status());
+handle('installPi', async () => {
+  await piInstall.install((step, done, total) => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', { type: 'texture_setup', step, done, total }); });
+  if (client.workspace) setWorkspace(client.workspace); // starts over, now with a Pi
+});
 
 // Devices: this computer and your Texture servers (devices.cjs). Chats on a server show in this window like local
 // ones: calls for them go over that server's connection, and its events come back tagged with the device.
@@ -315,7 +312,7 @@ async function open() {
   // Started from an app menu, the folder is / and PATH may lack where Pi is installed (~/bin, nvm, ~/.local/bin).
   let cwd = process.env.TEXTURE_CWD || process.env.INIT_CWD || process.cwd();
   if (cwd === '/' || cwd === resolve(process.execPath, '..')) cwd = homedir();
-  if (app.isPackaged && process.platform !== 'win32') await loginPath();
+  await piInstall.refreshPath(app.isPackaged); // from a terminal the app has your PATH already
   if (smoke) {
     await writeSmokeSession(cwd);
     await writeSmokePackage();
