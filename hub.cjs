@@ -15,7 +15,7 @@ const { received } = require('./files.cjs');
 const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions',
   // The Packages tab, switched to a server: its own Pi packages.
   'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages',
-  'connectors', 'connectorStates', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout',
+  'connectors', 'connectorStates', 'addConnector', 'connectorKey', 'connectorConfig', 'editConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout',
   // Signing in to model providers on a server.
   'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout',
   // Scheduled tasks on a server.

@@ -277,6 +277,16 @@
       <div class="actions"><span class="spacer"></span><button type="button" id="connector-cancel">Cancel</button><button id="connector-save" class="primary">Add</button></div>
     </form>
   </dialog>
+  <!-- A connector's entry in mcp.json, as JSON. -->
+  <dialog id="connector-edit-dialog" aria-labelledby="connector-edit-title">
+    <form id="connector-edit-form" class="device-form connector-form" novalidate>
+      <h2><span id="connector-edit-title"></span> <span id="connector-edit-place" class="login-device"></span></h2>
+      <textarea id="connector-json" rows="12" aria-labelledby="connector-edit-title" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <p id="connector-saved-hint" class="login-muted" hidden>&lt;saved-1&gt; stands for a saved key. Leave it to keep that key.</p>
+      <p id="connector-edit-note" class="connector-error" role="status"></p>
+      <div class="actions"><span class="spacer"></span><button type="button" id="connector-edit-cancel">Cancel</button><button id="connector-edit-save" class="primary">Save</button></div>
+    </form>
+  </dialog>
   <!-- A scheduled task: scheduled.js. -->
   <dialog id="task-dialog" class="task-dialog" aria-labelledby="task-title">
     <form id="task-form" class="device-form" novalidate>

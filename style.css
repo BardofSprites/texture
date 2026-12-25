@@ -954,6 +954,8 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .connector-tools span { font-size: 12px; padding: 1px 7px; border-radius: 5px; background: var(--line); }
 .connector-actions { display: flex; gap: 8px; margin: 8px 0 4px; }
 .device-form.connector-form { min-width: 0; }
+#connector-edit-dialog { width: min(600px, calc(100vw - 32px)); max-width: none; box-sizing: border-box; }
+#connector-json { min-height: 120px; max-height: calc(var(--view-height, 100dvh) - 260px); white-space: pre; overflow: auto; tab-size: 2; }
 .connector-form textarea { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 13px ui-monospace, monospace; resize: vertical; }
 .device-form.connector-form p { margin: 0; font-size: 13px; }
 .pkg-section-title { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }

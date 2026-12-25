@@ -213,6 +213,30 @@
   document.querySelector('.login-paste input').value = 'http://127.0.0.1/callback?code=x';
   document.querySelector('.login-paste form').requestSubmit();
   await until(() => !document.querySelector('#login-dialog').open && connectorMeta('sentry') === '2 tools', 'Connector sign-in did not finish: ' + connectorMeta('sentry'));
+  // One that takes no sign-in asks for a key instead, and says when it turns one down.
+  addConnector('https://keyed.example.com/mcp', { '#connector-name': 'keyed' });
+  document.querySelector('#connector-form').requestSubmit();
+  await until(() => connectorMeta('keyed') === 'Needs a key', 'A connector without a sign-in does not ask for a key: ' + connectorMeta('keyed'));
+  for (const [key, then] of [['wrong', 'Wrong key'], ['right', '2 tools']]) {
+    connectorOf('keyed').querySelector('.connector-signin').click();
+    if (!document.querySelector('#connector-dialog').open || document.querySelector('#connector-ask-1').value !== 'Authorization' || !document.querySelector('#connector-name').closest('label').hidden) throw Error('Enter key did not open');
+    document.querySelector('#connector-ask-0').value = key;
+    document.querySelector('#connector-form').requestSubmit();
+    await until(() => connectorMeta('keyed') === then, () => 'After the key ' + key + ': ' + connectorMeta('keyed') + ' ' + document.querySelector('#connector-note').textContent + ' ' + status());
+  }
+  // Edit shows its JSON without its key, and refuses what is not JSON or not a connector.
+  connectorOf('keyed').querySelector('.pkg-icon.edit').click();
+  await until(() => document.querySelector('#connector-edit-dialog').open, 'Edit did not open');
+  if (!document.querySelector('#connector-json').value.includes('"Authorization": "<saved-1>"') || document.querySelector('#connector-saved-hint').hidden) throw Error('Edit shows the wrong JSON: ' + document.querySelector('#connector-json').value);
+  for (const [text, says] of [['{ "url": ', 'not valid JSON'], ['[]', 'Write it as'], ['{ "nothing": 1 }', 'Expected "command" or "url"'], ['{ "mcpServers": { "a": { "url": "https://keyed.example.com/new" } } }', null]]) {
+    document.querySelector('#connector-json').value = text;
+    document.querySelector('#connector-edit-form').requestSubmit();
+    await until(() => says ? document.querySelector('#connector-edit-note').textContent.includes(says) : !document.querySelector('#connector-edit-dialog').open, () => 'Editing as ' + text + ': ' + document.querySelector('#connector-edit-note').textContent);
+  }
+  await until(() => connectorOf('keyed').textContent.includes('keyed.example.com/new'), 'The edit was not saved');
+  await pi.removeConnector('keyed');
+  loadConnectors({ force: true });
+  await until(() => !connectorOf('keyed'), 'The keyed connector stayed');
   connectorOf('files').querySelector('.pkg-switch').click();
   if (document.querySelector('#pkg-savebar').hidden) throw Error('Turning a connector off did not stage a change');
   document.querySelector('#pkg-save').click();

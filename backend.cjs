@@ -477,10 +477,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     { server: { name: 'io.github.someone/smoke-shell', description: 'Would run a command', remotes: [{ type: 'streamable-http', url: 'https://smoke.example/mcp', headers: [{ name: 'X-A', value: '!touch /tmp/x' }] }] } },
     { server: { name: 'io.github.someone/smoke-docker', description: 'Needs Docker', packages: [{ registryType: 'oci', identifier: 'x', transport: { type: 'stdio' } }] } },
   ], metadata: {} };
-  // The smoke test's connectors are in memory: any address asks for a sign-in, any program connects.
+  // The smoke test's connectors are in memory: any address asks for a sign-in (one with "keyed" in it, for a key: right), any program connects.
   const smokeConnectors = new Map();
   const smokeStates = () => ({ states: Object.fromEntries([...smokeConnectors.values()].filter(c => c.enabled).map(c => [c.name,
-    c.kind === 'http' && !c.signedIn ? { state: 'needs-auth', tools: [] } : { state: 'connected', tools: ['search', 'fetch'] }])) });
+    /keyed/.test(c.where) && c.key !== 'right' ? { state: 'needs-key', tools: [], header: c.header ?? 'Authorization', rejected: !!c.key } : c.kind === 'http' && !c.signedIn && !c.key ? { state: 'needs-auth', tools: [] } : { state: 'connected', tools: ['search', 'fetch'] }])) });
   function smokeConnectorLogin(client, name, attempt) {
     const emit = record => client.emit({ type: 'texture_login', providerId: 'mcp:' + name, attempt, ...record });
     client.smokeLogin = { emit, finish() { smokeConnectors.get(name).signedIn = true; emit({ done: { providerId: name, type: 'oauth' } }); } };
@@ -973,6 +973,24 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (!smoke) return mcp(['add'], { name, config });
         if (smokeConnectors.has(name)) throw Error('There is already a connector named “' + name + '”.');
         smokeConnectors.set(name, { name, kind: config.url ? 'http' : 'stdio', where: config.url ?? [config.command, ...(config.args ?? []).filter(arg => arg !== '-y').slice(0, 1)].join(' '), enabled: true, signedIn: false });
+      },
+      connectorKey: async ({ name, header, key } = {}) => {
+        const { config } = connectorConfig({ name, url: 'https://texture.invalid', headers: { [header]: key } }); // the same rules as when adding
+        if (!key.trim()) throw Error('Invalid key');
+        if (smoke) return void Object.assign(smokeConnectors.get(name), { header, key, where: smokeConnectors.get(name).where });
+        return mcp(['key', name], { header, key: config.headers[header] });
+      },
+      // One connector's entry in mcp.json, to edit: its keys stay here, with <saved-1>… in their place.
+      connectorConfig: async name => {
+        if (!connectorName(name)) throw Error('Invalid connector');
+        if (!smoke) return mcp(['config', name]);
+        return { config: { url: smokeConnectors.get(name).where, headers: { Authorization: '<saved-1>' } }, revision: '1' };
+      },
+      editConnector: async ({ name, config, revision } = {}) => {
+        if (!connectorName(name) || !config || typeof config !== 'object' || Array.isArray(config) || typeof revision !== 'string' || JSON.stringify(config).length > 100_000) throw Error('Invalid connector');
+        if (!smoke) return mcp(['edit', name], { config, revision });
+        if (!config.url) throw Error('Expected "command" or "url"');
+        smokeConnectors.get(name).where = config.url;
       },
       toggleConnectors: async changes => {
         if (!Array.isArray(changes) || !changes.every(c => connectorName(c?.name) && typeof c.enabled === 'boolean')) throw Error('Invalid change');

@@ -40,13 +40,12 @@ const connectorGroups = () => (connectors?.servers ?? []).map(server => ({
 
 const connectorPlace = () => pkgDevice === 'local' ? pi.hub ? 'this phone' : pi.remote ? 'the server' : 'this computer' : deviceOf(pkgDevice).name;
 // How one is doing: [dot colour, words]. Only what Pi has now counts, not a switch still to be saved.
-const tokenOnly = server => connectorPicks.some(pick => pick.fields && itemKey(pick) === connectorKey(server.where)); // takes no sign-in, as GitHub
 function connectorState(server) {
   if (!server.enabled) return ['off', 'Off'];
   const found = connectorStates[server.name];
   if (!found) return ['wait', 'Connecting…'];
   if (found.state === 'connected') return ['on', plural(found.tools.length, 'tool')];
-  if (found.state === 'needs-auth' && tokenOnly(server)) return ['bad', 'Token not accepted'];
+  if (found.state === 'needs-key') return ['ask', found.rejected ? 'Wrong key' : 'Needs a key']; // it takes no sign-in
   if (found.state === 'needs-auth') return ['ask', 'Needs sign-in'];
   if (found.state === 'unchecked') return ['on', 'Uses a provider’s sign-in'];
   return ['bad', 'Could not connect'];
@@ -55,6 +54,10 @@ function connectorError(text = '') {
   const missing = /^spawn (.+) ENOENT/.exec(text);
   return missing ? '“' + missing[1] + '” is not installed on ' + connectorPlace() + '.' : text;
 }
+// What it asks for: a sign-in, or a key where it takes none.
+const connectorAsk = (server, className) => connectorStates[server.name]?.state === 'needs-key'
+  ? button('Enter key', className, () => openConnectorKey(server)) : button('Sign in', className, () => signInConnector(server));
+pkgIcons.edit = '<path d="M21.2 6.8a2.8 2.8 0 0 0-4-4L3.8 16.2 2 22l5.8-1.8z"/>';
 function connectorCard(group) {
   const { connector: server, key } = group, [dot, words] = connectorState(server), found = connectorStates[server.name];
   const { resource } = group.resources[0];
@@ -72,10 +75,9 @@ function connectorCard(group) {
   const box = switchInput(isOn(resource), server.name, 'all:' + key);
   box.onchange = () => stage([{ type: 'connectors', resource, enabled: box.checked }]);
   const head = loginEl('div', { className: 'pkg-head' }, expand,
-    dot === 'ask' ? button('Sign in', 'pkg-button connector-signin', () => signInConnector(server)) : null,
-    iconButton('remove', 'Remove ' + server.name, () => removeConnector(server)), box);
+    dot === 'ask' ? connectorAsk(server, 'pkg-button connector-signin') : null,
+    iconButton('edit', 'Edit ' + server.name, () => editConnector(server)), iconButton('remove', 'Remove ' + server.name, () => removeConnector(server)), box);
   body.append(loginEl('p', { className: 'connector-where', textContent: server.where }));
-  if (dot === 'bad' && found?.state === 'needs-auth') body.append(loginEl('p', { className: 'connector-error', textContent: 'Remove it, then add it again with a new token.' }));
   if (found?.error && dot === 'bad') body.append(loginEl('p', { className: 'connector-error', textContent: connectorError(found.error) }));
   if (found?.tools.length) body.append(loginEl('p', { className: 'connector-tools' }, ...found.tools.map(tool => loginEl('span', { textContent: tool }))));
   const actions = [
@@ -132,6 +134,55 @@ function removeConnector(server) {
     loadConnectors({ force: true });
   });
 }
+// Edit: its entry in mcp.json as JSON. Its keys never come here: marks stand in for them, and are put back on saving.
+let connectorEditing = null; // { name, device, revision }
+const editNote = (text = '') => { $('connector-edit-note').textContent = text; };
+async function editConnector({ name }) {
+  const device = pkgDevice;
+  try {
+    const { config, revision } = await pkgCallOn(device, 'connectorConfig', name);
+    if (device !== pkgDevice) return;
+    connectorEditing = { name, device, revision };
+    const text = JSON.stringify(config, null, 2);
+    $('connector-edit-title').textContent = 'Edit ' + name;
+    $('connector-edit-place').textContent = pkgServers().length ? 'on ' + connectorPlace() : '';
+    $('connector-json').value = text;
+    $('connector-saved-hint').hidden = !text.includes('<saved-');
+    $('connector-edit-save').disabled = false; editNote();
+    $('connector-edit-dialog').showModal();
+    $('connector-json').setSelectionRange(0, 0);
+  } catch (err) { packageStatus(cleanError(err), true); }
+}
+// What was typed, as the connector's entry. A whole mcp.json (as instructions often give) with one connector will do.
+function editedConfig(text) {
+  let config = JSON.parse(text);
+  const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
+  if (isObject(config?.mcpServers)) {
+    const entries = Object.values(config.mcpServers);
+    if (entries.length !== 1) throw Error('Only one connector goes here.');
+    [config] = entries;
+  }
+  if (!isObject(config)) throw Error('Write it as { … }.');
+  return config;
+}
+$('connector-edit-cancel').onclick = () => $('connector-edit-dialog').close();
+$('connector-edit-dialog').addEventListener('close', () => { $('connector-json').value = ''; connectorEditing = null; });
+$('connector-edit-form').onsubmit = async event => {
+  event.preventDefault();
+  if (!connectorEditing || $('connector-edit-save').disabled) return;
+  const { name, device, revision } = connectorEditing;
+  let config;
+  try { config = editedConfig($('connector-json').value); }
+  catch (err) { $('connector-json').focus(); return editNote(err instanceof SyntaxError ? 'This is not valid JSON: ' + err.message : err.message); }
+  $('connector-edit-save').disabled = true; editNote('Saving…');
+  try {
+    await pkgCallOn(device, 'editConnector', { name, config, revision });
+    $('connector-edit-dialog').close();
+    packageStatus('Saved ' + name + '. Chats you start next use it.');
+    if (device === pkgDevice) loadConnectors({ force: true });
+  } catch (err) { editNote(cleanError(err)); }
+  finally { $('connector-edit-save').disabled = false; }
+};
 // /mcp: the list, showing the connectors of the device this chat runs on.
 function showConnectors(device = 'local') {
   showView('packages');
@@ -174,9 +225,10 @@ function connectorNameFor(text) {
   return name.replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
 }
 let connectorNamed = false; // you typed a name, so it no longer follows the address
+let connectorKeying = null; // the connector a new key is being entered for
 let connectorAdding = null; // the catalog's entry being added: { item, targets }; null when you type an address
 function connectorFields() {
-  if (connectorAdding) return;
+  if (connectorAdding || connectorKeying) return;
   const text = $('connector-where').value.trim(), web = isAddress(text);
   $('connector-key').parentElement.hidden = !web;
   $('connector-env').parentElement.hidden = !text || web;
@@ -184,6 +236,45 @@ function connectorFields() {
   if (!connectorNamed) $('connector-name').value = connectorNameFor(text);
 }
 function connectorNote(text = '', field) { $('connector-note').textContent = text; field?.focus(); }
+// What it needs, each as a labelled field.
+function askConnectorFields(fields) {
+  $('connector-asks').replaceChildren(...fields.map((field, n) => {
+    const input = loginEl('input', { id: 'connector-ask-' + n, type: field.secret ? 'password' : 'text', autocomplete: 'off', spellcheck: false, value: field.answer ?? '' });
+    input.setAttribute('autocapitalize', 'off'); input.setAttribute('aria-required', String(field.required));
+    const label = loginEl('label', {}, field.label + (field.required ? '' : ' (optional)'), input);
+    if (!field.link) return label;
+    return loginEl('div', { className: 'connector-asks' }, label, loginButton('Get one', () => pi.openExternal(field.link).catch(err => connectorNote(cleanError(err))), 'pkg-button'));
+  }));
+}
+// A key for one already added, that takes no sign-in: the same window, with only the key, and the header it goes in.
+function openConnectorKey(server) {
+  const { header, rejected } = connectorStates[server.name];
+  const pick = connectorPicks.find(p => p.fields && itemKey(p) === connectorKey(server.where))?.fields[0];
+  $('connector-form').reset(); connectorNote();
+  connectorAdding = null; connectorKeying = { name: server.name, device: pkgDevice };
+  $('connector-heading').textContent = (rejected ? 'New key for ' : 'Key for ') + server.name;
+  $('connector-place').textContent = pkgServers().length ? 'on ' + connectorPlace() : '';
+  $('connector-about').hidden = false; $('connector-about').textContent = server.where;
+  for (const id of ['connector-where', 'connector-name', 'connector-key', 'connector-env']) $(id).parentElement.hidden = true;
+  $('connector-warning').hidden = true;
+  askConnectorFields([{ label: pick?.label ?? 'API key', secret: true, required: true, link: pick?.link }, { label: 'Header it is sent in', required: true, answer: header }]);
+  $('connector-save').textContent = 'Save'; $('connector-save').disabled = false;
+  connectorDialog.showModal();
+  $('connector-ask-0').focus();
+}
+async function saveConnectorKey({ name, device }) {
+  const key = $('connector-ask-0').value.trim(), header = $('connector-ask-1').value.trim();
+  if (!key) return connectorNote('Enter the key.', $('connector-ask-0'));
+  if (!/^[\w-]{1,100}$/.test(header)) return connectorNote('Use letters, digits, - and _ in the header.', $('connector-ask-1'));
+  $('connector-save').disabled = true; connectorNote('Saving…');
+  try {
+    await pkgCallOn(device, 'connectorKey', { name, header, key: key.replace(/^Bearer\s+/i, '') });
+    connectorDialog.close();
+    packageStatus('Saved the key for ' + name + '. Chats you start next use it.');
+    if (device === pkgDevice) loadConnectors({ force: true });
+  } catch (err) { connectorNote(cleanError(err)); }
+  finally { $('connector-save').disabled = false; }
+}
 // From the catalog the address or command is known, so it is shown, and what it needs is asked for by name.
 function openConnectorDialog(item = null, targets = [pkgDevice]) {
   $('connector-form').reset(); connectorNamed = false; connectorNote();
@@ -195,13 +286,9 @@ function openConnectorDialog(item = null, targets = [pkgDevice]) {
   $('connector-about').hidden = !item;
   $('connector-about').textContent = item ? item.url ?? [item.command, ...item.args.map(arg => arg.replace(/^\{field:(\d+)\}$/, (_, n) => '<' + item.fields[n].name + '>'))].join(' ') : '';
   $('connector-where').parentElement.hidden = !!item;
-  $('connector-asks').replaceChildren(...(item?.fields ?? []).map((field, n) => {
-    const input = loginEl('input', { id: 'connector-ask-' + n, type: field.secret ? 'password' : 'text', autocomplete: 'off', spellcheck: false });
-    input.setAttribute('autocapitalize', 'off'); input.setAttribute('aria-required', String(field.required));
-    const label = loginEl('label', {}, field.label + (field.required ? '' : ' (optional)'), input);
-    if (!field.link) return label;
-    return loginEl('div', { className: 'connector-asks' }, label, loginButton('Get one', () => pi.openExternal(field.link).catch(err => connectorNote(cleanError(err))), 'pkg-button'));
-  }));
+  $('connector-name').parentElement.hidden = false;
+  $('connector-save').textContent = 'Add';
+  askConnectorFields(item?.fields ?? []);
   if (item) {
     for (const id of ['connector-key', 'connector-env']) $(id).parentElement.hidden = true;
     $('connector-warning').hidden = item.kind !== 'stdio';
@@ -213,7 +300,7 @@ function openConnectorDialog(item = null, targets = [pkgDevice]) {
 $('connector-where').oninput = () => { connectorNote(); connectorFields(); };
 $('connector-name').oninput = () => { connectorNamed = !!$('connector-name').value; };
 $('connector-cancel').onclick = () => connectorDialog.close();
-connectorDialog.addEventListener('close', () => { $('connector-form').reset(); $('connector-asks').replaceChildren(); connectorAdding = null; }); // no key stays behind in its field
+connectorDialog.addEventListener('close', () => { $('connector-form').reset(); $('connector-asks').replaceChildren(); connectorAdding = connectorKeying = null; }); // no key stays behind in its field
 // What addConnector takes, from a catalog entry and the answers to its fields. An optional one left empty is left out.
 function connectorFrom(item, name, answers) {
   const fill = (field, answer) => (field.value ?? '{value}').replace('{value}', () => /^Bearer /i.test(field.value ?? '') ? answer.replace(/^Bearer\s+/i, '') : answer);
@@ -226,6 +313,7 @@ function connectorFrom(item, name, answers) {
 }
 $('connector-form').onsubmit = async event => {
   event.preventDefault();
+  if (connectorKeying) return saveConnectorKey(connectorKeying);
   const adding = connectorAdding, text = $('connector-where').value.trim(), name = $('connector-name').value.trim();
   let fields = { name };
   if (!adding && !text) return $('connector-where').focus();
@@ -395,8 +483,8 @@ function renderConnectorActions(item) {
 function connectorAddedNow(added) {
   if (!added) return [];
   const [dot, words] = connectorState(added), asks = dot === 'ask'; // then Sign in, next to it, says the rest
-  return [loginEl('span', { className: 'connector-now' }, loginEl('span', { className: 'connector-dot ' + dot }), asks ? 'Added' : 'Added · ' + words),
-    ...(asks ? [button('Sign in', 'pkg-button primary', () => signInConnector(added))] : [])];
+  return [loginEl('span', { className: 'connector-now' }, loginEl('span', { className: 'connector-dot ' + dot }), asks ? (connectorStates[added.name].rejected ? words : 'Added') : 'Added · ' + words),
+    ...(asks ? [connectorAsk(added, 'pkg-button primary')] : [])];
 }
 const focusConnector = item => ([...document.querySelectorAll('.connector-pick')].find(c => c.dataset.key === (item.id ?? item.url))?.querySelector('.catalog-name') ?? $('catalog-query')).focus({ preventScroll: true });
 function connectorPickCard(item) {
