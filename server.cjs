@@ -17,6 +17,7 @@ const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:c
 const { homedir } = require('node:os');
 const { basename, dirname, isAbsolute, join, resolve } = require('node:path');
 const { mkdir, readdir, readFile, rm, stat, writeFile } = require('node:fs/promises');
+const { pipeline } = require('node:stream');
 const { WebSocketServer } = require('ws');
 const { createBackend, attachment, mergeUsage, validUsage } = require('./backend.cjs');
 const web = require('./web-files.cjs');
@@ -139,6 +140,17 @@ const server = http.createServer(async (request, response) => {
     try {
       return reply(200, await readFile(backend.artifactPath(preview[1])), { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': previewPolicy, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
     } catch { return reply(404, 'Not found'); }
+  }
+  // A file being saved (files.cjs): its address is random, and stops working after five minutes.
+  const saved = /^\/download\/([0-9a-f-]{36})$/.exec(url.pathname);
+  if (saved) {
+    const file = await backend.files.download(saved[1]).catch(() => null);
+    if (!file) return reply(404, 'This download is no longer available.');
+    response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': file.size, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
+      'Content-Security-Policy': "sandbox; default-src 'none'", 'Content-Disposition': "attachment; filename*=UTF-8''" + encodeURIComponent(file.name.toWellFormed()).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)) });
+    if (request.method === 'HEAD' || !file.size) { file.close?.(); return response.end(); }
+    if (file.data) return response.end(file.data);
+    return void pipeline(file.stream(), response, () => {});
   }
   const asset = assets.get(url.pathname);
   if (asset) return reply(200, asset, { ...pageHeaders, 'Content-Type': web.typeOf(url.pathname), 'Cache-Control': 'no-cache' });

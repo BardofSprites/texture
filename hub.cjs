@@ -9,6 +9,7 @@ const { homedir } = require('node:os');
 const { mkdir, readdir, readFile, stat } = require('node:fs/promises');
 const handoffs = require('./handoff.cjs');
 const pisetup = require('./pisetup.cjs');
+const { received } = require('./files.cjs');
 
 // What a page may ask a server for: the chat calls, and reading its chats for this folder.
 const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions',
@@ -16,7 +17,9 @@ const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 
   'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages',
   'connectors', 'connectorStates', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout',
   // Signing in to model providers on a server.
-  'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout']);
+  'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout',
+  // Files its chats made (files.cjs): only of known types, inside the open project.
+  'fileInfo', 'fileData']);
 
 // devices: createDevices(); ready: its load(); backend: createBackend(). projects: where a server's own projects get
 // their folder here.
@@ -80,6 +83,11 @@ function createHub({ devices, ready, backend, projects }) {
       if (conn.workspace !== link.remote) await conn.call('setFolder', link.remote);
       return link.remote;
     }
+    async function deviceFile(id, target) {
+      await ready;
+      await serverFolder(id);
+      return received(await devices.conn(id).call('fileData', target));
+    }
     return {
       // Paths in a chat on a server name its copy of this folder there: they link to the same files here.
       resolvePaths: async tokens => {
@@ -100,9 +108,12 @@ function createHub({ devices, ready, backend, projects }) {
       deviceCall: async (id, method, args) => {
         await ready;
         if (!deviceMethods.has(method) || !Array.isArray(args)) throw Error('Unknown request');
-        if (method === 'openChat') await serverFolder(id); // its Pi starts in the server's copy of this folder
+        if (['openChat', 'fileInfo', 'fileData'].includes(method)) await serverFolder(id); // its Pi starts in the server's copy of this folder, and its files are there
         return devices.conn(id).call(method, ...args);
       },
+      // A file a chat on a server made: previewed here from a copy, and (for a phone's own server) downloaded from one.
+      deviceFilePreview: async (id, target, source, page) => backend.files.writePreview(await deviceFile(id, target), source, page),
+      deviceFileTicket: async (id, target) => backend.files.ticket(await deviceFile(id, target)),
       // The chats of this folder on each server it was moved to, and where each chat moved last. A chat that was moved
       // has a copy on both sides; the history shows the one on the device it is on now.
       deviceSessions: async () => {

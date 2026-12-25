@@ -7,6 +7,7 @@ const { homedir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { mkdir, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const registry = require('./registry.cjs');
+const { createFiles } = require('./files.cjs');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -553,6 +554,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     if (typeof name !== 'string' || !/^[0-9a-f-]{36}\.html$/.test(name)) throw Error('Invalid artifact');
     return join(artifacts, name);
   }
+  const files = createFiles({ dataDir, artifactPath }); // the files Pi makes: cards, previews and downloads
 
   // A client: one window of the desktop app, or one connection to the server. It has its own open folder, and the
   // chats it has open (attached) are kept running for it.
@@ -924,6 +926,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return { cwd, switched };
       },
     };
+    Object.assign(handlers, files.handlersFor({ get workspace() { return client.workspace; }, resolveLink }));
     return {
       handlers, setWorkspace, resolveLink,
       get workspace() { return client.workspace; },
@@ -939,7 +942,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   }
 
   return {
-    connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
+    connect, stopAll, artifactPath, files, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
     setLock: fn => { lockedBy = fn; },
     busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && e.busy),
   };

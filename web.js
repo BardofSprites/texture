@@ -303,12 +303,21 @@
   }
 
   const artifactURL = name => server.replace(/\/+$/, '') + '/artifact/' + encodeURIComponent(name);
+  // Saves a file from the server, or (on a phone that keeps your devices) from one of them. The Android app hands the
+  // address to the phone's browser, which has a downloads folder; the page itself can't save files there.
+  async function downloadFile(device, target) {
+    const id = device && device !== 'local' ? await call('deviceFileTicket', device, target) : await call('fileTicket', target);
+    const url = server.replace(/\/+$/, '') + '/download/' + id;
+    if (bundled) return void window.open(url, '_blank', 'noopener,noreferrer');
+    const link = el('a', { href: url, download: '' });
+    document.body.append(link); link.click(); link.remove();
+  }
   const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
     'packages', 'togglePackageResource', 'togglePackageResources', 'packageReadme', 'saveDefaults', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages', 'connectors', 'connectorStates', 'connectorCatalog', 'connectorReadme', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout', 'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout', 'searchPackages', 'catalogPage', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
-    'reply', 'running', 'attachChat'];
+    'reply', 'running', 'attachChat', 'fileInfo', 'fileData', 'filePreview'];
   // The phone's own server keeps your devices too (TEXTURE_HUB in server.cjs): the desktop's device calls.
   const hubCalls = onPhone() ? ['devices', 'putDevice', 'removeDevice', 'deviceCall', 'deviceSessions', 'projectOwner', 'takeOverProject', 'openLinkedFolder',
-    'deviceFolder', 'deviceUpload', 'moveChat', 'copyPiSetup', 'pullPiSetup'] : [];
+    'deviceFolder', 'deviceUpload', 'moveChat', 'copyPiSetup', 'pullPiSetup', 'deviceFilePreview'] : [];
   window.pi = {
     ...Object.fromEntries([...passthrough, ...hubCalls].map(name => [name, (...args) => call(name, ...args)])),
     remote: true,
@@ -318,6 +327,7 @@
     pickFiles,
     pasteFiles: sendFiles,
     openPath,
+    downloadFile,
     openExternal: async url => {
       if (!/^(?:https?:\/\/|mailto:)/i.test(url)) throw Error('Unsupported link');
       window.open(url, '_blank', 'noopener,noreferrer');

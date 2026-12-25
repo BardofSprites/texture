@@ -641,6 +641,23 @@
   if (!card.querySelector('.artifact-frame iframe') || card.querySelector('.artifact-source')) throw Error('Preview switch failed');
   card.querySelector('.artifact-open').click();
 
+  // A file Pi made: a card under the answer that opens it, and shows it in its folder. (Documents: tools/files-test.cjs.)
+  $$onEventForSmoke({ type: 'message_start', message: { role: 'user', content: 'Draw it' } });
+  $$onEventForSmoke({ type: 'tool_execution_start', toolCallId: 'smoke-file', toolName: 'write', args: { path: 'icon.svg', content: '<svg/>' } });
+  $$onEventForSmoke({ type: 'tool_execution_end', toolCallId: 'smoke-file', result: { content: [{ type: 'text', text: 'ok' }] } });
+  $$onEventForSmoke({ type: 'message_start', message: { role: 'assistant' } });
+  $$onEventForSmoke({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'It is in icon.svg.' }] } });
+  await until(() => document.querySelector('.file-card'), 'A file Pi wrote has no card');
+  const fileRow = document.querySelector('.file-card');
+  if (fileRow.querySelector('.file-name').textContent !== 'icon.svg' || !/^SVG · \d/.test(fileRow.querySelector('.file-meta').textContent) || fileRow.querySelector('.file-save').title !== 'Show in folder' || !fileRow.parentElement.previousElementSibling.matches('.message.assistant')) throw Error('File card is wrong: ' + fileRow.parentElement.outerHTML);
+  if (!(await pi.showFile('icon.svg')).endsWith('/icon.svg')) throw Error('Show in folder did not find the file');
+  fileRow.querySelector('.file-main').click();
+  await until(() => document.querySelector('#image-viewer').open, 'The image did not open: ' + fileRow.textContent);
+  document.querySelector('#image-viewer').close();
+  const sheetPage = crypto.randomUUID() + '.html';
+  await pi.filePreview('package.json', viewerPage('csv', 'x'), sheetPage).then(() => { throw Error('Previewed a type it should not'); }, err => { if (!/type of file/.test(err.message)) throw err; });
+  fileRow.parentElement.remove(); document.querySelector('.message.work')?.remove();
+
   // A widget from show_widget: drawn below the reply's text, with Texture's theme and its own copy of Chart.js.
   let widgetResult;
   addEventListener('message', event => { if (event.data?.smokeWidget) widgetResult = event.data.smokeWidget; });

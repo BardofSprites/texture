@@ -586,7 +586,7 @@ async function linkify(root) {
   for (const code of root.querySelectorAll('code')) {
     if (code.closest('pre') || code.closest(skip)) continue;
     const token = code.textContent.trim();
-    if (looksLikePath(token) && !/\s/.test(token)) found.push({ element: code, token });
+    if (looksLikePath(token) && (!/\s/.test(token) || isShowable(token))) found.push({ element: code, token });
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: node => node.parentElement.closest(skip) || (node.parentElement.closest('code') && !root.matches('pre')) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
@@ -598,7 +598,7 @@ async function linkify(root) {
     }
   }
   if (!found.length) return;
-  const resolved = await pi.resolvePaths([...new Set(found.map(f => f.token))].slice(0, 400)).catch(() => ({}));
+  const resolved = await resolveLinks(root, [...new Set(found.map(f => f.token))].slice(0, 400));
   const link = (token, text) => {
     const a = document.createElement('a');
     a.className = 'file-link'; a.href = '#'; a.dataset.path = resolved[token]; a.title = resolved[token];
@@ -704,7 +704,7 @@ transcripts.addEventListener('click', event => {
   event.preventDefault();
   const target = a.dataset.path ?? a.getAttribute('href') ?? '';
   if (!target || target.startsWith('#')) return;
-  const opening = /^(?:https?:|mailto:)/i.test(target) ? pi.openExternal(target)
+  const opening = isShowable(target) ? openFileLink(a, target) : /^(?:https?:|mailto:)/i.test(target) ? pi.openExternal(target)
     : /^[a-z][a-z0-9+.-]*:/i.test(target) && !/^file:/i.test(target) ? Promise.reject(Error('Texture does not open ' + target.split(':')[0] + ': links.'))
     : pi.openPath(target);
   opening.catch(err => error(err.message ?? String(err)));
@@ -1317,6 +1317,7 @@ function endWork(chat, at) {
   work.tail.hidden = true; work.tail.textContent = '';
   workHeader(chat, work);
   chat.work = null;
+  showFileCards(chat, work, at);
 }
 function workStep(chat, { name, args, id, at }) {
   const work = workBlock(chat);
@@ -1374,6 +1375,7 @@ function workStepEnd(chat, id, result, isError, at) {
   if (!entry) return;
   chat.tools.delete(id);
   const { li, pre, stat, name, work } = entry;
+  if (!isError) noteFiles(work, name, entry.args, textOf(result?.content)); // for the file cards (file-cards.js)
   work.running.delete(id);
   li.classList.remove('running');
   if (isError) { li.classList.add('failed'); work.failed++; stat.textContent = 'failed'; }
