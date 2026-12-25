@@ -258,7 +258,7 @@ window.textureWelcome = (() => {
   }
   // A screen that another file fills (starter-set.js): what is between its heading and its buttons. Returns a function
   // that changes the heading.
-  function page(name, { title, text, onBack }, content, buttons) {
+  function page(name, { title, text = '', onBack }, content, buttons) {
     back = onBack;
     const head = heading(title, text);
     head.setAttribute('role', 'status');

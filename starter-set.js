@@ -3,19 +3,16 @@
 //
 // The list is the one place to change. A package belongs here when it is widely used, maintained, openly licensed,
 // needs no key, has no native parts (a phone has no compiler) and works without Pi's terminal interface.
-// name: on npm. about: one short line. icon: Lucide paths. source: where it installs from, when that is not npm.
+// name and about: the package's own, as on npm. source: where it installs from, when that is not npm.
 const starterSet = [
-  { name: 'pi-web-access', title: 'Web search', about: 'No key needed',
-    icon: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>' },
-  { name: 'pi-subagents', title: 'Subagents', about: 'Helpers for big tasks',
-    icon: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>' },
+  { name: 'pi-web-access', about: 'Web search, URL fetching, GitHub repo cloning, PDF extraction, YouTube video understanding, and local video analysis for Pi coding agent.' },
+  { name: 'pi-subagents', about: 'Pi extension for single-agent delegation and scripted multi-agent workflows' },
 ];
 const isStarter = name => starterSet.some(pkg => pkg.name === name);
 const starterSource = pkg => pkg.source ?? 'npm:' + pkg.name;
 
 const starter = { device: null, missing: null };
 const starterSeen = device => 'starterSet:' + (device === 'local' ? localStorage.getItem('textureServer') ?? 'local' : device);
-const starterPlace = device => device !== 'local' ? deviceOf(device).name : pi.hub ? 'this phone' : pi.remote ? 'the server' : 'this computer';
 async function starterMissing(device) {
   const { packages } = await pkgCallOn(device, 'packages');
   return starterSet.filter(pkg => !packages.some(({ source }) => source === starterSource(pkg) || source === 'npm:' + pkg.name || source.startsWith('npm:' + pkg.name + '@')));
@@ -26,7 +23,7 @@ function prepareStarterSet(device, providers) {
   if (providers.some(p => p.signedIn) || localStorage.getItem(starterSeen(device))) return;
   starter.missing = starterMissing(device).catch(() => []);
 }
-// Signed in: offers what the device lacks. onEnd(added) comes when you are through, with the titles of what was
+// Signed in: offers what the device lacks. onEnd(added) comes when you are through, with the names of what was
 // installed; onEnd(null) when there was nothing to offer. clear(): whether the screen is free, asked once the list is here.
 async function offerStarterSet(device, onEnd, clear = () => true) {
   const missing = starter.device === device && starter.missing;
@@ -41,11 +38,10 @@ function showStarterSet(device, packages, onEnd) {
   const el = loginEl, rows = packages.map(pkg => {
     const toggle = el('input', { type: 'checkbox', className: 'pkg-switch', id: 'starter-' + pkg.name, checked: true, onchange: () => renderStart() });
     toggle.setAttribute('role', 'switch');
-    const icon = el('span', { className: 'starter-icon', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkg.icon + '</svg>' }); // fixed paths from above
     const about = el('small', { textContent: pkg.about });
     const page = iconButton('page', 'About ' + pkg.name, () => openStarterPage(pkg));
     const mark = el('span', { className: 'starter-mark' });
-    const row = el('li', {}, icon, el('label', { htmlFor: toggle.id }, el('strong', { textContent: pkg.title }), about), page, toggle, mark);
+    const row = el('li', {}, el('label', { htmlFor: toggle.id }, el('strong', { textContent: pkg.name }), about), page, toggle, mark);
     // state: 'waiting', 'now', 'done' or 'failed', once installing has begun
     return { pkg, row, toggle, set(state, text = pkg.about) { this.state = row.dataset.state = state; about.textContent = text; mark.title = text; } };
   });
@@ -53,7 +49,7 @@ function showStarterSet(device, packages, onEnd) {
   const start = loginButton('', () => install(rows.filter(r => r.toggle.checked && r.state !== 'done')), 'primary');
   const skip = loginButton('Skip', () => leave());
   let installing = false, left = false;
-  const added = () => rows.filter(r => r.state === 'done').map(r => r.pkg.title);
+  const added = () => rows.filter(r => r.state === 'done').map(r => r.pkg.name);
   function leave() {
     if (left) return;
     left = true;
@@ -78,7 +74,7 @@ function showStarterSet(device, packages, onEnd) {
     const problems = [];
     for (const r of chosen) {
       r.set('now', 'Installing…');
-      packageStatus('Installing ' + r.pkg.title + '…');
+      packageStatus('Installing ' + r.pkg.name + '…');
       try { await pkgCallOn(device, 'installPackage', starterSource(r.pkg)); r.set('done', 'Installed'); }
       catch (err) {
         // The connection may have dropped while the device went on: what it has now decides.
@@ -91,7 +87,7 @@ function showStarterSet(device, packages, onEnd) {
     signingIn = null; keepRunning();
     packageStatus('');
     if (device === pkgDevice && installed) loadInstalled(); else if (pkgServers().length) loadOtherPackages();
-    const done = chosen.filter(r => r.state === 'done').map(r => r.pkg.title), failed = chosen.filter(r => r.state === 'failed').map(r => r.pkg.title);
+    const done = chosen.filter(r => r.state === 'done').map(r => r.pkg.name), failed = chosen.filter(r => r.state === 'failed').map(r => r.pkg.name);
     if (left) {
       if (active) notice([done.length && 'Installed ' + listNames(done) + '. Chats you start next use it.', failed.length && listNames(failed) + ' didn’t install. Try again in Packages.'].filter(Boolean).join(' '));
       return;
@@ -102,7 +98,7 @@ function showStarterSet(device, packages, onEnd) {
     details.hidden = false; start.hidden = false; start.disabled = false; start.textContent = 'Try again';
   }
   const list = el('ul', { className: 'starter-list' }, ...rows.map(r => r.row));
-  const head = textureWelcome.page('starter', { title: 'A few extras?', text: 'Packages for Pi. They run code on ' + starterPlace(device) + '.', onBack: leave }, [list, details], [start, skip]);
+  const head = textureWelcome.page('starter', { title: 'Recommended Packages', onBack: leave }, [list, details], [start, skip]);
   renderStart();
 }
 

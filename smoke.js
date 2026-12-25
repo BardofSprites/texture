@@ -603,8 +603,8 @@
   // The starter set, with the fixture package in place of the real ones and one that can't install. Nothing installs until
   // the button is pressed, a failure can be left behind, and what is installed is not offered again.
   const realSet = starterSet.splice(0), fixture = await $$smokePackageDir();
-  starterSet.push({ name: 'pi-smoke-catalog', title: 'Greeting', about: 'Says hello.', icon: '', source: fixture },
-    { name: 'pi-smoke-missing', title: 'Broken', about: 'Is not there.', icon: '', source: fixture + '-missing' });
+  starterSet.push({ name: 'pi-smoke-catalog', about: 'Says hello.', source: fixture },
+    { name: 'pi-smoke-missing', about: 'Is not there.', source: fixture + '-missing' });
   const signInFirst = async () => {
     await pi.logout('smoke-ai');
     localStorage.removeItem(starterKey);
@@ -621,7 +621,7 @@
   const ownPackages = async () => (await pi.packages()).packages.length;
   await signInFirst();
   await until(() => textureWelcome.screen === 'starter', 'The starter set did not follow the first sign-in');
-  if (!setupButton('Install 2') || !setupButton('Skip') || !document.querySelector('.setup-head').textContent.includes('run code on this computer')) throw Error('The starter set is wrong: ' + document.querySelector('.setup').textContent);
+  if (!setupButton('Install 2') || !setupButton('Skip') || document.querySelector('.setup-head').textContent !== 'Recommended Packages' || !starterRow('pi-smoke-catalog').textContent.includes('Says hello.')) throw Error('The starter set is wrong: ' + document.querySelector('.setup').textContent);
   for (const li of document.querySelectorAll('.starter-list li')) li.querySelector('input').click();
   if (!setupButton('Install').disabled) throw Error('The starter set would install nothing');
   setupButton('Skip').click();
@@ -631,7 +631,7 @@
   await until(() => textureWelcome.screen === 'starter', 'The starter set did not come back');
   showView(null); // as during setup
   // A package's page opens over the setup, without its Install, and Back returns.
-  starterRow('Greeting').querySelector('.pkg-icon.page').click();
+  starterRow('pi-smoke-catalog').querySelector('.pkg-icon.page').click();
   await until(() => document.querySelector('#package-readme a')?.textContent === 'a link', 'A starter package has no page');
   if (!document.querySelector('#package-readme').checkVisibility()) throw Error('The page over the setup is hidden');
   if ([...document.querySelectorAll('#package-actions button')].some(b => b.textContent === 'Install' && b.offsetParent)) throw Error('The page over the setup offers Install');
@@ -640,9 +640,9 @@
   await until(() => document.querySelector('#packages').contains(document.querySelector('#catalog-dialog')), 'The catalog window did not go back to Packages');
   setupButton('Install 2').click();
   await until(() => setupButton('Try again'), 'The starter set did not finish: ' + document.querySelector('.setup').textContent);
-  if (starterRow('Greeting').dataset.state !== 'done' || starterRow('Broken').dataset.state !== 'failed' || !document.querySelector('.setup h1').textContent.startsWith('Broken didn') || packageBusy) throw Error('The starter set did not say what failed: ' + document.querySelector('.setup').textContent);
+  if (starterRow('pi-smoke-catalog').dataset.state !== 'done' || starterRow('pi-smoke-missing').dataset.state !== 'failed' || !document.querySelector('.setup h1').textContent.startsWith('pi-smoke-missing didn') || packageBusy) throw Error('The starter set did not say what failed: ' + document.querySelector('.setup').textContent);
   setupButton('Continue').click();
-  if (textureWelcome.screen !== 'signed-in' || !document.querySelector('.setup-head').textContent.includes('Added Greeting.') || await ownPackages() !== 1) throw Error('The starter set did not install its package');
+  if (textureWelcome.screen !== 'signed-in' || !document.querySelector('.setup-head').textContent.includes('Added pi-smoke-catalog.') || await ownPackages() !== 1) throw Error('The starter set did not install its package');
   textureWelcome.close();
   // Browse catalog marks the same packages.
   openCatalog('', 'packages');
