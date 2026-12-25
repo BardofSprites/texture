@@ -44,6 +44,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets the page hear that the network changed, so it reconnects at once (comeBack in web.js). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- "Pi finished" notifications (NotifyPlugin). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Staying connected while Pi works in the background (WorkService). -->

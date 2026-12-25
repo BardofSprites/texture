@@ -11,6 +11,7 @@
   let key = store.getItem('textureKey') || '';
   let socket, seq = 0, welcomed = false, listener, nextId = 1, retry = 0, retryTimer, everConnected = false;
   const pending = new Map(), waiting = [];
+  let started = 0, heard = 0, checking = null, checkTimer, bigUntil = 0, replaced = false; // see check()
 
   // A pairing link, https://server/#key=..., carries the key: keep it and take it out of the address bar.
   const fromHash = new URLSearchParams(location.hash.slice(1)).get('key');
@@ -90,13 +91,26 @@
     if (!server || !key) return canRunHere && !server ? showWelcome() : showConnect();
     let ws;
     try { ws = new WebSocket(wsURL(server)); } catch (err) { return showConnect(err.message); }
+    const old = socket;
     socket = ws;
+    if (old) { // one this replaces: an attempt that hangs, or one still closing
+      if (old.readyState < 2) old.close();
+      dropCalls();
+    }
+    started = Date.now();
     let denied = false;
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'hello', key, clientId: sessionStorage.getItem('textureClient:' + server) ?? clientId, since: everConnected ? seq : undefined, workspace: store.getItem('textureFolder:' + server) || undefined }));
+    // An attempt made while the network was away can hang for minutes: give up on it and try again.
+    let slow = setTimeout(giveUp, everConnected ? 10_000 : 20_000);
+    function giveUp() { if (socket === ws && !welcomed) { ws.onclose({}); ws.close(); } }
+    ws.onopen = () => { clearTimeout(slow); slow = setTimeout(giveUp, 20_000); hello(); };
+    const hello = () => ws.send(JSON.stringify({ type: 'hello', key, clientId: sessionStorage.getItem('textureClient:' + server) ?? clientId, since: everConnected ? seq : undefined, workspace: store.getItem('textureFolder:' + server) || undefined }));
     ws.onmessage = ({ data }) => {
+      if (socket !== ws) return;
       const message = JSON.parse(data);
+      heard = Date.now();
       if (message.type === 'denied') { denied = true; return; }
       if (message.type === 'welcome') {
+        clearTimeout(slow);
         welcomed = true; retry = 0;
         sessionStorage.setItem('textureClient:' + server, message.clientId); // this tab only: a reload keeps its chats
         setBanner(null);
@@ -106,9 +120,10 @@
         if (message.resumed) for (const event of message.events) deliver(event);
         // Too much missed to catch up: rejoin what still runs. A server that restarted starts the folder over instead.
         else { seq = message.seq; if (wasConnected && message.known) deliver({ type: 'texture_resync' }); }
-        for (const send of waiting.splice(0)) send();
+        flush();
         return;
       }
+      if (checking && (!checking.hold || message.id === checking.id)) { clearTimeout(checkTimer); checking = null; flush(); }
       if (message.type === 'event') return deliver(message.record);
       if (message.type === 'result') {
         const call = pending.get(message.id);
@@ -118,38 +133,81 @@
       }
     };
     ws.onclose = event => {
+      clearTimeout(slow);
       if (socket !== ws) return;
-      welcomed = false;
+      socket = null;
+      dropCalls();
       if (onPhone()) phoneUp = false;
-      for (const call of pending.values()) call.reject(Error('Lost the connection to the server'));
-      pending.clear();
       if (denied || event.code === 4003) { store.removeItem('textureKey'); key = ''; return showConnect('The server refused that access key.'); }
-      if (event.code === 4004) return setBanner('Texture is open in another window. Reload to use it here.');
+      if (event.code === 4004) replaced = true;
+      if (replaced) return setBanner('Texture is open in another window. Reload to use it here.');
       if (!everConnected) return showConnect('Could not reach the server at ' + server + '.');
       setBanner('Reconnecting to the server…');
-      retryTimer = setTimeout(connect, Math.min(15_000, 500 * 2 ** retry++));
+      retryTimer = setTimeout(connect, event.now ? 0 : Math.min(document.hidden ? 15_000 : 5_000, 500 * 2 ** retry++));
     };
   }
+  function dropCalls() {
+    welcomed = false;
+    clearTimeout(checkTimer); checking = null;
+    for (const call of pending.values()) call.reject(Error('Lost the connection to the server'));
+    pending.clear();
+  }
+  // A phone that slept or changed networks can be left with a socket that looks open but is dead: nothing sent on it
+  // arrives, and no close event comes for minutes. So the server is asked for an answer whenever there is doubt, and
+  // without one within limit ms the connection is made anew (the server then replays what was missed). hold: calls
+  // wait for the answer rather than go into a socket that may be dead. An older server answers with an error, which
+  // does as well.
+  const soon = () => onPhone() ? 10_000 : 3000; // the phone's own server isn't lost on the way, at most it is busy
+  function check(limit, hold = false) {
+    const ws = socket;
+    if (!welcomed || ws?.readyState !== 1 || checking && (checking.hold || !hold)) return;
+    const mine = checking = { id: nextId++, hold };
+    ws.send(JSON.stringify({ id: mine.id, method: hold ? 'wake' : 'ping', args: [] }));
+    clearTimeout(checkTimer);
+    // Something big on its way holds the answer up.
+    limit = Math.max(limit, bigUntil - Date.now());
+    const due = Date.now() + limit;
+    checkTimer = setTimeout(() => {
+      if (checking !== mine || socket !== ws) return;
+      // The page itself was frozen meanwhile, perhaps with the answer still to be read: ask again.
+      if (Date.now() - due > 2000) { checking = null; return check(soon(), true); }
+      ws.onclose({ now: true });
+      ws.close();
+    }, limit);
+  }
+  setInterval(() => { if (Date.now() - heard > 20_000) check(12_000); }, 20_000);
+  function flush() { for (const send of waiting.splice(0)) send(); }
   function deliver(record) {
     if (record.type === 'texture_decide') return decideConflicts(record);
     if (record.seq) seq = Math.max(seq, record.seq);
-    if (record.type === 'texture_workspace') store.setItem('textureFolder:' + server, record.cwd);
+    if (record.type === 'texture_workspace' && !record.device) store.setItem('textureFolder:' + server, record.cwd);
     listener?.(record);
   }
-  // Coming back to the app (the phone woke up): reconnect at once rather than when the retry timer says.
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && everConnected && (!socket || socket.readyState > 1)) { retry = 0; connect(); }
-  });
-  addEventListener('online', () => { if (everConnected && (!socket || socket.readyState > 1)) { retry = 0; connect(); } });
+  // Coming back to the app (the phone woke up), or a changed network: see at once whether the connection still works,
+  // and make a new one now rather than when the retry timer, or an attempt begun without a network, says.
+  function comeBack() {
+    if (!everConnected || replaced || !key) return;
+    if (welcomed && socket?.readyState === 1) return check(soon(), true);
+    if (socket?.readyState < 2 && Date.now() - started < 1500) return; // only just begun
+    retry = 0;
+    connect();
+  }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') comeBack(); });
+  addEventListener('online', comeBack);
+  navigator.connection?.addEventListener?.('change', comeBack);
 
   function call(method, ...args) {
     return new Promise((resolve, reject) => {
       const send = () => {
         const id = nextId++;
         pending.set(id, { resolve, reject });
-        socket.send(JSON.stringify({ id, method, args }));
+        const text = JSON.stringify({ id, method, args });
+        if (text.length > 200_000) bigUntil = Date.now() + 60_000;
+        socket.send(text);
+        check(12_000);
       };
-      if (welcomed && socket?.readyState === 1) send();
+      if (welcomed && socket?.readyState === 1 && Date.now() - heard > 30_000) check(soon(), true);
+      if (welcomed && socket?.readyState === 1 && !checking?.hold) send();
       else waiting.push(send);
     });
   }

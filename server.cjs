@@ -67,17 +67,17 @@ const saveAway = async () => { await mkdir(dataDir, { recursive: true }); await 
 backend.setLock(folder => away[folder] ?? null);
 
 // The hub (TEXTURE_HUB=1): your other devices, as the desktop app keeps them. Their events go to every page here,
-// tagged with the device; keys are kept as they are in devices.json, in this server's own folder.
+// tagged with the device and numbered with this server's own (backend.relay), so a page that lost its connection
+// catches up on them too; keys are kept as they are in devices.json, in this server's own folder.
 const clients = new Map(); // clientId -> { backendClient, socket, events, timer }
-const broadcast = record => { for (const e of clients.values()) if (e.socket?.readyState === 1) e.socket.send(JSON.stringify({ type: 'event', record })); };
 let devices, hub;
 if (process.env.TEXTURE_HUB === '1') {
   devices = createDevices({
     file: join(dataDir, 'devices.json'), linksFile: join(dataDir, 'handoffs.json'),
     safeStorage: { isAsyncEncryptionAvailable: async () => false },
     localName: process.env.TEXTURE_DEVICE_NAME || 'Local',
-    onEvent: (device, record) => broadcast({ ...record, device }),
-    onChange: () => broadcast({ type: 'texture_devices' }),
+    onEvent: (device, record) => backend.relay({ ...record, device }),
+    onChange: () => backend.relay({ type: 'texture_devices' }),
   });
   const ready = mkdir(dataDir, { recursive: true, mode: 0o700 }).then(() => devices.load()).catch(error => console.error(error));
   hub = createHub({ devices, ready, backend, projects });
@@ -180,6 +180,10 @@ function serverHandlers(entry) {
       await writeFile(join(usageDir, device.id + '.json'), JSON.stringify(saved), { mode: 0o600 });
       pushedUsage.set(device.id, saved);
     },
+    // A page seeing whether its connection still works (check in web.js); wake: it was out of sight, or the network
+    // changed, so the hub's own connections are looked at too.
+    ping: () => true,
+    wake: () => { devices?.wakeAll(); return true; },
     // Where this server is, for the folder picker.
     info: () => ({ home: homedir(), projects, workspace: client.workspace }),
     listDirs: async path => {
@@ -344,12 +348,16 @@ async function main() {
         }
         entry.socket = socket;
         out({ type: 'welcome', clientId, resumed, known: existed, seq: backend.seq, events });
+        devices?.wakeAll();
+        // Missed too much: the page rejoins its chats here by itself, and is told to on each of the hub's devices.
+        const rejoins = !resumed && existed && typeof message.since === 'number';
+        if (rejoins && devices) for (const device of devices.ids()) out({ type: 'event', record: { type: 'texture_resync', device } });
         if (!resumed) {
           // A new page, or one that reloaded: it starts in the folder it asks for (its last one) if that exists.
           const wanted = typeof message.workspace === 'string' && isAbsolute(message.workspace) && (await stat(message.workspace).catch(() => null))?.isDirectory()
             ? resolve(message.workspace) : entry.client.workspace ?? projects;
           if (wanted !== entry.client.workspace) entry.client.setWorkspace(wanted);
-          else out({ type: 'event', record: { type: 'texture_workspace', cwd: wanted, folder: wanted, again: true } });
+          else if (!rejoins) out({ type: 'event', record: { type: 'texture_workspace', cwd: wanted, folder: wanted, again: true } });
         }
         return;
       }

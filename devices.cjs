@@ -15,16 +15,27 @@ async function readJSON(path, fallback) { try { return JSON.parse(await readFile
 
 // One server connection. Calls made while it reconnects wait for it (up to 20 s); events it missed while away are
 // replayed by the server, or, when too much was missed, onEvent gets texture_resync.
+// A connection can be dead without closing (the device slept, or changed networks): check() asks the server for a
+// sign of life when there is doubt, and makes a new connection if none comes.
 function connection(device, { onEvent, onStatus }) {
   let ws, seq = 0, clientId = randomUUID(), welcomed = false, everConnected = false, retry = 0, timer, closed = false, nextId = 1;
   let status = 'connecting', problem = '', workspace;
   const pending = new Map(), waiting = new Set();
+  let started = 0, heard = 0, checking = null, bigUntil = 0;
   const setStatus = (next, why = '') => { if (next !== status || why !== problem) { status = next; problem = why; onStatus(); } };
   function connect() {
     clearTimeout(timer);
     if (closed) return;
+    const old = ws;
     const socket = ws = new WebSocket(wsURL(device.url), { maxPayload: 64 * 1024 * 1024, handshakeTimeout: 10_000 });
-    let denied = false, refused = '';
+    old?.terminate(); // an attempt this one replaces
+    started = Date.now();
+    let denied = false, refused = '', tcp;
+    const alive = () => { heard = Date.now(); };
+    socket.on('upgrade', response => { tcp = response.socket; });
+    socket.on('ping', alive);
+    socket.on('pong', () => { alive(); if (ws === socket && checking) { clearTimeout(checking.timer); checking = null; if (welcomed) flush(); } });
+    socket.bytes = () => tcp?.bytesRead ?? 0;
     // Something in front of the server answered instead of it: say what, rather than only that it can't be reached.
     socket.on('unexpected-response', (req, res) => {
       const host = (() => { try { return new URL(device.url).host; } catch { return device.name; } })();
@@ -39,6 +50,8 @@ function connection(device, { onEvent, onStatus }) {
     socket.on('open', () => socket.send(JSON.stringify({ type: 'hello', key: device.key, clientId, since: everConnected ? seq : undefined, workspace })));
     socket.on('message', data => {
       let message;
+      if (ws !== socket) return;
+      alive();
       try { message = JSON.parse(data); } catch { return; }
       if (message.type === 'denied') { denied = true; return; }
       if (message.type === 'welcome') {
@@ -48,7 +61,7 @@ function connection(device, { onEvent, onStatus }) {
         setStatus('online');
         if (message.resumed) for (const event of message.events) deliver(event);
         else { seq = message.seq; if (was) onEvent({ type: 'texture_resync' }); }
-        for (const send of [...waiting]) send();
+        flush();
         return;
       }
       if (message.type === 'event') return deliver(message.record);
@@ -63,14 +76,38 @@ function connection(device, { onEvent, onStatus }) {
     socket.on('close', code => {
       if (ws !== socket) return;
       welcomed = false;
+      clearTimeout(checking?.timer); checking = null;
       for (const call of pending.values()) call.reject(Error('Lost the connection to ' + device.name));
       pending.clear();
       if (closed) return;
       if (denied || code === 4003) return setStatus('denied', device.name + ' refused the access key. Change it in the device settings.');
+      if (socket.dead) { setStatus('connecting'); return connect(); }
       setStatus('offline', refused || 'Can’t reach ' + device.name + '.');
       timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** retry++));
     });
   }
+  function flush() { for (const send of [...waiting]) send(); }
+  // hold: calls wait for the answer rather than go into a connection that may be dead.
+  function check(limit, hold = false) {
+    const socket = ws;
+    if (!welcomed || socket.readyState !== 1 || checking && (checking.hold || !hold)) return;
+    clearTimeout(checking?.timer);
+    const mine = checking = { hold }, bytes = socket.bytes();
+    socket.ping();
+    limit = Math.max(limit, bigUntil - Date.now()); // something big on its way holds the answer up
+    const due = Date.now() + limit;
+    mine.timer = setTimeout(() => {
+      if (checking !== mine || ws !== socket) return;
+      // Something big is coming in, or this device slept meanwhile: ask again.
+      if (socket.bytes() !== bytes || Date.now() - due > 2000) { checking = null; return check(limit, hold); }
+      socket.dead = true;
+      socket.terminate();
+    }, limit);
+    mine.timer.unref?.();
+  }
+  // The server pings every 30 s, so a longer silence is a sign.
+  const watch = setInterval(() => { if (Date.now() - heard > 35_000) check(10_000); }, 15_000);
+  watch.unref?.();
   function deliver(record) {
     if (record.seq) seq = Math.max(seq, record.seq);
     if (record.type === 'texture_workspace') workspace = record.cwd;
@@ -84,9 +121,13 @@ function connection(device, { onEvent, onStatus }) {
         waiting.delete(send); clearTimeout(send.timer);
         const id = nextId++;
         pending.set(id, { resolve, reject });
-        ws.send(JSON.stringify({ id, method, args }));
+        const text = JSON.stringify({ id, method, args });
+        if (text.length > 200_000) bigUntil = Date.now() + 60_000;
+        ws.send(text);
+        check(12_000);
       };
-      if (welcomed && ws?.readyState === 1) return send();
+      if (Date.now() - heard > 35_000) check(3000, true);
+      if (welcomed && ws?.readyState === 1 && !checking?.hold) return send();
       send.timer = setTimeout(() => { waiting.delete(send); reject(Error('Can’t reach ' + device.name + '.')); }, 20_000);
       waiting.add(send);
     });
@@ -97,9 +138,16 @@ function connection(device, { onEvent, onStatus }) {
     get status() { return status; },
     get problem() { return problem; },
     get workspace() { return workspace; },
-    // After the computer wakes up or comes back online: try now rather than when the backoff says.
-    wake() { if (!closed && status !== 'online' && status !== 'denied') { retry = 0; connect(); } },
-    close() { closed = true; clearTimeout(timer); ws?.close(); for (const send of waiting) send.timer && clearTimeout(send.timer); },
+    // After the device wakes up or comes back online: see whether the connection still works, or try now rather than
+    // when the backoff says.
+    wake() {
+      if (closed || status === 'denied') return;
+      if (welcomed) return check(3000, true);
+      if (ws.readyState === 0 && Date.now() - started < 1500) return; // only just begun
+      retry = 0;
+      connect();
+    },
+    close() { closed = true; clearTimeout(timer); clearInterval(watch); clearTimeout(checking?.timer); ws?.close(); for (const send of waiting) send.timer && clearTimeout(send.timer); },
   };
 }
 

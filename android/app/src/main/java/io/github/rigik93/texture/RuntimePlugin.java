@@ -156,7 +156,7 @@ public class RuntimePlugin extends Plugin {
         new Thread(() -> {
             try {
                 String key = accessKey();
-                if (!(server != null && server.isAlive() && healthy())) {
+                if (!answers()) {
                     stop();
                     install();
                     installServer();
@@ -216,6 +216,18 @@ public class RuntimePlugin extends Plugin {
 
     private static void stop() {
         if (server != null) { server.destroy(); server = null; }
+    }
+
+    // Whether the server that is running already answers. A busy one, or one Android just thawed, can take a moment:
+    // it gets some time, as starting it anew would stop the chats working in it.
+    private static boolean answers() throws InterruptedException {
+        long until = SystemClock.elapsedRealtime() + 15000;
+        while (server != null && server.isAlive()) {
+            if (healthy()) return true;
+            if (SystemClock.elapsedRealtime() > until) return false;
+            Thread.sleep(300);
+        }
+        return false;
     }
 
     private static boolean healthy() {

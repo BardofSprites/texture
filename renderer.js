@@ -1811,7 +1811,10 @@ function createChat({ from, fresh, attach, device = attach?.device ?? workDevice
 }
 // On a Texture server, chats keep running while you are away: a page that (re)connects joins them again, showing
 // their messages so far and whatever they are still doing.
+// The connection can go again while it does: then it starts over (joining: only the latest one goes on).
+const connectionLost = err => /^(?:Lost the connection to|Can’t reach) /.test(cleanError(err));
 async function rejoin(chat, info) {
+  const joining = chat.joining = {};
   Object.assign(chat, { opening: true, busy: !!info.busy, runStarted: info.ran ? Date.now() - info.ran : null, sessionFile: info.sessionFile ?? chat.sessionFile });
   try {
     const joined = await api(chat.device).attachChat(chat.id);
@@ -1822,7 +1825,12 @@ async function rejoin(chat, info) {
     await reloadTranscript(chat);
     if (chat.busy && partial?.node) { chat.el.append(partial.node.closest('.message')); chat.partial = partial; }
     await syncState(chat);
-  } catch (err) { if (chats.has(chat.id)) error(err.message ?? String(err), chat); }
+  } catch (err) {
+    if (chat.joining !== joining || chats.get(chat.id) !== chat) return;
+    if (connectionLost(err)) return void setTimeout(() => { if (chat.joining === joining && chats.get(chat.id) === chat) rejoin(chat, info); }, 500);
+    error(err.message ?? String(err), chat);
+  }
+  if (chat.joining !== joining) return;
   chat.opening = false;
   if (chat === active) controls();
 }
@@ -1841,7 +1849,9 @@ async function startFolder(show = true) {
 // (from its saved session) the one in front if the server stopped it meanwhile.
 async function resync(device = 'local') {
   for (const [id, request] of pending) if (request.chat.device === device) { pending.delete(id); request.reject(Error('Lost the connection to the server')); }
-  const running = await api(device).running().catch(() => null);
+  const running = await api(device).running().catch(err => connectionLost(err) ? 'lost' : null);
+  // Lost again before it answered: what was missed is still missed.
+  if (running === 'lost') return void setTimeout(() => { if ([...chats.values()].some(c => c.device === device)) resync(device); }, 500);
   if (!running) return;
   const byId = new Map(running.map(r => [r.chatId, { ...r, device }]));
   const front = active?.device === device ? active : null;

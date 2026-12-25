@@ -6,6 +6,8 @@ const { mkdirSync, writeFileSync, readFileSync, existsSync } = require('node:fs'
 const { join } = require('node:path');
 const { mkdtempSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
+const net = require('node:net');
+const { randomUUID } = require('node:crypto');
 const WebSocket = require('ws');
 
 const repo = join(__dirname, '..');
@@ -28,7 +30,24 @@ function server(name, port, key, extra) {
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function up(port) { for (let i = 0; i < 50; i++) { try { if ((await fetch('http://127.0.0.1:' + port + '/health')).ok) return; } catch {} await wait(100); } throw Error('server ' + port + ' did not start'); }
 
-function page(port, key, workspace) {
+async function until(done, what) { for (let i = 0; i < 300; i++) { if (done()) return; await wait(50); } throw Error('FAILED: ' + what); }
+// The phone's way to the home server, which can go dead: open connections stay open, but nothing gets through.
+function deadableLink(port) {
+  const links = new Set();
+  const listener = net.createServer(from => {
+    const link = { dead: false }, to = net.connect(port, '127.0.0.1');
+    links.add(link);
+    for (const [a, b] of [[from, to], [to, from]]) {
+      a.on('data', d => link.dead || b.write(d));
+      a.on('error', () => {});
+      a.on('close', () => { links.delete(link); if (!link.dead) b.destroy(); });
+    }
+  });
+  listener.unref();
+  return new Promise(resolve => listener.listen(0, '127.0.0.1', () => resolve({ url: 'http://127.0.0.1:' + listener.address().port, dead: () => { for (const l of links) l.dead = true; } })));
+}
+
+function page(port, key, workspace, { clientId, since } = {}) {
   return new Promise((resolve, reject) => {
     const ws = new WebSocket('ws://127.0.0.1:' + port + '/ws');
     let id = 1; const pending = new Map(); const events = [];
@@ -37,11 +56,12 @@ function page(port, key, workspace) {
       call: (method, ...args) => new Promise((res, rej) => { const n = id++; pending.set(n, { res, rej }); ws.send(JSON.stringify({ id: n, method, args })); }),
       onDecide: null,
       close: () => ws.close(),
+      seq: () => Math.max(...events.map(e => e.seq ?? 0)),
     };
-    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', key, workspace })));
+    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', key, workspace, clientId, since })));
     ws.on('message', data => {
       const m = JSON.parse(data);
-      if (m.type === 'welcome') return resolve(api);
+      if (m.type === 'welcome') { events.push(...m.events); return resolve(Object.assign(api, { clientId: m.clientId, resumed: m.resumed })); }
       if (m.type === 'denied') return reject(Error('denied'));
       if (m.type === 'event') { events.push(m.record); if (m.record.type === 'texture_decide') api.onDecide?.(m.record); return; }
       if (m.type === 'result') { const c = pending.get(m.id); pending.delete(m.id); m.error != null ? c.rej(Error(m.error)) : c.res(m.result); }
@@ -55,6 +75,7 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   const a = server('phone', 18801, KEY_A, { TEXTURE_HUB: '1' });
   const b = server('home', 18802, KEY_B, {});
   await Promise.all([up(18801), up(18802)]);
+  const link = await deadableLink(18802);
   // A project the home server had before the phone knew it.
   const own = join(b, 'projects', 'own-app'), ownChats = join(b, '.pi/agent/sessions', '--' + own.slice(1).replace(/\//g, '-') + '--');
   mkdirSync(own, { recursive: true }); mkdirSync(ownChats, { recursive: true });
@@ -67,12 +88,12 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   const demo = join(a, 'projects', 'demo');
   mkdirSync(demo, { recursive: true });
   writeFileSync(join(demo, 'notes.txt'), 'from the phone\n');
-  const p = await page(18801, KEY_A, demo);
+  let p = await page(18801, KEY_A, demo);
   await wait(300);
 
   const list0 = await p.call('devices');
   check(list0.length === 1 && list0[0].id === 'local' && list0[0].name === 'Local', 'the hub lists itself as Local');
-  const added = await p.call('putDevice', null, { name: 'Home server', url: 'http://127.0.0.1:18802', key: KEY_B });
+  const added = await p.call('putDevice', null, { name: 'Home server', url: link.url, key: KEY_B });
   check(added.kind === 'server', 'adds the plain server as a device');
   await wait(800);
   const list1 = await p.call('devices');
@@ -106,6 +127,27 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   check(Array.isArray(sessions.lists) && sessions.owner === added.id, 'deviceSessions answers for the folder');
   const running = await p.call('deviceCall', added.id, 'running', []);
   check(Array.isArray(running), 'deviceCall reaches the home server');
+
+  // The page is away while a chat on the home server goes on: it catches up on that too, and is not started over.
+  const chat = randomUUID(), asked1 = randomUUID();
+  await p.call('deviceCall', added.id, 'openChat', [chat]);
+  await until(() => p.events.some(e => e.chatId === chat && e.command === 'get_state'), 'Pi did not start on the home server');
+  const other = await page(18801, KEY_A, demo);
+  p.close();
+  await other.call('deviceCall', added.id, 'rpc', [chat, asked1, 'get_session_stats', null]);
+  await until(() => other.events.some(e => e.id === asked1), 'no answer from the home server');
+  other.close();
+  p = await page(18801, KEY_A, demo, { clientId: p.clientId, since: p.seq() });
+  check(p.resumed && p.events.some(e => e.id === asked1 && e.device === added.id), 'a page that was away catches up on a chat on another device');
+
+  // The phone's connection to the home server dies without closing (it changed networks): waking finds out and makes
+  // a new one, and a call made meanwhile waits for that.
+  link.dead();
+  const from = Date.now();
+  await p.call('wake');
+  await p.call('deviceCall', added.id, 'running', []);
+  check(Date.now() - from < 6000, 'a dead connection to the home server is replaced (' + (Date.now() - from) + ' ms)');
+  await p.call('deviceCall', added.id, 'closeChat', [chat]);
 
   // Both sides change the file: moving back is a conflict, which the page settles.
   writeFileSync(join(remote, 'notes.txt'), 'edited on the home server\n');

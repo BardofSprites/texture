@@ -939,7 +939,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   }
 
   return {
-    connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
+    connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit,
+    relay: broadcast, // other devices' events (the hub), numbered with this one's so a client catches up on both
+    get seq() { return seq; },
     setLock: fn => { lockedBy = fn; },
     busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && e.busy),
   };

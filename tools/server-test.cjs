@@ -49,6 +49,79 @@ function client({ clientId = randomUUID(), since, workspace, key: k = key } = {}
   return c;
 }
 
+// A way to the server that can go dead as a phone's does: sockets stay open, but nothing gets through any more.
+// silent: new attempts hang too.
+function deadableProxy() {
+  const net = require('node:net'), links = new Set();
+  const proxy = { silent: false, attempts: 0, dead: () => { for (const l of links) l.dead = true; }, drop: () => { for (const l of links) l.page.destroy(); } };
+  const listener = net.createServer(page => {
+    const link = { page, dead: proxy.silent };
+    proxy.attempts++;
+    links.add(link);
+    page.on('error', () => {});
+    if (link.dead) return;
+    const up = net.connect(port, '127.0.0.1');
+    up.on('error', () => {});
+    page.on('data', d => link.dead || up.write(d));
+    up.on('data', d => link.dead || page.write(d));
+    page.on('close', () => { links.delete(link); up.destroy(); });
+    up.on('close', () => link.dead || page.destroy());
+  });
+  return new Promise(resolve => listener.listen(0, '127.0.0.1', () => resolve(Object.assign(proxy, { url: 'http://127.0.0.1:' + listener.address().port }))));
+}
+class PageSocket extends WebSocket { constructor(url) { super(url); this.on('error', () => {}); } } // a browser's doesn't throw
+// web.js itself, as the page runs it, with just enough of a browser around it.
+function webPage(url, workspace) {
+  const storage = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const document = Object.assign(new EventTarget(), { visibilityState: 'visible', hidden: false, body: { append() {} }, createElement: () => ({ isConnected: true }) });
+  const window = new EventTarget(), at = new URL(url), events = [];
+  const localStorage = storage();
+  localStorage.setItem('textureKey', key);
+  localStorage.setItem('textureFolder:' + url, workspace);
+  window.textureWelcome = { screen: null, close() {}, connect() {}, welcome() {} };
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(join(__dirname, '..', 'web.js'), 'utf8'), { window, document, localStorage, sessionStorage: storage(),
+    location: { protocol: at.protocol, hostname: at.hostname, origin: at.origin, hash: '', pathname: '/', search: '' }, history: { replaceState() {} },
+    navigator: {}, addEventListener: window.addEventListener.bind(window), crypto: { randomUUID }, WebSocket: PageSocket, URL, URLSearchParams, setTimeout, clearTimeout,
+    setInterval: (...a) => setInterval(...a).unref(), console });
+  window.pi.onEvent(e => events.push(e));
+  return { pi: window.pi, events, comeBack: () => document.dispatchEvent(new Event('visibilitychange')) };
+}
+// Coming back to a phone app whose connection died without a word: it works again in seconds, with nothing lost.
+async function testComingBack() {
+  const proxy = await deadableProxy(), folder = join(projects, 'app');
+  const page = webPage(proxy.url, folder), chatId = randomUUID(), id = randomUUID();
+  await page.pi.running();
+  await page.pi.openChat(chatId);
+  await until(() => page.events.some(e => e.chatId === chatId && e.command === 'get_state'), 'web.js did not get Pi\'s answer');
+  const soon = async (what, run, ms) => {
+    const from = Date.now();
+    await Promise.race([run(), wait(ms).then(() => fail(what + ' took over ' + ms + ' ms'))]);
+    console.log(what + ': ' + (Date.now() - from) + ' ms');
+  };
+  // Dead, while something happens in the chat; then you come back and send at once.
+  proxy.dead();
+  const other = client({ workspace: folder });
+  await other.ready();
+  await other.call('rpc', chatId, id, 'get_session_stats', null);
+  const lost = page.pi.running().then(() => fail('Got through a dead connection'), err => err.message);
+  page.comeBack();
+  await soon('Back to a dead connection', () => page.pi.abort(chatId), 6000);
+  if (!/^Lost the connection/.test(await lost)) fail('A call lost with the connection was not told so');
+  await until(() => page.events.some(e => e.id === id), 'What happened meanwhile was not caught up on');
+  if (page.events.filter(e => e.id === id).length !== 1 || page.events.filter(e => e.type === 'texture_workspace').length !== 1) fail('The page started over instead of catching up');
+  // An attempt to reconnect made without a network hangs: coming back starts a new one.
+  const attempts = proxy.attempts;
+  proxy.silent = true;
+  proxy.drop();
+  await until(() => proxy.attempts > attempts, 'Did not try again');
+  await wait(1600);
+  proxy.silent = false;
+  page.comeBack();
+  await soon('Back to a hanging attempt', () => page.pi.running(), 2000);
+  await page.pi.closeChat(chatId);
+  other.ws.close();
+}
+
 async function main() {
   await until(async () => (await fetch(base + '/health').catch(() => null))?.ok, 'Server did not start');
   // The page and its files, with the client script and a policy that keeps it to this server.
@@ -97,6 +170,12 @@ async function main() {
   if (!joined || joined.busy) fail('Could not join the running chat');
   if (await reloaded.call('attachChat', randomUUID())) fail('Joined a chat that does not exist');
 
+  // Too much missed to catch up: the page is told so, and rejoins its chats rather than starting its folder over.
+  const behind = client({ clientId: reloaded.clientId, since: 1e9, workspace: join(projects, 'app') });
+  await behind.ready();
+  await behind.call('running');
+  if (behind.welcome.resumed || !behind.welcome.known || behind.events.some(e => e.type === 'texture_workspace')) fail('A page that missed too much was started over');
+
   // Files: the folder picker, a file link shown from the server, an upload for the + button, and a preview page.
   const listing = await woke.call('listDirs', projects);
   if (listing.dirs.join() !== 'app') fail('listDirs is wrong: ' + JSON.stringify(listing));
@@ -130,8 +209,9 @@ async function main() {
   // The chat stops once nobody has it open: closed by every client that joined it.
   await woke.call('closeChat', chatId);
   if ((await woke.call('running')).length !== 1) fail('Chat stopped while another client still had it open');
-  await reloaded.call('closeChat', chatId);
+  await behind.call('closeChat', chatId);
   await until(async () => (await woke.call('running')).length === 0, 'Chat did not stop when closed');
+  await testComingBack();
   console.log('Texture server test passed');
 }
 
