@@ -873,10 +873,12 @@ function controls() {
   send.setAttribute('aria-label', send.title);
   send.disabled = !chat.ready || chat.opening || !!held;
   renderQueue(held);
+  renderTodos();
+  renderMonitors();
   $('attach').disabled = !chat.ready || chat.opening || !!held;
   $('new').disabled = !active;
   // Opening another folder stops every chat's Pi, so wait for running chats to finish.
-  $('folder').disabled = chat.opening || [...chats.values()].some(c => c.busy);
+  $('folder').disabled = chat.opening || [...chats.values()].some(keepsPi);
   if (active) showModel(active);
   renderHistory();
   // When the chat is idle the status shows what the session has cost so far; hover it for the details.
@@ -931,7 +933,7 @@ function renderOwnerBar(held) {
   const there = reachable(project.owner);
   $('owner-text').textContent = 'This project is on ' + held + (there ? '.' : ', which can’t be reached.');
   $('owner-move').hidden = !there;
-  $('owner-move').disabled = !!handoffText || [...chats.values()].some(c => c.busy) || deviceOf(project.owner).status === 'connecting';
+  $('owner-move').disabled = !!handoffText || [...chats.values()].some(keepsPi) || deviceOf(project.owner).status === 'connecting';
   $('owner-move').title = 'Move this project, its files and all its chats to ' + deviceOf(active.device).name;
   $('owner-take').hidden = there;
 }
@@ -1011,7 +1013,7 @@ function renderDeviceMenu() {
   $('device-menu').setAttribute('aria-label', packages ? 'Packages on' : 'Where this chat runs');
   const open = !menuFolder || menuFolder.cwd === $('cwd').title;
   const chat = active, here = packages ? pkgDevice : open ? project.owner : linkedOwners[menuFolder.cwd] ?? 'local';
-  const movable = open ? !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(c => c.busy) : !handoffText;
+  const movable = open ? !!(chat && chat.ready && !chat.opening && !handoffText) && ![...chats.values()].some(keepsPi) : !handoffText;
   const rows = deviceList.map(device => {
     const row = document.createElement('div');
     row.className = 'device-row' + (device.id === here ? ' current' : '');
@@ -1080,7 +1082,7 @@ async function moveChat(target) {
     if (!result) return;
     handoffText = null;
     await refreshHistory();
-    for (const other of [...chats.values()]) if (other !== chat && other.device !== target && !other.busy) closeChat(other);
+    for (const other of [...chats.values()]) if (other !== chat && other.device !== target && !keepsPi(other)) closeChat(other);
     if (result.session) await openSaved(result.session, target);
     else activate(createChat({ device: target }));
     if (chats.has(chat.id) && chat !== active) closeChat(chat);
@@ -1237,6 +1239,10 @@ function describeStep(name, args = {}) {
     case 'grep': return { icon: 'search', verb: 'Searched for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
     case 'find': return { icon: 'search', verb: 'Looked for', what: oneLine(args.pattern, 60), extra: shortPath(args.path) ? ' in ' + shortPath(args.path) : '' };
     case 'ls': return { icon: 'list', verb: 'Listed', what: shortPath(args.path) || '.' };
+    case 'schedule_task': return { icon: 'read', verb: { list: 'Checked the schedule', update: 'Changed a scheduled task', delete: 'Deleted a scheduled task' }[args.action] ?? 'Scheduled', what: args.action === 'create' ? args.name ?? '' : '' };
+    case 'browser': return { icon: 'search', verb: { open: 'Opened', read: 'Read the web page', click: 'Clicked', type: 'Typed', press: 'Pressed', back: 'Went back', reload: 'Reloaded', console: 'Checked the console', screenshot: 'Looked at the page' }[args.action] ?? 'Used the browser',
+      what: oneLine({ open: args.url, type: args.text, press: args.key }[args.action], 60) };
+    case 'monitor': return { icon: 'bash', verb: { list: 'Checked what is running', stop: 'Stopped watching' }[args.action] ?? 'Watching', what: args.action === 'start' ? oneLine(args.name || args.command, 60) : '' };
     case 'visualize_read_me': return { icon: 'read', verb: 'Read the widget guide', what: '', extra: Array.isArray(args.modules) && args.modules.length ? ' · ' + args.modules.join(', ') : '' };
     default: {
       const first = Object.values(args).find(v => typeof v === 'string');
@@ -1245,7 +1251,7 @@ function describeStep(name, args = {}) {
   }
 }
 // What's running now, for the live line: "Running npm test", "Reading renderer.js".
-const doing = { visualize_read_me: 'Reading the widget guide', read: 'Reading', bash: 'Running', edit: 'Editing', write: 'Writing', grep: 'Searching for', find: 'Looking for', ls: 'Listing' };
+const doing = { monitor: 'Watching', browser: 'Browsing', schedule_task: 'Scheduling', visualize_read_me: 'Reading the widget guide', read: 'Reading', bash: 'Running', edit: 'Editing', write: 'Writing', grep: 'Searching for', find: 'Looking for', ls: 'Listing' };
 
 function workBlock(chat) {
   if (chat.work) return chat.work;
@@ -1259,6 +1265,7 @@ function workBlock(chat) {
     tail: article.querySelector('.work-tail'), steps: 0, failed: 0, running: new Map(), started: null, ended: null, live: false, timer: null,
     read: new Set(), edited: new Set(), ran: 0, searched: 0, cost: 0 };
   chat.work = work;
+  placeTodos(chat);
   return work;
 }
 // What the steps did, counted: "4 files read · 2 edited · 1 command · 3 searches".
@@ -1417,6 +1424,7 @@ function showWaiting(chat) {
   const meta = line.querySelector('.work-meta'), from = Date.now();
   chat.el.append(line);
   chat.waiting = { line, timer: setInterval(() => { if (!line.isConnected) return dropWaiting(chat); meta.textContent = clock(Date.now() - from); }, 1000) };
+  placeTodos(chat);
   if (chat === active) follow();
 }
 function dropWaiting(chat) {
@@ -1432,6 +1440,7 @@ function clear(chat = active) {
   chat.partial = null;
   chat.tools.clear();
   chat.widgets?.clear();
+  chat.todos = chat.todoBox = null;
 }
 
 function showError(error) { item('Pi notice', 'notice failed').textContent = error.message ?? String(error); }
@@ -1775,7 +1784,7 @@ let active;
 // The chat you are leaving hands its Pi to the new one when it is idle, so opening a chat does not wait for Pi to
 // start. A new chat then starts a fresh session on it; a saved one switches to its session.
 // A Pi on another device cannot be handed over: only chats on the same device share one.
-const canHandOver = (chat, device) => chat && chat.device === device && chat.ready && !chat.busy && !chat.opening && !chat.handedOver;
+const canHandOver = (chat, device) => chat && chat.device === device && chat.ready && !keepsPi(chat) && !chat.opening && !chat.handedOver;
 // Chats run on a device: this computer ('local') or one of your Texture servers, reached through main (devices.cjs).
 // api(device) has the chat calls for one; on the web and phone, pi itself is the server and every chat is 'local'.
 const deviceApis = new Map();
@@ -1783,7 +1792,7 @@ function api(device) {
   if (!device || device === 'local') return pi;
   if (!deviceApis.has(device)) {
     const call = method => (...args) => pi.deviceCall(device, method, args);
-    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'stopMonitor', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
   }
   return deviceApis.get(device);
 }
@@ -1825,6 +1834,7 @@ async function rejoin(chat, info) {
     if (!joined) throw Error('This chat stopped on the server.');
     chat.busy = !!joined.busy;
     chat.queue = joined.queue;
+    setMonitors(chat, joined.watch);
     if (!await chat.whenReady) return;
     const partial = chat.partial;
     await reloadTranscript(chat);
@@ -1935,7 +1945,7 @@ function activate(chat) {
   pinned = chat.pinned;
   scroll.scrollTop = chat.pinned ? scroll.scrollHeight : chat.scrollTop;
   showToBottom();
-  for (const other of [...chats.values()]) if (other !== chat && !other.busy) closeChat(other);
+  for (const other of [...chats.values()]) if (other !== chat && !keepsPi(other)) closeChat(other);
   controls();
   if (chat.ready) focusPrompt();
 }
@@ -1974,7 +1984,7 @@ function renderMessages(chat, messages) {
   // at: when it happened, so a replayed block's time is the real one.
   for (const message of messages) {
     const at = message.timestamp ?? 0;
-    if (message.role === 'user' || message.role === 'assistant') {
+    if (message.role === 'user' || message.role === 'assistant' || message.role === 'custom') {
       replay({ type: 'message_start', message, at });
       replay({ type: 'message_end', message, at });
     }
@@ -1983,7 +1993,7 @@ function renderMessages(chat, messages) {
         if (block.type === 'toolCall') replay({ type: 'tool_execution_start', toolCallId: block.id, toolName: block.name, args: block.arguments, at });
       }
     }
-    if (message.role === 'toolResult') replay({ type: 'tool_execution_end', toolCallId: message.toolCallId, result: { content: message.content, details: message.details }, isError: message.isError, at });
+    if (message.role === 'toolResult') replay({ type: 'tool_execution_end', toolCallId: message.toolCallId, toolName: message.toolName, result: { content: message.content, details: message.details }, isError: message.isError, at });
   }
   // A chat still working keeps its last block live (its steps so far are in); otherwise it's done.
   if (chat.busy && chat.work) liveWork(chat, chat.work); else { endWork(chat); chat.tools.clear(); }
@@ -2062,7 +2072,7 @@ function foldFolder(cwd) {
 async function newChatIn(cwd) {
   if (foldedFolders.has(cwd)) foldFolder(cwd);
   if (cwd === $('cwd').title) return $('new').click();
-  if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before starting a chat in another folder.');
+  if (!pi.remote && [...chats.values()].some(keepsPi)) return notice('Wait for the running chat to finish before starting a chat in another folder.');
   openingElsewhere = cwd;
   try {
     await (pi.openLinkedFolder && cwd in linkedOwners ? pi.openLinkedFolder(cwd) : pi.openListedFolder(cwd));
@@ -2109,6 +2119,7 @@ function renderHistory() {
     }
     const state = document.createElement('span');
     if (row.chat?.busy || (!row.chat && row.working)) { state.className = 'history-working'; state.textContent = 'Working'; }
+    else if (row.chat?.monitors?.length) { state.className = 'history-watching'; state.textContent = 'Watching'; }
     else if (unread.has(row.path) || row.unread) { state.className = 'history-unread' + (row.unread === 'failed' ? ' failed' : ''); state.textContent = row.unread === 'failed' ? 'Failed' : 'Done'; }
     else { state.className = 'history-when'; state.textContent = row.modified ? ago(row.modified) : ''; }
     button.append(label, state);
@@ -2335,7 +2346,7 @@ async function openSaved(path, device = sessions.find(s => s.path === path)?.dev
 // chats of the folder you leave, so it waits while one is working; a server keeps them running.
 let openingElsewhere = null;
 async function openInItsFolder(path, device = 'local') {
-  if (!pi.remote && [...chats.values()].some(c => c.busy)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
+  if (!pi.remote && [...chats.values()].some(keepsPi)) return notice('Wait for the running chat to finish before opening a chat from another folder.');
   openingElsewhere = path;
   try {
     const listed = sessions.find(s => s.path === path && s.device === device); // none for one the sidebar hasn't listed (Usage's)
@@ -2662,7 +2673,7 @@ $('composer').addEventListener('submit', async event => {
   saveDraftNow(); // sent: the kept copy goes (it comes back below if sending fails)
   try {
     if (queued) await canQueue(chat);
-    await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType, name }) => ({ type: 'image', data, mimeType, name })));
+    await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType, name }) => ({ type: 'image', data, mimeType, name })), taskZone());
   } catch (err) {
     if (chat === active) {
       if (!prompt.value) prompt.value = typed;
@@ -2845,7 +2856,7 @@ $('usage-nav').onclick = () => showView('usage');
 // Settings: a floating window over whatever is open, with Themes and Shortcuts as tabs. The gear (or its shortcut)
 // opens it and closes it again; so do Esc, the close button and a click outside it.
 const settingsDialog = $('settings-dialog');
-const settingsTabs = { themes: 'Themes', shortcuts: 'Keyboard shortcuts', signins: 'Sign-ins' };
+const settingsTabs = { themes: 'Themes', chats: 'Chats', shortcuts: 'Keyboard shortcuts', signins: 'Sign-ins' };
 let settingsTab = 'themes';
 function showSettingsTab(tab) {
   settingsTab = tab;
@@ -2858,7 +2869,7 @@ function showSettingsTab(tab) {
   $('settings-section-title').textContent = settingsTabs[tab];
   stopRecording();
   shortcutNote('');
-  if (tab === 'themes') renderThemes(); else if (tab === 'signins') renderSignins(); else renderShortcuts();
+  if (tab === 'themes') renderThemes(); else if (tab === 'signins') renderSignins(); else if (tab === 'chats') renderChatSettings(); else renderShortcuts();
 }
 function openSettings(tab = settingsTab) {
   if (touchScreen.matches && tab === 'shortcuts') tab = 'themes'; // no Shortcuts tab on a touch screen (see style.css)
@@ -3318,7 +3329,8 @@ $('catalog-close').onclick = () => $('catalog-dialog').close();
 $('catalog-dialog').addEventListener('click', event => { if (event.target === $('catalog-dialog')) $('catalog-dialog').close(); });
 // Esc on a package's page goes back to the cards; Esc on the cards closes the window.
 $('catalog-dialog').addEventListener('cancel', event => { if (pagePackage?.inCatalog) { event.preventDefault(); closePackagePage(); } });
-$('catalog-dialog').addEventListener('close', () => { if (pagePackage?.inCatalog) closePackagePage({ focus: false }); $('catalog-status').textContent = ''; });
+// (The event can come late, with the window already open again.)
+$('catalog-dialog').addEventListener('close', () => { if ($('catalog-dialog').open) return; if (pagePackage?.inCatalog) closePackagePage({ focus: false }); $('catalog-status').textContent = ''; });
 $('catalog-installed-only').onchange = renderCatalog;
 $('source-toggle').onclick = () => {
   const show = $('source-install').hidden;
@@ -3999,7 +4011,7 @@ function renderUsage() {
 // It goes the way the sidebar's chats do (openInItsFolder), so a folder switch keeps the chat it opens rather than
 // starting a new one there.
 async function openUsageChat(path) {
-  if (!pi.remote && [...chats.values()].some(c => c.busy)) return $('usage-status').textContent = 'Wait for running chats to finish before opening a chat from another folder.';
+  if (!pi.remote && [...chats.values()].some(keepsPi)) return $('usage-status').textContent = 'Wait for running chats to finish before opening a chat from another folder.';
   await openInItsFolder(path, 'local');
 }
 
@@ -4674,7 +4686,7 @@ function loginEvent(record) {
     argCache.clear(); // model lists change
     const name = login.provider.name;
     const setup = login.setup, device = login.device;
-    const signedIn = added => textureWelcome.signedIn({ name, added, onStart: () => { textureWelcome.close(); activate(createChat({ device })); /* with its own Pi, which knows of the sign-in */ }, onMore: () => setup ? setUpModel() : (textureWelcome.close(), openLogin('login', '', device)) });
+    const signedIn = added => textureWelcome.signedIn({ name, added, settings: replyLimitRow(device), onStart: () => { textureWelcome.close(); activate(createChat({ device })); /* with its own Pi, which knows of the sign-in */ }, onMore: () => setup ? setUpModel() : (textureWelcome.close(), openLogin('login', '', device)) });
     // The first sign-in on a device is followed by the starter set (starter-set.js).
     if (setup) offerStarterSet(device, signedIn, () => textureWelcome.screen === 'signin');
     else {
@@ -4768,17 +4780,19 @@ async function signOut(p) {
 // Sign in to a provider (the /login window).
 let signinsDevice = null, signinsLoad = 0;
 const signinsPlace = id => id === 'local' && pi.remote && !pi.hub ? 'the server' : deviceLabel(id);
+// Settings kept on a device: which one's to show.
+const deviceChips = (servers, device, pick) => [{ id: 'local', name: 'This computer', status: 'online' }, ...servers].map(d => {
+  const chip = loginEl('button', { type: 'button', textContent: d.name, disabled: d.status !== 'online' && d.id !== 'local', onclick: () => pick(d.id) });
+  chip.setAttribute('aria-pressed', String(d.id === device));
+  if (chip.disabled) chip.title = d.problem || d.name + ' is offline';
+  return chip;
+});
 async function renderSignins() {
   const servers = pkgServers();
   if (!signinsDevice || (signinsDevice !== 'local' && !servers.some(d => d.id === signinsDevice))) signinsDevice = active?.device && servers.some(d => d.id === active.device) ? active.device : 'local';
   const device = signinsDevice, load = ++signinsLoad;
   $('signins-devices').hidden = !servers.length;
-  $('signins-devices').replaceChildren(...[{ id: 'local', name: 'This computer', status: 'online' }, ...servers].map(d => {
-    const chip = loginEl('button', { type: 'button', textContent: d.name, disabled: d.status !== 'online' && d.id !== 'local', onclick: () => { signinsDevice = d.id; renderSignins(); } });
-    chip.setAttribute('aria-pressed', String(d.id === device));
-    if (chip.disabled) chip.title = d.problem || d.name + ' is offline';
-    return chip;
-  }));
+  $('signins-devices').replaceChildren(...deviceChips(servers, device, id => { signinsDevice = id; renderSignins(); }));
   $('signins-intro').textContent = 'Model providers Pi can use on ' + signinsPlace(device) + '. Pi keeps the sign-ins and API keys there; new chats use them.';
   const list = $('signins-list');
   if (!list.childElementCount || list.dataset.device !== device) list.replaceChildren(loginEl('p', { className: 'login-empty', textContent: 'Loading…' }));
@@ -4922,6 +4936,7 @@ function onEvent(event) {
   }
   if (event.type === 'texture_resync') return void resync(event.device);
   if (event.type === 'texture_handoff') return setHandoff(event.text);
+  if (event.type === 'texture_browser') return window.browserPane?.draw(event);
   if (event.type === 'texture_menu') return menuAction(event.action);
   if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();
@@ -4934,6 +4949,7 @@ function onEvent(event) {
   switch (event.type) {
     case 'texture_offline':
       chat.ready = chat.busy = chat.opening = false;
+      setMonitors(chat);
       chat.resolveReady(false);
       controls();
       if (chat === active) $('status').textContent = 'Disconnected';
@@ -4965,6 +4981,11 @@ function onEvent(event) {
       }
       break;
     case 'agent_start': chat.busy = true; chat.runStarted = Date.now(); showWaiting(chat); controls(); refreshHistory(); break;
+    case 'texture_monitors':
+      setMonitors(chat, event);
+      if (chat === active) controls(); else if (!chat.opening && !keepsPi(chat)) closeChat(chat); // its last one ended
+      refreshHistory();
+      break;
     case 'texture_queue': chat.queue = event.queue; if (chat === active) controls(); break;
     case 'agent_settled':
       if (event.queued) { dropWaiting(chat); endWork(chat); refreshStats(chat); break; } // a queued message goes next
@@ -4974,7 +4995,7 @@ function onEvent(event) {
       argCache.delete('files'); argCache.delete('fork');
       if (chat !== active) {
         if (chat.sessionFile) unread.add(chat.sessionFile);
-        closeChat(chat);
+        if (!keepsPi(chat)) closeChat(chat);
       } else refreshStats(chat);
       controls(); refreshHistory();
       break;
@@ -4983,7 +5004,7 @@ function onEvent(event) {
         endWork(chat, event.at);
         const waiting = chat.waiting?.line; // stays after your message
         const body = item('You', 'user', chat);
-        if (waiting) chat.el.append(waiting);
+        if (waiting) { chat.el.append(waiting); placeTodos(chat); }
         const said = textOf(event.message.content);
         richCode(body, said, { breaks: true }); // Markdown, keeping your line breaks
         linkify(body);
@@ -5004,6 +5025,7 @@ function onEvent(event) {
           body.append(row);
         }
       }
+      if (event.message.customType === 'texture-monitor') monitorEvents(chat, event.message.details, event.at);
       if (event.message.role === 'assistant') chat.partial = { blocks: [], node: null };
       break;
     case 'message_update': {
@@ -5083,6 +5105,8 @@ function onEvent(event) {
       break;
     case 'tool_execution_update': workUpdate(chat, event.toolCallId, event.partialResult); break;
     case 'tool_execution_end':
+      readTodos(chat, event.toolName, event.result);
+      if (event.toolName === 'schedule_task' && !event.isError) scheduleCard(chat, event.result?.details, event.at === undefined);
       if (event.isError && chat.widgets?.has(event.toolCallId)) { widgetFailed(chat, event.toolCallId, event.result); break; }
       workStepEnd(chat, event.toolCallId, event.result, event.isError, event.at);
       break;

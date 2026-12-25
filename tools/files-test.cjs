@@ -30,8 +30,8 @@ const hasPdf = existsSync(join(__dirname, '..', 'node_modules/pdfjs-dist/legacy/
 async function backendTest() {
   const files = createFiles({ dataDir: root, artifactPath: name => join(root, 'made', name) });
   const client = { workspace: folder, resolveLink: target => resolve(folder, target) }, calls = files.handlersFor(client);
-  const { files: found } = await calls.fileInfo(['Quarterly report.docx', 'notes.txt', 'missing.docx', 'link.docx', 'linked/private.docx', '../../elsewhere/private.docx', 'slides.pptx']);
-  check(found['Quarterly report.docx']?.kind === 'word' && !found['Quarterly report.docx'].outside && found['slides.pptx'].kind === '' && !found['notes.txt'] && !found['missing.docx'], 'fileInfo knows the files worth a card', found);
+  const { files: found } = await calls.fileInfo(['Quarterly report.docx', 'notes.txt', 'missing.docx', 'link.docx', 'linked/private.docx', '../../elsewhere/private.docx', 'slides.pptx', 'old.ppt']);
+  check(found['Quarterly report.docx']?.kind === 'word' && !found['Quarterly report.docx'].outside && found['slides.pptx'].kind === 'slides' && found['old.ppt'].kind === '' && !found['notes.txt'] && !found['missing.docx'], 'fileInfo knows the files worth a card', found);
   for (const target of ['link.docx', 'linked/private.docx', '../../elsewhere/private.docx', join(outside, 'private.docx')]) {
     check(await refused(calls.fileData(target), /outside/) && await refused(calls.fileTicket(target), /outside/), 'refuses ' + target.replace(root, ''));
   }
@@ -62,13 +62,13 @@ async function main() {
     await run(`const s = await pi.fileInfo(['app/data.csv']); if (!s.files['app/data.csv']) throw Error('folder')`);
     check(await run(`return (await Promise.all(['../x.html', 'x.html', crypto.randomUUID() + '.js'].map(page => pi.filePreview('app/data.csv', '<p>', page).then(() => 'written', e => e.message)))).every(m => m === 'Invalid artifact')`), 'preview pages only go where previews are kept');
     // What Pi would report: a script that makes files, one it writes, and an answer.
-    const names = ['Quarterly report.docx', 'hostile.docx', 'bomb.docx', 'entities.docx', 'damaged.docx', 'locked.docx', 'budget.xlsx', 'data.csv', 'long.csv', 'paper.pdf', 'locked.pdf', 'scan.pdf', 'page.html', 'pixel.png', 'slides.pptx', 'huge.csv', 'link.docx'];
+    const names = ['Quarterly report.docx', 'hostile.docx', 'bomb.docx', 'entities.docx', 'damaged.docx', 'locked.docx', 'budget.xlsx', 'data.csv', 'long.csv', 'paper.pdf', 'locked.pdf', 'scan.pdf', 'page.html', 'pixel.png', 'slides.pptx', 'empty.pptx', 'old.ppt', 'huge.csv', 'link.docx'];
     const now = new Date(); for (const name of names.slice(0, -1)) require('node:fs').utimesSync(join(folder, name), now, now);
     require('node:fs').utimesSync(join(folder, 'long.csv'), new Date(0), new Date(0)); // an old one, only mentioned
     const say = `const say = message => { onEvent({ type: 'message_start', message, chatId: active.id }); onEvent({ type: 'message_end', message, chatId: active.id }); };
       const step = (id, toolName, args, text) => { onEvent({ type: 'tool_execution_start', toolCallId: id, toolName, args, chatId: active.id }); onEvent({ type: 'tool_execution_end', toolCallId: id, result: { content: [{ type: 'text', text }] }, chatId: active.id }); };`;
     await run(say + `say({ role: 'user', content: 'Make the report' }); active.busy = true; onEvent({ type: 'agent_start', chatId: active.id });
-      step('t1', 'bash', { command: 'cd app && python make.py' }, ${JSON.stringify('Saved: ' + names.map(n => '"' + n + '"').join(', '))});
+      step('t1', 'bash', { command: 'cd app && python make.py' }, ${JSON.stringify('Saved: ' + names.map(n => '"' + n + '"').join(', ') + '\ntwo words.csv\nWrote: after a colon.csv\n')});
       step('t2', 'write', { path: 'app/renderer.js', content: 'x' }, 'ok');
       say({ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Done: see \`app/Quarterly report.docx\` and app/long.csv.' }] });
       onEvent({ type: 'agent_settled', chatId: active.id });`);
@@ -76,6 +76,7 @@ async function main() {
     await until(() => run(`return !!${card('Quarterly report.docx')}`), 'no cards came up');
     const shown = await run(`document.querySelector('.file-more')?.click(); return [...document.querySelectorAll('.file-card .file-name')].map(n => n.textContent)`);
     check(names.filter(n => !['long.csv', 'link.docx'].includes(n)).every(n => shown.includes(n)), 'files a command made have cards', shown);
+    check(['two words.csv', 'after a colon.csv'].every(n => shown.includes(n)), 'also with spaces in a name without quotes', shown);
     check(!shown.includes('long.csv') && !shown.includes('link.docx') && !shown.includes('renderer.js') && !shown.includes('notes.txt'), 'old files, links out of the project and source files have none', shown);
     check(await run(`return document.querySelector('.file-cards').previousElementSibling.matches('.message.assistant')`), 'the cards are under the answer');
 
@@ -130,6 +131,19 @@ async function main() {
     const csv = await preview('data.csv');
     check(await csv.ask(`[...document.querySelectorAll('tbody tr')].map(r => [...r.children].slice(1).map(c => c.textContent).join('|')).join('/')`) === 'name|note|amount/Ada|one; "two"|1.5/Bob|<b>bold</b>|20', 'a CSV shows as a table');
 
+    const deck = await preview('slides.pptx');
+    check(await deck.ask(`document.querySelectorAll('.slide').length === 3 && document.querySelector('.slide').innerText.includes('Quarterly results') && !document.querySelector('.slide').innerText.includes('Click to add')`), 'a PPTX shows its slides, without the layout’s hints', deck.text);
+    check(await deck.ask(`(() => { const one = document.querySelector('.slide'), title = [...one.querySelectorAll('.line span')].find(s => s.textContent === 'Quarterly results'), look = getComputedStyle(title); return [...one.querySelectorAll('.mark')].map(m => m.textContent).join() === '•,–,1.,2.' && look.color === 'rgb(31, 58, 95)' && /Cambria/.test(look.fontFamily) && getComputedStyle(one.querySelector('td')).backgroundColor === 'rgb(47, 109, 181)' && one.querySelectorAll('td').length === 6 && [...one.querySelectorAll('span')].some(s => s.textContent === 'up' && s.style.fontWeight === '700') && one.querySelector('[role="img"][aria-label="A dot"] image').getAttribute('href').startsWith('blob:'); })()`), 'with the styles, table and images of its design');
+    check(await deck.ask(`(() => { const s = document.querySelector('.slide').getBoundingClientRect(), t = document.querySelector('.stage').getBoundingClientRect(); return Math.abs(s.width - t.width) < 2 && Math.abs(s.height - t.height) < 2 && Math.abs(s.width / s.height - 16 / 9) < .01; })()`), 'as wide as the page');
+    await shot('slides-desktop');
+    await deck.ask(`document.querySelectorAll('.slide')[1].scrollIntoView()`);
+    await until(() => deck.ask(`document.querySelectorAll('.slide')[1].querySelectorAll('[aria-label="Chart: Sales"]').length === 3 && document.querySelectorAll('.slide')[1].querySelectorAll('rect').length >= 8`), 'its charts were not drawn');
+    await shot('slides-charts');
+    await deck.ask(`document.querySelectorAll('.slide')[2].scrollIntoView()`);
+    await until(() => deck.ask(`document.querySelectorAll('.slide')[2].innerText.includes('Still readable')`), 'the last slide was not drawn');
+    check(await deck.ask(`(() => { const last = document.querySelectorAll('.slide')[2]; return last.innerText.includes('<script>parent.postMessage') && last.innerText.includes('Linked image, not loaded') && !document.querySelector('#view script, #view a, #view img, #view iframe, #view [onerror]') && ![...last.querySelectorAll('*')].some(n => /url\\((?!"?#)/i.test(n.getAttribute('style') ?? '') || [...n.attributes].some(a => /^(src|.*href)$/i.test(a.name) && !/^(blob:|#)/.test(a.value))) && !performance.getEntriesByType('resource').some(r => /^http/.test(r.name)); })()`), 'a hostile slide is shown as plain text, and loads nothing');
+    check((await preview('empty.pptx')).text.includes('no slides'), 'a PPTX without slides says so');
+
     if (hasPdf) {
       const doc = await preview('paper.pdf');
       const drawn = view => until(() => view.ask(`(() => { const c = document.querySelector('canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 128) ink++; return ink > 200; })()`), 'the PDF page stayed blank');
@@ -180,7 +194,7 @@ async function main() {
     // A phone.
     win.setContentSize(375, 780);
     await wait(500);
-    for (const [name, label] of [['Quarterly report.docx', 'word'], ['budget.xlsx', 'sheet'], ...(hasPdf ? [['paper.pdf', 'pdf']] : [])]) {
+    for (const [name, label] of [['Quarterly report.docx', 'word'], ['budget.xlsx', 'sheet'], ['slides.pptx', 'slides'], ...(hasPdf ? [['paper.pdf', 'pdf']] : [])]) {
       await run(`fileViewer.close(); await ${card(name)}.open()`);
       await wait(700);
       const fit = await run(`const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(); }, v = fileViewer.el;

@@ -15,13 +15,17 @@
   <script defer src="provider-icons.js"></script>
   <script defer src="welcome.js"></script>
   <script defer src="message-queue.js"></script>
+  <script defer src="todo-list.js"></script>
+  <script defer src="monitors.js"></script>
   <script defer src="renderer.js"></script>
   <script defer src="connector-picks.js"></script>
   <script defer src="connectors.js"></script>
   <script defer src="starter-set.js"></script>
+  <script defer src="reply-limit.js"></script>
   <script defer src="schedule-times.js"></script>
   <script defer src="scheduled.js"></script>
   <script defer src="file-cards.js"></script>
+  <script defer src="browser-pane.js"></script>
 </head>
 <body>
   <aside class="sidebar" id="sidebar">
@@ -57,6 +61,7 @@
         <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
       </div>
+      <button id="browser-toggle" class="panel-toggle browser-toggle" type="button" title="Browser" aria-label="Browser" aria-controls="browser-pane" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></button>
       <button id="find-toggle" class="panel-toggle find-toggle" type="button" title="Search this chat (Ctrl+F)" aria-label="Search this chat" aria-controls="find-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
       <div id="find-bar" class="find-bar" role="search" hidden>
         <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -135,6 +140,7 @@
         <h2 id="settings-title" class="settings-title">Settings</h2>
         <div class="settings-tablist" role="tablist" aria-orientation="vertical">
           <button id="settings-tab-themes" class="settings-tab" type="button" role="tab" aria-controls="settings-themes" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>Themes</button>
+          <button id="settings-tab-chats" class="settings-tab" type="button" role="tab" aria-controls="settings-chats" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Chats</button>
           <button id="settings-tab-shortcuts" class="settings-tab" type="button" role="tab" aria-controls="settings-shortcuts" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg>Shortcuts</button>
           <button id="settings-tab-signins" class="settings-tab" type="button" role="tab" aria-controls="settings-signins" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2"/></svg>Sign-ins</button>
         </div>
@@ -147,6 +153,10 @@
         <section id="settings-themes" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-themes">
           <p class="muted">Texture's colours on this device.</p>
           <div id="theme-list" class="theme-list"></div>
+        </section>
+        <section id="settings-chats" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-chats" hidden>
+          <div id="chats-devices" class="signins-devices" role="group" aria-label="Device" hidden></div>
+          <div id="chats-list"></div>
         </section>
         <section id="settings-signins" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-signins" hidden>
           <p id="signins-intro" class="muted"></p>
@@ -202,6 +212,7 @@
       <div class="column">
         <header id="welcome"><h1>What are we building?</h1><p>Ask Pi about your code, plan a change, or get to work.</p></header>
         <section id="transcript" aria-label="Conversation"></section>
+        <ul id="monitors" class="monitors" aria-label="Running in the background" hidden></ul>
       </div>
     </main>
     <footer class="column">

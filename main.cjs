@@ -9,10 +9,13 @@ const { createBackend, attachment, mergeUsage } = require('./backend.cjs');
 const { received } = require('./files.cjs');
 const { createDevices } = require('./devices.cjs');
 const { createHub } = require('./hub.cjs');
+const { createBrowser } = require('./browser.cjs');
 const piInstall = require('./piinstall.cjs');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'texture-artifact', privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }]);
 
+// Pi can use the browser's page while it isn't being drawn (the window is minimized); without this it would miss clicks.
+app.commandLine.appendSwitch('allow-pre-commit-input');
 const page = join(__dirname, 'index.html');
 const smoke = process.argv.includes('--smoke-test');
 let win;
@@ -20,7 +23,18 @@ let win;
 // Everything that is not Electron's own (starting Pi, chat history, packages, usage) is in backend.cjs, shared with
 // the server. This window is its one client.
 const smokeAgentDir = () => join(app.getPath('userData'), 'smoke-agent');
-const backend = createBackend({ smoke, dataDir: app.getPath('userData'), piEnv: () => smoke ? { ...process.env, PI_CODING_AGENT_DIR: smokeAgentDir() } : process.env });
+// The browser beside the chat. The question about a site is the system's window, so no page (or Pi) can answer it.
+const browser = createBrowser({
+  window: () => win && !win.isDestroyed() ? win : null,
+  tell: record => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', record); },
+  ask: async host => (await dialog.showMessageBox(win, {
+    type: 'question', title: 'Browser', message: 'Let Pi use ' + host + '?',
+    detail: 'Pi can read this site and click and type in it, as you if you are signed in there. This lasts until you quit Texture.',
+    buttons: ['Allow', 'Don’t allow'], defaultId: 1, cancelId: 1, noLink: true,
+  })).response === 0,
+  ...(smoke ? { partition: 'smoke-browser' } : {}), // in memory
+});
+const backend = createBackend({ smoke, browser, dataDir: app.getPath('userData'), piEnv: () => smoke ? { ...process.env, PI_CODING_AGENT_DIR: smokeAgentDir() } : process.env });
 const client = backend.connect(record => { if (win && !win.isDestroyed()) win.webContents.send('pi:event', record); });
 const { artifactPath, sessionRoot } = backend;
 const stopAll = () => backend.stopAll();
@@ -53,6 +67,7 @@ handle('openArtifact', async (name, title) => {
   lockFrames(preview.webContents);
   await preview.loadURL(pageURLFor(name));
 });
+for (const [name, fn] of Object.entries(browser.handlers)) handle(name, fn);
 handle('folder', async () => {
   const { filePaths, canceled } = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
   if (!canceled && filePaths[0] && win && !win.isDestroyed()) setWorkspace(filePaths[0]);
@@ -121,7 +136,7 @@ function editMenu(contents) {
     }
     if (isEditable) items.push({ role: 'cut', enabled: can.canCut }, { role: 'copy', enabled: can.canCopy }, { role: 'paste', enabled: can.canPaste }, { type: 'separator' }, { role: 'selectAll', enabled: can.canSelectAll });
     else if (selectionText.trim()) {
-      const canReply = await contents.executeJavaScript('window.textureCanReply ? window.textureCanReply() : false').catch(() => false);
+      const canReply = contents === win?.webContents && await contents.executeJavaScript('window.textureCanReply ? window.textureCanReply() : false').catch(() => false);
       if (canReply === true) items.push({ label: 'Reply', accelerator: keyFor('reply', 'CmdOrCtrl+Shift+Q'), registerAccelerator: false, click: () => contents.executeJavaScript('window.textureReply && window.textureReply()').catch(() => {}) }, { type: 'separator' });
       items.push({ role: 'copy', enabled: can.canCopy });
     }
@@ -320,7 +335,7 @@ async function open() {
   });
   win.webContents.on('will-navigate', event => event.preventDefault());
   lockFrames(win.webContents);
-  win.on('closed', () => { if (process.platform !== 'darwin') backend.schedule.stop(); stopAll(); devices.closeAll(); win = undefined; });
+  win.on('closed', () => { if (process.platform !== 'darwin') backend.schedule.stop(); stopAll(); devices.closeAll(); win = undefined; browser.close(); });
   await win.loadFile(page);
   // Started from an app menu, the folder is / and PATH may lack where Pi is installed (~/bin, nvm, ~/.local/bin).
   let cwd = process.env.TEXTURE_CWD || process.env.INIT_CWD || process.cwd();

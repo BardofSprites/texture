@@ -1,14 +1,14 @@
 // Lists and toggles the user's Pi resources with Pi's own package manager, the same way `pi config` does.
 // Run as Node (ELECTRON_RUN_AS_NODE): packages.mjs <pi package dir> list
 //   | toggle <json {type, path, enabled} or a list of them, saved together> | readme <json {source}>
-//   | defaults <json {provider, modelId, thinkingLevel}>
+//   | defaults <json {provider, modelId, thinkingLevel}> | chat-settings <json {cwd, changes}>
 import { pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { homedir } from 'node:os';
 import { readFile, readdir } from 'node:fs/promises';
 
 const [piDir, command, input] = process.argv.slice(2);
-const { DefaultPackageManager, SettingsManager } = await import(pathToFileURL(join(piDir, 'dist', 'index.js')).href);
+const { DefaultPackageManager, ProjectTrustStore, SettingsManager } = await import(pathToFileURL(join(piDir, 'dist', 'index.js')).href);
 const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 const cwd = homedir();
 const types = ['extensions', 'skills', 'prompts'];
@@ -16,8 +16,8 @@ const types = ['extensions', 'skills', 'prompts'];
 // Only personal (user) settings: project settings need project trust, which Texture leaves to Pi.
 const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
 const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager });
-// Resolving packages takes a moment; saving defaults and reading a README do not need it.
-const resolved = command === 'defaults' || command === 'readme' ? null : await manager.resolve(async () => 'skip');
+// Resolving packages takes a moment; saving settings and reading a README do not need it.
+const resolved = ['defaults', 'chat-settings', 'readme'].includes(command) ? null : await manager.resolve(async () => 'skip');
 const user = resource => resource.metadata.scope === 'user';
 
 // An installed package's own package.json: its name, version, description and links, when it has one.
@@ -119,10 +119,36 @@ async function defaults({ provider, modelId, thinkingLevel }) {
   return { ok: true };
 }
 
+// Pi's settings that Texture's Settings shows under Chats, as Pi understands what is in your settings file (a value it
+// doesn't know counts as its default). A setting this Pi doesn't have is left out. inProject: those the project in cwd sets
+// for itself, when you trust it; Pi reads cacheWarming from your own settings only. usual: Pi's defaults, which differ by version.
+async function chatSettings({ cwd: project, changes = {} } = {}) {
+  const warming = typeof settingsManager.setCacheWarmingMode === 'function';
+  const { compaction, cacheWarming } = changes;
+  if (compaction !== undefined && typeof compaction !== 'boolean') throw Error('Invalid setting');
+  if (cacheWarming !== undefined && !(warming && ['off', 'streaming', 'idle'].includes(cacheWarming))) throw Error('Invalid setting');
+  if (compaction !== undefined) settingsManager.setCompactionEnabled(compaction);
+  if (cacheWarming !== undefined) settingsManager.setCacheWarmingMode(cacheWarming);
+  await settingsManager.flush();
+  const errors = settingsManager.drainErrors(); // a settings file Pi can't read, too
+  if (errors.length) throw errors[0].error;
+  const read = manager => ({ compaction: !!manager.getCompactionEnabled(), ...(warming ? { cacheWarming: manager.getCacheWarmingMode() } : {}) });
+  return { ...read(settingsManager), usual: read(SettingsManager.inMemory()), inProject: inProject(project) };
+}
+function inProject(project) {
+  if (!project || project === cwd) return []; // your home folder's .pi/settings.json is no project of its own
+  try {
+    if (!(new ProjectTrustStore(agentDir).get(project) ?? settingsManager.getDefaultProjectTrust() === 'always')) return [];
+    const own = SettingsManager.create(project, agentDir, { projectTrusted: true }).getProjectSettings();
+    return own.compaction?.enabled === undefined ? [] : ['compaction'];
+  } catch { return []; }
+}
+
 try {
   const result = command === 'list' ? await list() : command === 'toggle' ? await toggle(JSON.parse(input))
     : command === 'readme' ? await readme(JSON.parse(input))
-    : command === 'defaults' ? await defaults(JSON.parse(input)) : null;
+    : command === 'defaults' ? await defaults(JSON.parse(input))
+    : command === 'chat-settings' ? await chatSettings(JSON.parse(input)) : null;
   if (!result) throw Error('Unknown command');
   process.stdout.write(JSON.stringify(result));
 } catch (error) {

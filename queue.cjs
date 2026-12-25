@@ -42,7 +42,9 @@ function createQueues({ dir, send, changed }) {
   function update(entry) { save(entry.queue); changed(entry); }
 
   // What Pi is doing. running: a turn; sending: a prompt it has not answered yet; compacting; aborting: Stop was pressed.
-  const start = entry => Object.assign(entry, { queue: { path: null, items: [], held: false }, pi: { running: false, sending: null, compacting: null, aborting: null, clearing: null, failed: false, steering: [], followUp: [] } });
+  // wake: starts Pi for what a monitor saw (see answerMonitor in backend.cjs), once Pi is free; not after Stop or a failed
+  // reply (quiet), until you send something.
+  const start = entry => Object.assign(entry, { queue: { path: null, items: [], held: false }, pi: { running: false, sending: null, compacting: null, aborting: null, clearing: null, failed: false, wake: null, quiet: false, steering: [], followUp: [] } });
   const working = ({ pi }) => pi.running || pi.sending || pi.compacting || pi.aborting;
   const waiting = item => !item.state; // state: 'sent' (Pi has not answered yet) or 'steered' (in Pi's own queue)
   const drop = (entry, item) => { entry.queue.items = entry.queue.items.filter(i => i !== item); };
@@ -78,7 +80,16 @@ function createQueues({ dir, send, changed }) {
   }
   // followUp: should an extension have started Pi again in the meantime, the message waits in Pi's queue.
   function next(entry) {
-    if (!working(entry) && goesOn(entry)) give(entry, entry.queue.items.find(waiting), 'followUp').catch(() => {});
+    const { pi } = entry;
+    if (working(entry)) return;
+    if (goesOn(entry)) give(entry, entry.queue.items.find(waiting), 'followUp').catch(() => {});
+    else if (pi.wake && !pi.quiet) { const { wake } = pi; pi.wake = null; pi.sending = 'wake'; wake(); }
+  }
+  // Messages wait from the moment it is told to start Pi, so the two can't cross. started: it was told, and did.
+  function wake(entry, run, started) {
+    entry.pi.wake = run;
+    if (entry.pi.sending === 'wake' && !started) entry.pi.sending = null;
+    next(entry);
   }
 
   // A new message: sent if Pi is free, else queued. After Stop it goes before those that were waiting, and they follow.
@@ -133,7 +144,7 @@ function createQueues({ dir, send, changed }) {
   function track(entry, record) {
     const { pi, queue } = entry;
     switch (record.type) {
-      case 'agent_start': pi.running = true; pi.failed = false; break;
+      case 'agent_start': pi.running = true; pi.failed = false; if (pi.sending === 'wake') pi.sending = null; break;
       case 'message_start': {
         // One Pi was just reading as Stop took its queue back: it went out after all.
         const text = record.message?.role === 'user' && textOf(record.message.content);
@@ -156,6 +167,7 @@ function createQueues({ dir, send, changed }) {
       case 'compaction_end': if (pi.compacting === 'auto') { pi.compacting = null; setImmediate(next, entry); } break;
       case 'agent_settled': {
         pi.running = false;
+        pi.quiet = !!(record.aborted || pi.failed || pi.aborting);
         const stopped = (record.aborted || pi.failed === 'aborted') && !pi.aborting;
         if ((stopped || pi.failed === 'error') && queue.items.length && !queue.held) { queue.held = true; changed(entry); }
         if (queue.held) recall(entry);
@@ -204,7 +216,7 @@ function createQueues({ dir, send, changed }) {
   // What clients show: each message's start, not its images.
   const view = ({ queue }) => ({ held: queue.held, items: queue.items.map(i => ({ id: i.id, text: i.message.slice(0, 1000), images: i.images.length, going: !waiting(i) })) });
 
-  return { start, open, submit, steer, take, stop, compacting, track, pending, view };
+  return { start, wake, open, submit, steer, take, stop, compacting, track, pending, view };
 }
 
 const textOf = content => typeof content === 'string' ? content : (content ?? []).filter(b => b.type === 'text').map(b => b.text).join('');

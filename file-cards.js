@@ -2,7 +2,7 @@
 // changed, which opens beside the chat (documents in a sandboxed page, file-view.js) or in the image viewer. Links to
 // such files in a reply open the same card. files.cjs reads the files, on this device or the one the chat runs on.
 const fileKinds = {
-  word: 'docx docm dotx doc odt rtf epub pages', sheet: 'xlsx xlsm xls ods csv tsv numbers', slides: 'pptx ppt odp', pdf: 'pdf',
+  word: 'docx docm dotx doc odt rtf epub pages', sheet: 'xlsx xlsm xls ods csv tsv numbers', slides: 'pptx pptm ppsx potx ppt odp', pdf: 'pdf',
   web: 'html htm', image: 'png jpg jpeg gif webp svg bmp avif', media: 'mp4 webm mov mp3 wav m4a ogg',
 };
 const fileLook = Object.fromEntries(Object.entries(fileKinds).flatMap(([look, list]) => list.split(' ').map(ext => [ext, look])));
@@ -40,6 +40,8 @@ const chatWith = node => [...chats.values()].find(chat => chat.el.contains(node)
 // really made is told by when they changed (showFileCards).
 const quotedFile = new RegExp('(["\'`])([^"\'`\\n]{1,300}?\\.' + showableExt + ')\\1', 'gi');
 const plainFile = new RegExp('[^\\s"\'`<>|;(),=\\[\\]{}*?]{1,300}?\\.' + showableExt + '(?![\\w.-]*\\w)', 'gi');
+// A line that is a file's name, or ends in one after a colon, as ls and scripts print them: the name may have spaces.
+const lineFile = new RegExp('(?:^|: )[ \\t]*([^\\s"\'`<>|:][^\\n"\'`<>|:]{0,300}?\\.' + showableExt + ')[ \\t]*$', 'gim');
 function noteFiles(work, name, args, output) {
   if (['read', 'grep', 'find', 'ls', 'show_widget', 'visualize_read_me'].includes(name)) return;
   const found = work.files ??= new Map(); // target -> whether Pi's own write or edit made it
@@ -47,7 +49,7 @@ function noteFiles(work, name, args, output) {
   const into = name === 'bash' ? [...String(args?.command ?? '').matchAll(/\bcd\s+["']?([^\s"';&|]+)/g)].slice(0, 5).map(m => m[1].replace(/\/$/, '')) : [];
   const mention = text => {
     text = String(text).slice(0, 200_000);
-    for (const target of [...[...text.matchAll(quotedFile)].map(m => m[2]), ...[...text.matchAll(plainFile)].map(m => m[0])]) {
+    for (const target of [...[...text.matchAll(quotedFile)].map(m => m[2]), ...[...text.matchAll(plainFile)].map(m => m[0]), ...[...text.matchAll(lineFile)].map(m => m[1]).filter(name => name.includes(' '))]) {
       if (!isShowable(target)) continue;
       for (const path of [target, ...(/^[/~]/.test(target) ? [] : into.map(folder => folder + '/' + target))]) if (found.size < 200 && !found.has(path)) found.set(path, false);
     }
@@ -145,20 +147,14 @@ function fileCard(file, device) {
   main.onclick = () => fileViewer.showing(card) ? fileViewer.close() : card.open();
   return card;
 }
-// The open file: beside the chat where there is room for both (drag the edge between them), else over the whole window.
-// It belongs to the chat it was opened in, and closes when you leave that.
-const fileViewer = (() => {
-  const least = 320; // px, for the chat and for the file
-  const el = document.createElement('aside'), edge = document.createElement('div');
-  el.className = 'file-viewer'; el.id = 'file-viewer'; el.hidden = edge.hidden = true;
-  el.innerHTML = '<div class="file-viewer-bar"><button type="button" class="file-action file-viewer-close" title="Close" aria-label="Close">' + svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>') + '</button>' +
-    '<strong class="file-name"></strong><button type="button" class="file-action file-window" title="Open in a window" aria-label="Open in a window">' + fileIcons.open + '</button>' +
-    '<button type="button" class="file-action file-viewer-save"></button></div>';
-  edge.className = 'side-resize file-resize'; edge.tabIndex = 0; edge.title = 'Drag to resize · double-click to reset';
-  for (const [name, value] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'File width', 'aria-controls': 'file-viewer', 'aria-valuemin': least })) edge.setAttribute(name, value);
-  document.body.append(edge, el);
-  const part = name => el.querySelector(name), main = document.querySelector('.main'), controls = $('window-controls');
-  let card = null, width = Number(localStorage.getItem('fileWidth')) || 0; // 0: half
+// A pane beside the chat: its width, the edge you drag, and full screen where there is no room for both.
+// key: where its width is kept. Only one is shown at a time.
+function sidePane(el, { key, label }) {
+  const least = 320, edge = document.createElement('div'); // px, for the chat and for the pane
+  let width = Number(localStorage.getItem(key)) || 0; // 0: half
+  edge.className = 'side-resize file-resize'; edge.tabIndex = 0; edge.title = 'Drag to resize · double-click to reset'; edge.hidden = true;
+  for (const [name, value] of Object.entries({ role: 'separator', 'aria-orientation': 'vertical', 'aria-label': label, 'aria-controls': el.id, 'aria-valuemin': least })) edge.setAttribute(name, value);
+  el.before(edge);
   function fit() {
     if (el.hidden) return;
     const room = innerWidth - $('sidebar').offsetWidth, most = room - least, full = narrow.matches || most < least;
@@ -171,14 +167,49 @@ const fileViewer = (() => {
   function setWidth(value, save = true) {
     width = value && Math.max(least, Math.round(value));
     fit();
-    if (save) width ? localStorage.setItem('fileWidth', String(width)) : localStorage.removeItem('fileWidth');
+    if (save) width ? localStorage.setItem(key, String(width)) : localStorage.removeItem(key);
   }
+  new ResizeObserver(fit).observe(document.body); new ResizeObserver(fit).observe($('sidebar'));
+  edge.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    edge.setPointerCapture(event.pointerId);
+    document.body.classList.add('side-resizing');
+    const right = el.getBoundingClientRect().right, move = e => setWidth(right - e.clientX, false);
+    const up = e => {
+      edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', up); edge.removeEventListener('pointercancel', up);
+      document.body.classList.remove('side-resizing');
+      setWidth(el.offsetWidth);
+    };
+    edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', up); edge.addEventListener('pointercancel', up);
+  });
+  edge.addEventListener('dblclick', () => setWidth(0));
+  edge.addEventListener('keydown', event => {
+    const step = { ArrowLeft: 16, ArrowRight: -16 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    setWidth(el.offsetWidth + step);
+  });
+  return { show: shown => { if (shown) return fit(); edge.hidden = true; if (!document.querySelector('.file-viewer:not([hidden])')) document.body.classList.remove('file-full'); } };
+}
+// The open file: beside the chat where there is room for both (drag the edge between them), else over the whole window.
+// It belongs to the chat it was opened in, and closes when you leave that.
+const fileViewer = (() => {
+  const el = document.createElement('aside');
+  el.className = 'file-viewer'; el.id = 'file-viewer'; el.hidden = true;
+  el.innerHTML = '<div class="file-viewer-bar"><button type="button" class="file-action file-viewer-close" title="Close" aria-label="Close">' + svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>') + '</button>' +
+    '<strong class="file-name"></strong><button type="button" class="file-action file-window" title="Open in a window" aria-label="Open in a window">' + fileIcons.open + '</button>' +
+    '<button type="button" class="file-action file-viewer-save"></button></div>';
+  document.body.append(el);
+  const side = sidePane(el, { key: 'fileWidth', label: 'File width' });
+  const part = name => el.querySelector(name), main = document.querySelector('.main'), controls = $('window-controls');
+  let card = null;
   function close() {
     if (el.hidden) return false;
     const from = card, inside = el.contains(document.activeElement);
-    el.hidden = edge.hidden = true; card = null;
+    el.hidden = true; card = null;
     el.querySelector('iframe')?.remove();
-    document.body.classList.remove('file-full');
+    side.show(false);
     main.querySelector('.bar').append(controls);
     left.disconnect();
     from?.classList.remove('shown');
@@ -205,7 +236,7 @@ const fileViewer = (() => {
     el.hidden = false;
     part('.file-viewer-bar').append(controls); // the window's own buttons stay in its corner
     for (let node = card.parentElement; node && node !== document.body; node = node.parentElement) left.observe(node, { attributeFilter: ['hidden'], childList: true });
-    fit();
+    side.show(true);
     if (document.body.classList.contains('file-full')) { closeKeyboard(); part('.file-viewer-close').focus({ focusVisible: false }); }
   }
   part('.file-viewer-close').onclick = close;
@@ -214,27 +245,6 @@ const fileViewer = (() => {
     event.preventDefault(); event.stopPropagation();
     close();
   }, true);
-  new ResizeObserver(fit).observe(document.body); new ResizeObserver(fit).observe($('sidebar'));
-  edge.addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    edge.setPointerCapture(event.pointerId);
-    document.body.classList.add('side-resizing');
-    const right = el.getBoundingClientRect().right, move = e => setWidth(right - e.clientX, false);
-    const up = e => {
-      edge.removeEventListener('pointermove', move); edge.removeEventListener('pointerup', up); edge.removeEventListener('pointercancel', up);
-      document.body.classList.remove('side-resizing');
-      setWidth(el.offsetWidth);
-    };
-    edge.addEventListener('pointermove', move); edge.addEventListener('pointerup', up); edge.addEventListener('pointercancel', up);
-  });
-  edge.addEventListener('dblclick', () => setWidth(0));
-  edge.addEventListener('keydown', event => {
-    const step = { ArrowLeft: 16, ArrowRight: -16 }[event.key];
-    if (!step) return;
-    event.preventDefault();
-    setWidth(el.offsetWidth + step);
-  });
   return { el, show, close, showing: of => of === card ? el.querySelector('iframe') : null };
 })();
 const fileError = err => { const text = cleanError(err); return /^Unknown request/.test(text) ? 'That device runs an older Texture server: update it to see its files here.' : text; };
@@ -280,6 +290,12 @@ const viewerStyle = `*{box-sizing:border-box}body{margin:0;background:var(--pape
 .grid :is(td,th){max-width:320px;padding:3px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:solid var(--line);border-width:0 1px 1px 0;text-align:start}
 .grid th{background:var(--side);color:var(--muted);font-weight:400;text-align:center}.grid tbody th{position:sticky;left:0}.grid .right{text-align:end}.grid .bold{font-weight:600}.grid .formula{color:var(--muted);font-family:ui-monospace,monospace;font-size:12px}
 .pdf{padding:10px;background:var(--side)}.pdf .page{position:relative;isolation:isolate;max-width:1000px;margin:0 auto 10px;background:var(--paper);box-shadow:0 1px 4px rgb(0 0 0/18%)}.pdf .leaf{display:block;width:100%;height:100%}.pdf .photo{position:absolute}
+.slides{padding:10px;background:var(--side)}.slide{position:relative;max-width:1400px;margin:0 auto 10px;overflow:hidden;background:var(--paper);box-shadow:0 1px 4px rgb(0 0 0/18%)}
+.slides .stage{position:absolute;top:0;left:0;overflow:hidden;transform:scale(var(--scale));transform-origin:0 0;font:24px/1.2 Calibri,Carlito,system-ui,sans-serif}.slides svg{position:absolute;top:0;left:0;overflow:visible}
+.slides .shape{position:absolute}.slides .text{position:absolute;inset:0;display:flex;flex-direction:column}.slides .text>div{flex:none}.slides .text.unwrapped{align-items:center}.slides .text.unwrapped .line{white-space:pre}.slides .text.plain{position:static;display:block}
+.slides .line{white-space:pre-wrap;overflow-wrap:break-word}.slides .mark{display:inline-block;text-indent:0;white-space:pre}
+.slides table{width:100%;border-collapse:collapse;table-layout:fixed}.slides td{overflow-wrap:break-word}
+.slides .missing{position:absolute;inset:0;display:grid;place-items:center;border:2px dashed #8888;color:#888;font-size:20px}
 [data-mode=light] .pdf .light .leaf{mix-blend-mode:multiply}[data-mode=dark] .pdf .light .leaf{filter:invert(1) hue-rotate(180deg);mix-blend-mode:screen}
 .word .ink{color:var(--ink)}.word .fill{background:var(--fill)}[data-mode=dark] .word img{background:#fff}
 [data-mode=dark] .word .ink{color:oklch(from var(--ink) max(l,.95 - .45*l) c h)}[data-mode=dark] .word .fill{background:oklch(from var(--fill) min(l,1.35 - l,.55) c h)}`;

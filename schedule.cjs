@@ -196,7 +196,8 @@ function createScheduler({ file, run, checkFolder = () => {}, onChange = () => {
         const common = { name, prompt, cwd: fields.cwd, model, when, zone: fields.zone };
         if (fields.id == null) {
           if (tasks.length >= 200) throw Error('There are too many tasks.');
-          const task = { id: randomUUID(), ...common, created: now(), enabled: false, paused: false, failures: 0, next: null, run: null, last: null, fresh: false, unread: [] };
+          // chat: the saved chat a reminder comes back to; without it, each run is a chat of its own.
+          const task = { id: randomUUID(), ...common, ...(typeof fields.chat === 'string' ? { chat: fields.chat } : {}), created: now(), enabled: false, paused: false, failures: 0, next: null, run: null, last: null, fresh: false, unread: [] };
           switchOn(task);
           tasks.push(task);
           return task.id;
@@ -246,6 +247,7 @@ function createScheduler({ file, run, checkFolder = () => {}, onChange = () => {
 }
 
 const minutes = 60_000;
+const reminderText = task => 'Reminder: ' + task.prompt;
 // One run, in a chat of its own with nobody there. openChat(cwd, onRecord, onEnd) starts Pi as for any chat (so a
 // project Pi doesn't trust stays untrusted) and gives { send, release, stop }.
 // Nobody can answer an extension's question, and "yes" is not Texture's to say: each is declined at once, as closing
@@ -284,14 +286,19 @@ async function runInChat(openChat, task, { onSession = () => {}, limit = 120 * m
     const state = await ready;
     if (!state.success) return over(failed(state.error));
     clearTimeout(slow);
-    session = state.data?.sessionFile ?? null;
+    session = task.chat ?? state.data?.sessionFile ?? null;
+    if (task.chat) { // a reminder: that chat goes on
+      const opened = await ask({ type: 'switch_session', sessionPath: task.chat });
+      if (!opened.success || opened.data?.cancelled) return over(failed(opened.error ?? 'Its chat could not be opened.'));
+      await ask({ type: 'get_state' });
+    }
     if (session) onSession(session);
-    if (task.model) {
+    if (task.model && !task.chat) {
       const set = await ask({ type: 'set_model', provider: task.model.provider, modelId: task.model.id });
       if (!set.success) return over(failed((task.model.name || task.model.id) + ' is not available: ' + set.error)); // never another model instead
     }
-    await ask({ type: 'set_session_name', name: task.name });
-    const sent = await ask({ type: 'prompt', message: task.prompt });
+    if (!task.chat) await ask({ type: 'set_session_name', name: task.name });
+    const sent = await ask({ type: 'prompt', message: task.chat ? reminderText(task) : task.prompt });
     if (!sent.success) return over(failed(sent.error));
     // A command took the prompt: done, unless it gets Pi working.
     if (sent.data?.disposition === 'handled') setTimeout(() => { if (!started) over({ status: 'ok' }); }, 3000).unref?.();
@@ -309,4 +316,4 @@ async function runInChat(openChat, task, { onSession = () => {}, limit = 120 * m
   return { ...result, declined, session };
 }
 
-module.exports = { createScheduler, runInChat };
+module.exports = { createScheduler, runInChat, reminderText };

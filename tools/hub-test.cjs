@@ -112,6 +112,7 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   await onServer('switchTask', taskId, false); await onServer('tasksSeen', tasks[0].last.session); await onServer('deleteTask', taskId);
   check((await onServer('tasks')).tasks.length === 0, 'a task on the server is deleted');
   rmSync(tasks[0].last.session);
+  check((await onServer('chatSettings')).compaction === true && await onServer('replyLimit') === 64000, 'the server\'s chat settings can be read');
   check((await p.call('projectOwner')).owner === 'local', 'the phone has the project at first');
 
   // Its own projects are listed at once, nothing is made here until one is opened.

@@ -69,6 +69,6 @@
     return { type, days: picked, time };
   }
 
-  const times = { nextRun, checkNext, cleanWhen, validZone };
+  const times = { nextRun, checkNext, cleanWhen, validZone, momentOf };
   if (typeof module !== 'undefined') module.exports = times; else root.scheduleTimes = times;
 })(globalThis);

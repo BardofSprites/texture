@@ -87,6 +87,9 @@
   document.querySelector('#pkg-save').click();
   await until(() => status().startsWith('Saved 1 change') && widgetSwitch() && !widgetSwitch().checked, 'Turning widgets off did not save: ' + status());
   if ((await pi.packages()).resources.extensions.find(r => r.origin === 'texture')?.enabled !== false) throw Error('The backend still loads widgets');
+  if (![...builtIn().parentElement.querySelectorAll('.pkg-resource-name')].some(n => n.textContent === 'Browser · browser')) throw Error('The browser has no switch of its own');
+  if (![...builtIn().parentElement.querySelectorAll('.pkg-resource-name')].some(n => n.textContent === 'Scheduling · schedule_task' && n.closest('.pkg-resource').querySelector('input').checked)) throw Error('Scheduling has no switch of its own');
+  if (![...builtIn().parentElement.querySelectorAll('.pkg-resource-name')].some(n => n.textContent === 'Monitor · monitor')) throw Error('Monitor has no switch of its own');
   widgetSwitch().click();
   document.querySelector('#pkg-save').click();
   await until(() => status().startsWith('Saved 1 change') && widgetSwitch()?.checked, 'Turning widgets back on did not save: ' + status());
@@ -157,10 +160,12 @@
   // A card opens its page; scrolling (here, a list shorter than the window) brings the registry's after the picks.
   await until(() => pickOf('Smoke'), 'The registry did not load under the picks: ' + picksText());
   pickOf('Smoke').querySelector('.catalog-description').click();
+  document.querySelector('#catalog-dialog').dispatchEvent(new Event('close')); // late, from the last time it closed
+  if (document.querySelector('#package-page').hidden) throw Error('A late close event shut the open page');
   await until(() => document.querySelector('#package-readme strong')?.textContent === 'does' && document.querySelector('#package-name').textContent === 'Smoke', 'A connector card did not open its page');
   if (!document.querySelector('#package-actions').textContent.includes('Repository')) throw Error('A connector page has no links');
   document.querySelector('#package-back').click();
-  if (document.querySelector('#catalog-browse').hidden || document.activeElement.textContent !== 'Smoke') throw Error('Back did not return to the connector');
+  if (document.querySelector('#catalog-browse').hidden || document.activeElement.textContent !== 'Smoke') throw Error('Back did not return to the connector, but to ' + document.activeElement.outerHTML.split('\n')[0].slice(0, 200));
   clickIn('Notion', 'Add');
   await until(() => !packageBusy && pickOf('Notion').textContent.endsWith('AddedSign in'), 'A pick was not added straight away: ' + pickOf('Notion').textContent);
   clickIn('GitHub', 'Add');
@@ -265,6 +270,51 @@
   // Shortcuts: click one, press new keys, and they work at once and show in the sidebar; keys already taken move over,
   // and Reset all brings the defaults back. The test shares the app's saved settings, so it puts yours back.
   const savedShortcuts = localStorage.getItem('shortcuts');
+  document.querySelector('#settings-tab-chats').click();
+  {
+    const choice = () => document.querySelector('#chats-list input');
+    await until(() => choice() && !choice().disabled && choice().value === '64,000', 'Settings does not show the reply limit');
+    choice().value = 'lots'; choice().onchange();
+    if (choice().value !== '64,000' || readReplyLimit('64k') !== 64000 || readReplyLimit('1.5k') !== 1500 || readReplyLimit('200 000') !== 200000 || readReplyLimit('5') !== 1000) throw Error('The reply limit reads a number wrong');
+    document.querySelector('#chats-list .info-button').click();
+    if (!document.querySelector('#chats-list .info-bubble').matches(':popover-open')) throw Error('The reply limit does not say what it is for');
+    document.querySelector('#chats-list .info-bubble').hidePopover();
+    choice().value = ''; choice().onchange();
+    await until(async () => await pi.replyLimit() === 0, 'Settings did not save the reply limit');
+    const reset = document.querySelector('#chats-list .chat-setting-reset');
+    if (getComputedStyle(reset).visibility !== 'visible') throw Error('A changed reply limit has no reset');
+    reset.click();
+    await until(async () => await pi.replyLimit() === 64000 && choice().value === '64,000' && getComputedStyle(reset).visibility === 'hidden', 'The reply limit did not go back to its default');
+    if (!await pi.setReplyLimit(5).then(() => false, () => true)) throw Error('A reply limit of 5 was accepted');
+    await pi.setReplyLimit(64000);
+    // Pi's own settings, below it. Here they are saved in a throwaway folder.
+    const compaction = () => document.querySelector('#chats-list .pkg-switch'), warming = () => document.querySelector('#chats-list select');
+    await until(() => compaction() && !compaction().disabled && !warming().disabled, () => 'Settings does not show Pi\'s chat settings: ' + document.querySelector('#chats-list').textContent);
+    const before = await pi.chatSettings();
+    if (compaction().checked !== before.compaction || warming().value !== before.cacheWarming) throw Error('Settings shows other chat settings than Pi has');
+    compaction().click();
+    await until(() => !compaction().disabled, 'Saving a chat setting did not finish');
+    warming().value = 'off'; warming().onchange();
+    await until(() => !warming().disabled, 'Saving the cache setting did not finish');
+    const now = await pi.chatSettings();
+    if (now.compaction !== !before.compaction || now.cacheWarming !== 'off') throw Error('Settings did not save Pi\'s chat settings: ' + JSON.stringify(now));
+    const usual = warming().parentElement.querySelector('.chat-setting-reset');
+    if (getComputedStyle(usual).visibility !== 'visible') throw Error('A changed cache setting has no reset');
+    usual.click();
+    await until(async () => !warming().disabled && warming().value === before.usual.cacheWarming && getComputedStyle(usual).visibility === 'hidden' && (await pi.chatSettings()).cacheWarming === before.usual.cacheWarming, 'The cache setting did not go back to its default');
+    // A server with an older Texture lacks them: no rows. One whose Pi lacks a setting: no row for that one.
+    const realCall = pkgCallOn, rows = () => document.querySelectorAll('#chats-list .chat-setting').length;
+    try {
+      pkgCallOn = async (device, method) => { if (method === 'chatSettings') throw Error('Unknown request: chatSettings'); return 64000; };
+      renderChatSettings();
+      await until(() => rows() === 1, 'An older server still shows Pi\'s chat settings');
+      pkgCallOn = async (device, method) => method === 'chatSettings' ? { compaction: false, inProject: ['compaction'] } : 64000;
+      renderChatSettings();
+      await until(() => rows() === 2, 'A setting Pi does not have is shown');
+      if (!/own setting/.test(document.querySelector('#chats-list').textContent)) throw Error('Settings does not say the project has its own');
+    } finally { pkgCallOn = realCall; }
+    renderChatSettings();
+  }
   document.querySelector('#settings-tab-shortcuts').click();
   if (document.querySelector('#settings-shortcuts').hidden || document.querySelectorAll('.shortcut-row').length < 8) throw Error('The Shortcuts tab does not list the shortcuts');
   document.querySelector('#shortcuts-reset').click();
@@ -437,6 +487,101 @@
     chat.el.querySelectorAll('.notice').forEach(n => n.remove());
     controls();
   }
+  // The to-do list a package keeps shows in the chat, above what Pi is doing, read from its tool's results, until all is done.
+  {
+    const chat = active, box = () => chat.el.querySelector('.todos');
+    const todo = (...tasks) => onEvent({ type: 'tool_execution_end', chatId: chat.id, toolCallId: 'todo-1', toolName: 'todo', isError: false,
+      result: { content: [], details: { action: 'update', nextId: 9, tasks: tasks.map(([subject, status, activeForm], i) => ({ id: i + 1, subject, status, activeForm })) } } });
+    const line = () => box().querySelector('summary').textContent;
+    if (box()) throw Error('A to-do list shows without one');
+    todo(['Read it', 'completed'], ['Write it', 'in_progress', 'Writing it'], ['Dropped', 'deleted'], ['Test it', 'pending']);
+    if (!box() || box().open || line() !== 'Writing it1 of 3') throw Error('The to-do list is wrong: ' + line());
+    box().querySelector('summary').click();
+    if (!box().open || [...box().querySelectorAll('li')].map(li => li.className + ' ' + li.textContent).join('|') !== 'done Read it|doing Write it|todo Test it') throw Error('The open to-do list is wrong: ' + box().querySelector('ul').innerHTML);
+    todo(['Read it', 'completed'], ['Test it', 'pending']);
+    if (!box().open || line() !== 'Test it1 of 2') throw Error('The to-do list did not follow: ' + line());
+    onEvent({ type: 'tool_execution_end', chatId: chat.id, toolCallId: 'todo-2', toolName: 'todo', isError: false, result: { content: [], details: { tasks: 'something else' } } });
+    if (line() !== 'Test it1 of 2') throw Error('A result it does not know changed the to-do list');
+    // It goes along with the work: above the newest line.
+    showWaiting(chat);
+    if (box().nextElementSibling !== chat.waiting?.line) throw Error('The to-do list is not above the Thinking line');
+    const work = workBlock(chat);
+    if (box().nextElementSibling !== work.el || !box().open) throw Error('The to-do list did not go along with the work');
+    chat.work = null; work.el.remove();
+    todo(['Read it', 'completed'], ['Test it', 'completed']);
+    if (box()) throw Error('A finished to-do list stayed');
+    // Not while a chat is opening.
+    chat.opening = true; todo(['Later', 'pending']); const early = box(); chat.opening = false; renderTodos();
+    if (early || !box()) throw Error('The to-do list shows while its chat opens');
+    chat.todos = null; renderTodos();
+  }
+  // The browser beside the chat: opens with its button, takes an address, steps aside for an open file, and closes.
+  {
+    const toggle = document.querySelector('#browser-toggle'), pane = browserPane.el, bar = () => document.querySelector('#window-controls').closest('aside');
+    toggle.click();
+    await until(() => !pane.hidden && toggle.getAttribute('aria-pressed') === 'true' && bar() === pane, 'The browser did not open');
+    const address = pane.querySelector('input'), problem = pane.querySelector('.browser-problem');
+    address.value = 'not an address'; pane.querySelector('form').requestSubmit();
+    await until(() => /not a web address/.test(problem.textContent) && !problem.hidden, 'A wrong address was not refused');
+    address.value = 'localhost:9'; pane.querySelector('form').requestSubmit();
+    await until(() => /did not load/.test(problem.textContent), 'A page that does not load says nothing');
+    pane.querySelector('.browser-close').click();
+    await until(() => pane.hidden && !bar() && toggle.getAttribute('aria-pressed') === 'false', 'The browser did not close');
+    if (document.body.classList.contains('file-full')) throw Error('The closed browser left the window full screen');
+  }
+  // What Pi scheduled from the chat has a card with Undo, and is on the Scheduled page.
+  {
+    const chat = active, card = () => [...chat.el.querySelectorAll('.schedule-card')].at(-1), undo = () => [...card().querySelectorAll('button')].at(-1);
+    const list = async () => (await pi.tasks()).tasks.filter(t => t.name === 'From the chat');
+    const made = (action, task, before) => onEvent({ type: 'tool_execution_end', chatId: chat.id, toolCallId: 'plan-1', toolName: 'schedule_task', isError: false,
+      result: { content: [], details: { action, before, task: { id: task.id, name: task.name, when: task.when, zone: task.zone, next: task.next, reminder: false } } } });
+    const cwd = (await pi.taskFolders())[0].cwd, fields = { name: 'From the chat', prompt: 'Look', cwd, model: null, when: { type: 'daily', time: '09:00' }, zone: taskZone() };
+    await pi.saveTask(fields);
+    const [task] = await list(), before = { ...fields, id: task.id, enabled: true };
+    made('create', task);
+    if (!/^From the chat(Today|Tomorrow) .*09:00.* · Daily/.test(card().querySelector('.schedule-open').textContent) || undo().hidden) throw Error('The scheduled card is wrong: ' + card().textContent);
+    undo().click();
+    await until(async () => !(await list()).length && card().classList.contains('gone') && undo().hidden, () => 'Undo did not take the task back: ' + card().textContent);
+    made('delete', task, before);
+    if (!card().textContent.includes('Deleted') || undo().hidden) throw Error('The card of a deleted task is wrong: ' + card().textContent);
+    undo().click();
+    await until(async () => (await list()).length === 1 && card().textContent.includes('Undone'), () => 'Undo did not put the task back: ' + card().textContent);
+    const [back] = await list();
+    await pi.saveTask({ ...fields, id: back.id, when: { type: 'daily', time: '10:00' } });
+    made('update', { ...back, when: { type: 'daily', time: '10:00' } }, { ...before, id: back.id });
+    undo().click();
+    await until(async () => (await list())[0].when.time === '09:00', 'Undo did not change the task back');
+    await pi.deleteTask(back.id);
+    onEvent({ type: 'tool_execution_end', chatId: chat.id, toolCallId: 'plan-2', toolName: 'schedule_task', isError: false, result: { content: [], details: { action: 'list' } } });
+    if (chat.el.querySelectorAll('.schedule-card').length !== 3) throw Error('Looking at the schedule made a card');
+    chat.el.querySelectorAll('.schedule-card').forEach(c => c.remove());
+  }
+  // What Pi watches: a row with its time and Stop at the end of the chat, and what it printed as a folded line.
+  {
+    const chat = active, box = document.querySelector('#monitors'), state = monitors => onEvent({ type: 'texture_monitors', chatId: chat.id, monitors, pending: false });
+    state([{ id: 'm1', name: 'Dev server', command: 'npm run dev', minutes: 10, ran: 65_000 }]);
+    if (box.hidden || box.children.length !== 1 || !/^Dev server1:0\d$/.test(box.textContent) || !box.querySelector('button[aria-label="Stop Dev server"]')) throw Error('The monitor is not shown: ' + box.textContent);
+    if (!document.querySelector('#scroll').contains(box) || chat.el.compareDocumentPosition(box) !== Node.DOCUMENT_POSITION_FOLLOWING) throw Error('The monitor is not at the end of the chat');
+    if (canHandOver(chat, chat.device)) throw Error('Another chat could take the Pi of one that watches');
+    box.querySelector('button').click();
+    if (!box.querySelector('button').disabled) throw Error('Stop can be pressed twice');
+    const users = chat.el.querySelectorAll('.message.user').length;
+    onEvent({ type: 'message_start', chatId: chat.id, message: { role: 'custom', customType: 'texture-monitor', content: 'x', details: { events: [
+      { id: 'm1', name: 'Dev server', lines: ['<b>one</b>', 'two'], left: 3 }, { id: 'm2', name: 'Build', lines: [], left: 0, end: { how: 'done', code: 2, text: 'ended with exit code 2' } }] } } });
+    const rows = [...chat.el.querySelectorAll('.monitor-event')];
+    if (rows.length !== 2 || rows[0].querySelector('summary').textContent !== 'Dev servertwo' || rows[0].querySelector('pre').textContent !== '… 3 earlier lines\n<b>one</b>\ntwo') throw Error('The event is wrong: ' + rows.map(r => r.textContent));
+    if (rows[1].querySelector('.monitor-end.failed')?.textContent !== 'Exit 2' || chat.el.querySelectorAll('.message.user').length !== users) throw Error('The end of a monitor is wrong: ' + rows[1].textContent);
+    rows[0].closest('.message').remove();
+    // One that wakes Pi: the to-do list stays right above the line that says Pi is thinking.
+    const todos = chat.todos;
+    chat.todos = [{ text: 'Watch', state: 'todo', now: '' }]; showWaiting(chat); renderTodos(chat);
+    onEvent({ type: 'message_start', chatId: chat.id, message: { role: 'custom', customType: 'texture-monitor', content: 'x', details: { events: [{ id: 'm1', name: 'Dev server', lines: ['three'], left: 0 }] } } });
+    const tail = [...chat.el.children].slice(-3);
+    if (!tail[0].matches('.monitor-message') || !tail[1].matches('.todos') || tail[2] !== chat.waiting.line) throw Error('The event is not above the to-do list: ' + tail.map(e => e.className));
+    dropWaiting(chat); tail[0].remove(); chat.todos = todos; renderTodos(chat);
+    state([]);
+    if (!box.hidden || !canHandOver(chat, chat.device)) throw Error('A monitor that ended is still there');
+  }
   // Copy takes a whole message: your text, or Pi's reply as written.
   document.querySelector('#transcript .message.user .copy-button').click();
   await until(async () => await $$smokeCopied() === 'List the files', 'Copying your message failed');
@@ -574,7 +719,7 @@
   box.setSelectionRange(box.value.length, box.value.length);
   document.querySelector('#attach').click();
   await until(() => document.querySelector('#attachments .attachment'), '+ did not attach the picked image');
-  if (box.value !== 'Look at @main.cjs ') throw Error('+ did not insert the picked file as a reference: ' + JSON.stringify(box.value));
+  if (!/^Look at @(\S*\/)?main\.cjs $/.test(box.value)) throw Error('+ did not insert the picked file as a reference: ' + JSON.stringify(box.value));
   if (!document.querySelector('#attachments').textContent.includes('smoke pixel.png') || !document.querySelector('#attachments img').src.startsWith('data:image/png;base64,')) throw Error('Image attachment chip is wrong');
   document.querySelector('#attachments .attachment button').click();
   if (!document.querySelector('#attachments').hidden) throw Error('Removing the image attachment failed');
@@ -608,7 +753,7 @@
   typeIn('Look at @mai');
   await until(() => menuText().includes('@main.cjs'), '@ file completion did not suggest main.cjs');
   box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-  if (box.value !== 'Look at @main.cjs ') throw Error('@ file completion inserted ' + JSON.stringify(box.value));
+  if (!/^Look at @(\S*\/)?main\.cjs $/.test(box.value)) throw Error('@ file completion inserted ' + JSON.stringify(box.value));
   box.value = '/mod'; box.dispatchEvent(new Event('input'));
   if (!document.querySelector('#command-menu').textContent.includes('/model')) throw Error('Built-in /model missing from menu');
   box.value = '';
@@ -674,6 +819,12 @@
   loginFlow().querySelector('.login-form input').value = 'smoke-key';
   loginFlow().querySelector('.login-form').requestSubmit();
   await until(() => textureWelcome.screen === 'signed-in', 'The first screens did not finish the sign-in');
+  {
+    const choice = () => document.querySelector('.setup .chat-setting input');
+    await until(() => choice() && !choice().disabled && choice().value === '64,000', 'The setup does not show the usual reply limit');
+    choice().value = '32k'; choice().onchange();
+    await until(async () => await pi.replyLimit() === 32000, 'The setup did not save the reply limit');
+  }
   textureWelcome.close();
   // The starter set, with the fixture package in place of the real ones and one that can't install. Nothing installs until
   // the button is pressed, a failure can be left behind, and what is installed is not offered again.

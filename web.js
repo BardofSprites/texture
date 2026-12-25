@@ -177,11 +177,14 @@
   }
   setInterval(() => { if (Date.now() - heard > 20_000) check(12_000); }, 20_000);
   function flush() { for (const send of waiting.splice(0)) send(); }
+  // A quick server's first events can come while the page's scripts still load: they wait until all have.
+  let early = [];
+  addEventListener('DOMContentLoaded', () => { const waited = early; early = null; for (const record of waited) listener?.(record); }, { once: true });
   function deliver(record) {
     if (record.type === 'texture_decide') return decideConflicts(record);
     if (record.seq) seq = Math.max(seq, record.seq);
     if (record.type === 'texture_workspace' && !record.device) store.setItem('textureFolder:' + server, record.cwd);
-    listener?.(record);
+    if (early) early.push(record); else listener?.(record);
   }
   // Coming back to the app (the phone woke up), or a changed network: see at once whether the connection still works,
   // and make a new one now rather than when the retry timer, or an attempt begun without a network, says.
@@ -370,8 +373,8 @@
     const link = el('a', { href: url, download: '' });
     document.body.append(link); link.click(); link.remove();
   }
-  const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'queue', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
-    'packages', 'togglePackageResource', 'togglePackageResources', 'packageReadme', 'saveDefaults', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages', 'connectors', 'connectorStates', 'connectorCatalog', 'connectorReadme', 'connectorKey', 'connectorConfig', 'editConnector', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout', 'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout', 'searchPackages', 'catalogPage', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
+  const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'queue', 'stopMonitor', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
+    'packages', 'togglePackageResource', 'togglePackageResources', 'packageReadme', 'saveDefaults', 'replyLimit', 'setReplyLimit', 'chatSettings', 'setChatSettings', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages', 'connectors', 'connectorStates', 'connectorCatalog', 'connectorReadme', 'connectorKey', 'connectorConfig', 'editConnector', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout', 'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout', 'searchPackages', 'catalogPage', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
     'reply', 'running', 'attachChat', 'tasks', 'saveTask', 'switchTask', 'runTask', 'deleteTask', 'tasksSeen', 'taskFolders', 'taskModels', 'fileInfo', 'fileData', 'filePreview'];
   // The phone's own server keeps your devices too (TEXTURE_HUB in server.cjs): the desktop's device calls.
   const hubCalls = onPhone() ? ['devices', 'putDevice', 'removeDevice', 'deviceCall', 'deviceSessions', 'projectOwner', 'takeOverProject', 'openLinkedFolder',

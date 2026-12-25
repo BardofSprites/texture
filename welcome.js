@@ -267,9 +267,10 @@ window.textureWelcome = (() => {
     return (title, text) => { head.firstChild.textContent = title; head.lastChild.textContent = text; };
   }
   // added: what was just installed (starter-set.js). onMore: signing in to another provider.
-  function signedIn({ name, added, onStart, onMore }) {
+  // settings: a row for what you may want to change right away (reply-limit.js).
+  function signedIn({ name, added, settings, onStart, onMore }) {
     back = onStart;
-    show('signed-in', heading('You’re ready to go', 'Signed in to ' + name + '.' + (added?.length ? ' Added ' + added.join(' and ') + '.' : '')),
+    show('signed-in', heading('You’re ready to go', 'Signed in to ' + name + '.' + (added?.length ? ' Added ' + added.join(' and ') + '.' : '')), settings,
       actions(button('Start a chat', onStart, 'primary'), button('Sign in to another provider', onMore, 'quiet')));
     body.querySelector('.primary').focus();
   }

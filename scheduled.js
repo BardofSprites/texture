@@ -1,7 +1,7 @@
 // Scheduled: prompts that run by themselves at set times (schedule.cjs), on this device and on each of your servers.
 // The list shows every device's; adding or changing one opens a window. Times show on this device's clock.
 let taskLists = new Map(); // device -> { alwaysOn, tasks } or { problem }
-let tasksLoad = 0, taskEdit = null;
+let tasksLoad = 0, tasksLoaded = 0, taskEdit = null;
 const taskModelLists = new Map(); // device -> { current, models }, asked once
 const taskCall = (device, method, ...args) => pkgCallOn(device, method, ...args).catch(err => {
   const message = cleanError(err);
@@ -26,7 +26,7 @@ async function loadTasks() {
   const load = ++tasksLoad;
   const lists = await Promise.all(taskDevices().map(async device => [device, await taskCall(device, 'tasks').catch(err => ({ problem: err.message, tasks: [] }))]));
   if (load !== tasksLoad) return;
-  taskLists = new Map(lists);
+  taskLists = new Map(lists); tasksLoaded = load;
   taskChatInFront();
   if (view === 'scheduled') noticeTasks();
   renderTasks();
@@ -83,7 +83,7 @@ function taskLastText({ last, run, paused }) {
 }
 function taskRow(device, task) {
   const act = (method, ...args) => async () => { taskNote(); try { await taskCall(device, method, task.id, ...args); } catch (err) { taskNote(err.message, true); } loadTasks(); };
-  const [dot, words, details] = taskLastText(task), session = task.run?.session ?? task.last?.session;
+  const [dot, words, details] = taskLastText(task), session = task.run?.session ?? task.last?.session ?? task.chat;
   const last = loginEl(session ? 'button' : 'span', { className: 'task-last' + (dot === 'bad' ? ' bad' : ''), title: (details ? details + '\n' : '') + (session ? 'Open its chat' : '') },
     loginEl('span', { className: 'connector-dot ' + dot }), loginEl('span', { className: 'task-words', textContent: words }));
   if (session) { last.type = 'button'; last.onclick = () => openTaskChat(device, session); }
@@ -99,12 +99,13 @@ function taskRow(device, task) {
   return loginEl('article', { className: 'pkg-card task' + (task.enabled ? '' : ' off') + (task.unread.length ? ' unread' : '') },
     loginEl('div', { className: 'task-text' }, loginEl('strong', { textContent: task.name, title: task.prompt }),
       loginEl('span', { className: 'pkg-meta' }, loginEl('span', { className: 'task-next', textContent: task.next ? taskTime(task.next) : task.when.type === 'once' && task.last ? 'Done' : 'Off' }),
-        ' · ' + taskRepeatText(task) + ' · ', loginEl('span', { title: task.cwd, textContent: task.folder.split(/[\\/]/).pop() || task.folder })),
+        ' · ' + taskRepeatText(task) + ' · ', loginEl('span', { title: task.cwd, textContent: (task.chat ? 'Reminder in ' : '') + (task.folder.split(/[\\/]/).pop() || task.folder) })),
       last),
     loginEl('div', { className: 'task-actions' }, run, taskIcon('edit', 'Edit', () => openTask(device, task)),
       taskIcon('remove', 'Delete', () => { if (confirm('Delete “' + task.name + '”? Its chats stay.')) act('deleteTask')(); }), box));
 }
 function renderTasks() {
+  for (const card of document.querySelectorAll('.schedule-card')) card.refresh();
   const all = [...taskLists.values()].flatMap(list => list.tasks), fresh = all.filter(t => t.fresh);
   const mark = $('scheduled-mark');
   mark.hidden = !fresh.length;
@@ -133,6 +134,43 @@ async function openTaskChat(device, path) {
   activate(open);
 }
 
+// What Pi scheduled from a chat (its schedule_task tool, pi/schedule.mjs): the task as it is now, and Undo while the chat
+// is still where it happened. details: { action, task, before } from schedule-tool.cjs.
+function scheduleCard(chat, { action, task: made, before } = {}, live) {
+  if (!['create', 'update', 'delete'].includes(action) || typeof made?.id !== 'string' || !made.when) return;
+  const since = live ? tasksLoad : 0; // a list asked for before this happened doesn't have it yet
+  let undone = false;
+  const now = () => taskLists.get(chat.device)?.tasks.find(t => t.id === made.id);
+  const name = loginEl('strong'), words = loginEl('span', { className: 'schedule-words' });
+  const open = loginEl('button', { type: 'button', className: 'schedule-open', onclick: () => { const task = now(); if (task) openTask(chat.device, task); else showView('scheduled'); } }, name, words);
+  const undo = loginButton('Undo', async () => {
+    undo.disabled = true;
+    try {
+      if (action === 'create') await taskCall(chat.device, 'deleteTask', made.id);
+      else {
+        const id = await taskCall(chat.device, 'saveTask', { ...before, id: action === 'delete' ? undefined : before.id });
+        if (action === 'delete' ? !before.enabled : before.enabled !== !!now()?.enabled) await taskCall(chat.device, 'switchTask', id, before.enabled);
+      }
+      undone = true;
+    } catch (err) { undo.title = words.textContent = err.message; undo.disabled = false; return; }
+    card.refresh(); loadTasks();
+  });
+  const card = loginEl('article', { className: 'message schedule-card' }, open, undo);
+  open.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg>');
+  card.refresh = () => {
+    const known = tasksLoaded > since, listed = now(), gone = undone ? action === 'create' : action === 'delete' || (known && !listed);
+    const task = listed ?? made;
+    name.textContent = task.name;
+    const next = task.next ? taskTime(task.next) : task.when.type === 'once' && listed?.last ? 'Done' : 'Off';
+    words.textContent = gone ? 'Deleted' : undone ? 'Undone' : next + ' · ' + taskRepeatText(task) + (task.chat || task.reminder ? ' · Reminder' : '');
+    card.classList.toggle('gone', gone);
+    undo.hidden = !live || undone || (gone && action !== 'delete') || (action === 'create' && next === 'Done');
+  };
+  card.refresh();
+  if (chat === active) follow();
+  chat.el.append(card);
+}
+
 // The window for a new task, or to change one.
 const taskDialog = $('task-dialog');
 const taskField = id => $('task-' + id);
@@ -154,6 +192,7 @@ async function openTask(device = 'local', task = null) {
   for (const box of taskField('days').querySelectorAll('input')) box.checked = (when.days ?? [1, 2, 3, 4, 5]).includes(Number(box.value));
   setTaskRepeat(when.type);
   $('task-device').parentElement.hidden = !!task || devices.length < 2;
+  taskField('cwd').parentElement.hidden = taskField('model').parentElement.hidden = !!task?.chat; // a reminder has its chat's
   $('task-device').replaceChildren(...devices.map(d => new Option(taskPlace(d), d, false, d === device)));
   fillTaskDevice();
   taskDialog.showModal();

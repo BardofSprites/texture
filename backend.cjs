@@ -8,8 +8,10 @@ const { randomUUID } = require('node:crypto');
 const { mkdir, open, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const registry = require('./registry.cjs');
 const { createQueues } = require('./queue.cjs');
-const { createScheduler, runInChat } = require('./schedule.cjs');
+const { createScheduler, runInChat, reminderText } = require('./schedule.cjs');
+const { scheduleQuestion, runScheduleTool } = require('./schedule-tool.cjs');
 const { createFiles } = require('./files.cjs');
+const { validZone } = require('./schedule-times.js');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -30,7 +32,9 @@ const writingCommands = new Set(['set_model', 'set_thinking_level', 'compact', '
 const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by [\d.]+ to map to original image\.\]/g;
 const sessionText = content => (typeof content === 'string' ? content
   : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ')).replace(imageNote, '');
-const visualizer = join(__dirname, 'pi', 'visualize.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
+// Texture's own Pi extensions, each switchable in Packages. key: its setting (on unless false).
+const ownExtensions = [['widgets', 'visualize.mjs', 'Widgets · show_widget'], ['scheduling', 'schedule.mjs', 'Scheduling · schedule_task'], ['browser', 'browser.mjs', 'Browser · browser'], ['monitor', 'monitor.mjs', 'Monitor · monitor']]
+  .map(([key, file, name]) => ({ key, name, path: join(__dirname, 'pi', file).replace('app.asar' + sep, 'app.asar.unpacked' + sep) }));
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 
 // options:
@@ -39,15 +43,19 @@ const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi',
 //   piEnv()     environment for pi package commands
 //   keepChats   the server: chats keep running when their client changes folder or disconnects
 //   alwaysOn    this process keeps running by itself, so scheduled tasks run on time (a server, not an app)
+//   browser     the desktop app's browser (browser.cjs), for Pi's browser tool: tool(params, { chatId, busy })
 //   projects    the server's projects folder: scheduled tasks can run in any folder in it
-function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false, alwaysOn = false, projects } = {}) {
+function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false, alwaysOn = false, browser, projects } = {}) {
   const artifacts = join(dataDir, 'artifacts');
-  // Texture's own settings on this device. widgets: whether chats load the show_widget extension (on unless turned
-  // off in Packages). The smoke test keeps them in memory.
+  // Texture's own settings on this device: which of its extensions are off. The smoke test keeps them in memory.
   const settingsFile = join(dataDir, 'texture-settings.json');
   let settings = {};
   if (!smoke) try { settings = JSON.parse(require('node:fs').readFileSync(settingsFile, 'utf8')) ?? {}; } catch {}
-  const widgetsOn = () => settings.widgets !== false;
+  // The longest a reply can be, in tokens (pi/limit.mjs reads it from the settings file). 0: as long as the model can.
+  const replyLimit = () => Number.isInteger(settings.replyLimit) && settings.replyLimit >= 0 ? settings.replyLimit : 64000;
+  const limitExtension = join(__dirname, 'pi', 'limit.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
+  const extensionOn = ({ key }) => settings[key] !== false;
+  const extensions = ownExtensions.filter(({ key }) => key !== 'browser' || browser); // what this device has
   async function saveSetting(key, value) {
     settings = { ...settings, [key]: value };
     if (!smoke) await writeFile(settingsFile, JSON.stringify(settings, null, 2));
@@ -90,6 +98,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     chats.delete(chatId);
     if (!entry) return;
     entry.onEnd?.({ closed: true });
+    entry.reminder?.over({ status: 'interrupted', error: 'Its chat was closed before it finished.' });
     clearTimeout(entry.idleTimer);
     entry.proc.stdin.end();
     const timer = setTimeout(() => entry.proc.kill(), 2500);
@@ -112,8 +121,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   const idleLimit = 60_000;
   function checkIdle(entry) {
     clearTimeout(entry.idleTimer);
-    if (!keepChats || entry.busy || [...clients].some(c => c.attached.has(entry.chatId))) return;
-    entry.idleTimer = setTimeout(() => { if (chats.get(entry.chatId) === entry && !entry.busy) stopChat(entry.chatId); }, idleLimit);
+    if (!keepChats || entry.busy || watching(entry) || [...clients].some(c => c.attached.has(entry.chatId))) return;
+    entry.idleTimer = setTimeout(() => { if (chats.get(entry.chatId) === entry && !entry.busy && !watching(entry)) stopChat(entry.chatId); }, idleLimit);
     entry.idleTimer.unref?.();
   }
 
@@ -121,12 +130,14 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   // so normally a single Pi runs; one that is still working keeps its own while the next chat gets a new one.
   function startChat(client, chatId, extra = []) {
     if (typeof chatId !== 'string' || !chatIdPattern.test(chatId) || chats.has(chatId) || !client.workspace) throw Error('Invalid chat');
-    // Texture's own extension (the show_widget visualizer) loads even with --no-extensions, unless it is turned off in
-    // Packages; Pi reads it outside the asar.
-    const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : []),
-      ...(widgetsOn() ? ['--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer] : []), ...extra];
+    // Texture's own extensions load even with --no-extensions, unless turned off in Packages; Pi reads them outside the asar.
+    // The smoke test's chats go in its throwaway folder. --no-session is not enough: Pi still saves forks, and newer
+    // versions then save them among your own chats.
+    const smokeDir = smoke && process.env.PI_CODING_AGENT_SESSION_DIR;
+    const args = ['--mode', 'rpc', ...(smoke ? [...(smokeDir ? ['--session-dir', sessionFolder(smokeDir, client.workspace)] : ['--no-session']), '--no-extensions'] : []),
+      ...[{ path: limitExtension }, ...extensions.filter(extensionOn)].flatMap(({ path }) => ['--extension', process.platform === 'win32' ? '"' + path + '"' : path]), ...extra];
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
-    const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, windowsHide: true, shell: process.platform === 'win32' });
+    const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, env: { ...process.env, TEXTURE_SETTINGS: settingsFile }, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
     queues.start(entry);
     chats.set(chatId, entry);
@@ -141,7 +152,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       for (const line of lines) {
         let record;
         try { record = JSON.parse(line); } catch { continue; }
+        if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === scheduleQuestion) { answerSchedule(entry, record); continue; }
+        if (browser && record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:browser') { answerBrowser(entry, record); continue; }
+        if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:monitor') { answerMonitor(entry, record); continue; }
         const queued = track(entry, record);
+        if (record.type === 'agent_settled' && entry.watch) setImmediate(showMonitors, entry); // Stop can leave its events waiting
+        followReminder(entry, record, queued);
         const shown = entry.onRecord?.(record, queued); // undefined: as it is; null: not at all
         if (shown !== null) broadcast({ ...shown ?? record, chatId: entry.chatId, ...(queued ? { queued } : {}),
           ...(record.type === 'response' && ['prompt', 'abort'].includes(record.command) ? { busy: entry.pi.running || queues.pending(entry) } : {}) });
@@ -153,9 +169,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       chats.delete(entry.chatId);
       clearTimeout(entry.idleTimer);
       entry.onEnd?.({ message });
+      entry.reminder?.over({ status: 'failed', error: message });
       broadcast({ type: 'texture_offline', chatId: entry.chatId, message });
     };
     proc.on('error', error => ended('Could not start Pi. Check that pi is on PATH. ' + error.message));
+    // A Pi that was killed could not stop what it watched.
+    proc.on('close', () => { if (process.platform !== 'win32') for (const { pid } of entry.watch?.monitors ?? []) if (pid > 1) try { process.kill(-pid, 'SIGKILL'); } catch {} });
     proc.on('close', (code, signal) => ended('Pi exited (' + (code ?? signal) + '). ' + stderr));
     // A Pi that could not start can't take this either; the handlers above say why.
     return send(chatId, { type: 'get_state', id: randomUUID() }).catch(() => {});
@@ -196,10 +215,86 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     const entry = Object.assign(chats.get(chatId), { unattended: true, busy: true, since: Date.now(), onRecord, onEnd });
     const leave = () => { Object.assign(entry, { unattended: false, busy: false, onRecord: null, onEnd: null }); };
     return {
-      send: record => send(chatId, record),
+      send: record => { if (record.type === 'switch_session') entry.sessionFile = record.sessionPath; return send(chatId, record); },
       release: () => { leave(); if (![...clients].some(c => c.attached.has(chatId))) stopChat(chatId); },
       stop: () => { leave(); stopChat(chatId); },
     };
+  }
+  // Pi's schedule_task tool asks here (see schedule-tool.cjs).
+  async function answerSchedule(entry, { id, placeholder }) {
+    let answer;
+    try {
+      checkLock(entry.cwd);
+      answer = await runScheduleTool(schedule, JSON.parse(placeholder), { cwd: entry.cwd, session: entry.sessionFile, zone: entry.zone, unattended: entry.unattended || entry.reminded }, { alwaysOn });
+    } catch (error) { answer = { error: error.message }; }
+    send(entry.chatId, { type: 'extension_ui_response', id, value: JSON.stringify(answer) }).catch(() => {});
+  }
+  // Pi's browser tool asks here. A scheduled run has nobody to show the page to, or to ask about a site.
+  async function answerBrowser(entry, { id, placeholder }) {
+    let answer;
+    try {
+      if (entry.unattended) throw Error('A scheduled run cannot use the browser.');
+      answer = await browser.tool(JSON.parse(placeholder), { chatId: entry.chatId, busy: other => !!chats.get(other)?.busy });
+    } catch (error) { answer = { error: error.message }; }
+    send(entry.chatId, { type: 'extension_ui_response', id, value: JSON.stringify(answer) }).catch(() => {});
+  }
+  // Pi's monitor tool (pi/monitor.mjs) says here what it watches, each time that changes, and gets the answer when there is
+  // something for it to do. entry.watch: { monitors, pending, answer(value), stops }.
+  function answerMonitor(entry, { id, placeholder }) {
+    const answer = value => send(entry.chatId, { type: 'extension_ui_response', id, value: JSON.stringify(value) }).catch(() => {});
+    let said;
+    try { said = JSON.parse(placeholder); } catch { return void answer({}); }
+    if (said.start) return void answer(entry.unattended ? { error: 'A scheduled run ends with its reply, so it cannot watch anything. Run the command with bash and wait for it.' } : {});
+    entry.watch?.answer?.({});
+    const watch = entry.watch = { monitors: Array.isArray(said.monitors) ? said.monitors : [], pending: !!said.pending, stops: entry.watch?.stops ?? [], answer };
+    const wake = () => {
+      watch.answer?.({ go: true });
+      watch.answer = null;
+      // Should Pi not start, messages wait for it no longer.
+      setTimeout(() => { if (entry.pi.sending === 'wake') { queues.wake(entry, null); showMonitors(entry); } }, 5000).unref?.();
+    };
+    queues.wake(entry, said.waiting ? wake : null, said.woken);
+    stopMonitors(entry);
+    showMonitors(entry);
+    checkIdle(entry);
+  }
+  function stopMonitors({ watch }) {
+    if (!watch?.stops.length || !watch.answer) return; // asked again in a moment
+    watch.answer({ stop: watch.stops.splice(0) });
+    watch.answer = null;
+  }
+  // What clients show. pending: Pi is about to be told of something, so the chat goes on (see watching).
+  const monitorView = ({ watch, pi }) => ({ monitors: (watch?.monitors ?? []).map(({ id, name, command, since, minutes }) => ({ id, name, command, minutes, ran: Date.now() - since })),
+    pending: pi.sending === 'wake' || (!!watch?.pending && !pi.quiet) });
+  const showMonitors = entry => { if (chats.get(entry.chatId) === entry) broadcast({ type: 'texture_monitors', chatId: entry.chatId, ...monitorView(entry) }); };
+  // Whether an idle chat's Pi is still needed.
+  const watching = entry => { const { monitors, pending } = monitorView(entry); return monitors.length > 0 || pending; };
+  // A reminder goes into its chat as a message: the one that is open, after what Pi is doing, or else as any run does.
+  async function remind(task, options) {
+    const entry = [...chats.values()].find(e => e.sessionFile === task.chat);
+    if (!entry) {
+      if (!(await stat(task.chat).catch(() => null))?.isFile()) throw Error('The chat it was for is gone.');
+      return runInChat(openUnattended, task, options);
+    }
+    if (entry.reminder) throw Error('Another reminder is still going in this chat.');
+    checkLock(entry.cwd);
+    options.onSession(task.chat);
+    let timer;
+    const result = new Promise(resolve => { entry.reminder = { text: reminderText(task), over: resolve }; timer = setTimeout(resolve, 7_200_000, { status: 'ok' }); timer.unref?.(); });
+    try {
+      await queues.submit(entry, { id: randomUUID(), message: reminderText(task), images: [] });
+      return { ...await result, session: task.chat };
+    } finally { clearTimeout(timer); entry.reminder = null; }
+  }
+  // entry.reminded: what Pi is answering is a reminder, not you. Its turn's end is the reminder's.
+  function followReminder(entry, record, queued) {
+    if (record.type === 'message_start' && record.message?.role === 'user') entry.reminded = !!entry.reminder && sessionText(record.message.content).startsWith(entry.reminder.text);
+    if (!entry.reminder) return;
+    if (record.type === 'response' && record.command === 'prompt' && !record.success) entry.reminder.over({ status: 'failed', error: record.error });
+    if (record.type === 'agent_settled' && !queued && entry.reminded) {
+      const { failed } = entry.pi;
+      entry.reminder.over(failed === 'error' ? { status: 'failed', error: 'Pi could not answer.' } : { status: failed === 'aborted' || record.aborted ? 'stopped' : 'ok' });
+    }
   }
   // The folders a task can run in: those with chats, latest first, and the server's projects.
   async function taskFolders() {
@@ -253,7 +348,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     run: async (task, options) => {
       if (smoke) return smokeRun(task);
       if (!(await stat(task.cwd).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + task.cwd);
-      return runInChat(openUnattended, task, options);
+      return task.chat ? remind(task, options) : runInChat(openUnattended, task, options);
     },
     checkFolder: async cwd => {
       if (![...clients].some(c => c.workspace === cwd) && !(await taskFolders()).includes(cwd)) throw Error('Open that folder in Texture first.');
@@ -263,6 +358,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   });
 
   // Chat history: Pi saves each folder's sessions as JSONL files in its session directory (see Pi's sessions.md).
+  const sessionFolder = (root, cwd) => join(root, '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--');
   async function sessionRoot(cwd) {
     let dir = process.env.PI_CODING_AGENT_SESSION_DIR;
     for (const settings of [join(cwd, '.pi', 'settings.json'), join(agentDir(), 'settings.json')]) {
@@ -270,7 +366,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       try { dir = JSON.parse(await readFile(settings, 'utf8')).sessionDir; } catch {}
     }
     dir = dir ? (isAbsolute(dir) ? dir : resolve(cwd, dir)) : join(agentDir(), 'sessions');
-    return join(dir, '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--');
+    return sessionFolder(dir, cwd);
   }
   async function readSession(path) {
     let name, title, parent, cwd, lastSent, messages = 0;
@@ -700,10 +796,11 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         client.attached.add(chatId);
         clearTimeout(entry.idleTimer);
         send(chatId, { type: 'get_state', id: randomUUID() });
-        return { busy: entry.busy, queue: queues.view(entry) };
+        return { busy: entry.busy, queue: queues.view(entry), watch: monitorView(entry) };
       },
       // Sends a message, or queues it while Pi works.
-      prompt: async (chatId, message, images) => {
+      // zone: the time zone you are in, for what Pi schedules.
+      prompt: async (chatId, message, images, zone) => {
         checkLock(chats.get(chatId)?.cwd ?? client.workspace);
         images ??= [];
         if (typeof message !== 'string' || message.length > 200_000 || !Array.isArray(images) || images.length > 20) throw Error('Invalid prompt');
@@ -713,6 +810,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (!message.trim() && !images.length) throw Error('Invalid prompt');
         const entry = chats.get(chatId);
         if (!entry) throw Error('Pi is not connected');
+        if (validZone(zone)) entry.zone = zone;
         await queues.submit(entry, { id: randomUUID(), message, images: images.map(({ type, data, mimeType, name }) => ({ type, data, mimeType, name: typeof name === 'string' ? name.slice(0, 300) : undefined })) });
       },
       // A queued message: 'steer' sends it into the work in progress (or now, if Pi is free), 'take' takes it out and
@@ -720,10 +818,20 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       queue: (chatId, action, id) => {
         const entry = chats.get(chatId);
         if (!entry) throw Error('Pi is not connected');
-        if (action === 'take') return queues.take(entry, id);
+        if (action === 'take') {
+          const taken = queues.take(entry, id);
+          if (taken && taken.message === entry.reminder?.text) entry.reminder.over({ status: 'stopped' });
+          return taken;
+        }
         if (action !== 'steer') throw Error('Invalid queue action');
         checkLock(entry.cwd);
         return queues.steer(entry, id);
+      },
+      stopMonitor: (chatId, id) => {
+        const entry = chats.get(chatId);
+        if (!entry?.watch?.monitors.some(m => m.id === id)) return;
+        entry.watch.stops.push(id);
+        stopMonitors(entry);
       },
       abort: chatId => {
         const entry = chats.get(chatId);
@@ -880,6 +988,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         }
         const messages = [];
         for (let entry = last, guard = 0; entry && guard < 1_000_000; entry = byId.get(entry.parentId), guard++) {
+          // What a monitor saw (pi/monitor.mjs), as Pi gives it.
+          if (entry.type === 'custom_message' && entry.customType === 'texture-monitor') messages.push({ role: 'custom', customType: entry.customType, content: entry.content, details: entry.details, timestamp: Date.parse(entry.timestamp) });
           if (entry.type === 'message' && ['user', 'assistant', 'toolResult'].includes(entry.message?.role)) messages.push(entry.message);
         }
         return messages.reverse();
@@ -891,15 +1001,29 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         for (const file of files) for (let i = file.indexOf('/'); i !== -1; i = file.indexOf('/', i + 1)) dirs.add(file.slice(0, i + 1));
         return [...dirs, ...files];
       },
-      // Texture's built-in widget extension is listed with Pi's, switchable like them (see togglePackageResources).
+      // Texture's built-in extensions are listed with Pi's, switchable like them (see togglePackageResources).
       packages: async () => {
         const list = await packageHelper('list');
-        const widgets = { path: visualizer, enabled: widgetsOn(), origin: 'texture', name: 'Widgets · show_widget' };
-        return { ...list, resources: { ...list.resources, extensions: [...(list.resources?.extensions ?? []), widgets] } };
+        const own = extensions.map(extension => ({ path: extension.path, enabled: extensionOn(extension), origin: 'texture', name: extension.name }));
+        return { ...list, resources: { ...list.resources, extensions: [...(list.resources?.extensions ?? []), ...own] } };
       },
       // Picking a model or thinking level in Texture also makes it the default for new chats (Pi's RPC set_model
       // changes only the chat it is sent to).
       saveDefaults: ({ provider, modelId, thinkingLevel } = {}) => packageHelper('defaults', JSON.stringify({ provider, modelId, thinkingLevel })),
+      replyLimit,
+      setReplyLimit: async tokens => {
+        if (!Number.isInteger(tokens) || tokens < 0 || (tokens && tokens < 1000) || tokens > 10_000_000) throw Error('Invalid reply limit');
+        await saveSetting('replyLimit', tokens);
+      },
+      // Pi's own settings for chats, in its settings file (see chatSettings in packages.mjs).
+      chatSettings: () => packageHelper('chat-settings', JSON.stringify({ cwd: client.workspace })),
+      setChatSettings: async ({ compaction, cacheWarming } = {}) => {
+        const saved = await packageHelper('chat-settings', JSON.stringify({ cwd: client.workspace, changes: { compaction, cacheWarming } }));
+        // A running Pi has read the file already. It can be told this one (and saves it too: not in the smoke test, whose
+        // chats use your own settings file); the other is read as the next chat opens.
+        if (compaction !== undefined && !smoke) for (const chatId of chats.keys()) send(chatId, { type: 'set_auto_compaction', enabled: compaction, id: randomUUID() }).catch(() => {});
+        return saved;
+      },
       togglePackageResource: (type, path, enabled) => {
         if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
         return packageHelper('toggle', JSON.stringify({ type, path, enabled }));
@@ -911,9 +1035,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           if (typeof path !== 'string' || path.length > 4096) throw Error('Invalid resource');
           return { type, path, enabled };
         });
-        const own = clean.find(change => change.path === visualizer), rest = clean.filter(change => change !== own);
+        const ownOf = change => extensions.find(extension => extension.path === change.path), rest = clean.filter(change => !ownOf(change));
         if (rest.length) await packageHelper('toggle', JSON.stringify(rest));
-        if (own) await saveSetting('widgets', own.enabled === true);
+        for (const change of clean) if (ownOf(change)) await saveSetting(ownOf(change).key, change.enabled === true);
       },
       // A package's page: its README and details. An installed one is read from its folder; an npm one that is not
       // installed (or has no README there) comes from the npm registry, which keeps each version's README.
@@ -1056,7 +1180,11 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       },
       // Scheduled tasks on this device (schedule.cjs). alwaysOn: whether they run without Texture open.
       tasks: () => ({ alwaysOn, tasks: schedule.list().map(task => ({ ...task, folder: folderLabel(task.cwd) })) }),
-      saveTask: fields => schedule.save(fields ?? undefined),
+      // chat: only to put back a reminder Pi deleted, in a chat you can see.
+      saveTask: fields => {
+        if (fields?.chat != null && fields.id == null && !knownSession(fields.chat)) throw Error('Unknown session');
+        return schedule.save(fields ?? undefined);
+      },
       switchTask: (id, on) => schedule.switch(id, on),
       runTask: id => schedule.runNow(id),
       deleteTask: id => schedule.remove(id),
@@ -1093,7 +1221,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     relay: broadcast, // other devices' events (the hub), numbered with this one's so a client catches up on both
     get seq() { return seq; },
     setLock: fn => { lockedBy = fn; },
-    busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && e.busy),
+    busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && (e.busy || watching(e))),
   };
 }
 

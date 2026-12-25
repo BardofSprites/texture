@@ -7,6 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { nextRun, checkNext, cleanWhen, validZone } = require('../schedule-times.js');
 const { createScheduler, runInChat } = require('../schedule.cjs');
+const { runScheduleTool } = require('../schedule-tool.cjs');
 
 const root = mkdtempSync(join(tmpdir(), 'texture-schedule-test-'));
 const iso = t => t === null ? null : new Date(t).toISOString().slice(0, 16) + 'Z';
@@ -272,6 +273,66 @@ test('runs in real chats', async () => {
   const args = readFileSync(join(root, 'log'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
   assert.ok(args.length > 10 && args.every(a => a.join(' ').startsWith('--mode rpc') && !a.some(x => /approve|^-a$|^-na$|tools/.test(x)))); // started as any chat
 });
+test('Pi’s scheduling tool: its words become tasks', async () => {
+  const now = at('2026-05-01T08:00Z'), schedule = createScheduler({ file: join(root, 'tool', 'schedule.json'), run: async () => ({ status: 'ok' }), now: () => now });
+  const chat = { cwd: '/here', session: '/s.jsonl', zone: ny };
+  const ask = (params, more = {}) => runScheduleTool(schedule, params, { ...chat, ...more }, { alwaysOn: true, now: () => now });
+  const make = params => ask({ action: 'create', prompt: 'Do it', ...params });
+  let made = await make({ name: 'Check', time: '09:00', days: ['mon', 'fri'] });
+  assert.deepEqual(made.details.task.when, { type: 'days', days: [1, 5], time: '09:00' }); assert.equal(made.details.task.zone, ny);
+  assert.equal(iso(made.details.task.next), '2026-05-01T13:00Z'); assert.match(made.text, /"Check".*mon, fri at 09:00.*Friday/);
+  const id = made.details.task.id;
+  made = await make({ in_minutes: 90, in_this_chat: true }); assert.equal(iso(made.details.task.next), '2026-05-01T09:30Z');
+  assert.equal(made.details.task.reminder, true); assert.equal(schedule.list()[1].chat, '/s.jsonl');
+  assert.equal(iso((await make({ at: '2026-05-02T09:00' })).details.task.next), '2026-05-02T13:00Z'); // on your clock
+  assert.deepEqual((await make({ time: '07:00' })).details.task.when, { type: 'daily', time: '07:00' });
+  assert.equal((await make({ every_hours: 6 })).details.task.when.every, 6);
+  const count = schedule.list().length;
+  for (const [params, problem] of [[{}, /Say when/], [{ at: '2026-05-01T03:00' }, /passed.*Friday/], [{ at: '2026-02-30T09:00' }, /local date/], [{ at: 'tomorrow' }, /local date/], [{ time: '25:00' }, /time/],
+    [{ time: '09:00', every_hours: 2 }, /only one/], [{ days: ['mon'] }, /needs a time/], [{ time: '09:00', days: ['someday'] }, /takes sun/], [{ in_minutes: -5 }, /more than 0/], [{ in_minutes: 5, prompt: '' }, /what Pi should do/]])
+    await assert.rejects(make(params), problem);
+  await assert.rejects(ask({ action: 'create', prompt: 'x', in_minutes: 1 }, { unattended: true }), /cannot change the schedule/); // a run never makes more runs
+  assert.equal(schedule.list().length, count);
+  const changed = await ask({ action: 'update', id, time: '10:00' }); assert.equal(changed.details.before.when.time, '09:00'); assert.equal(schedule.list()[0].prompt, 'Do it');
+  await ask({ action: 'update', id, enabled: false }); assert.equal(schedule.list()[0].enabled, false);
+  assert.match((await ask({ action: 'list' })).text, /It is Friday.*04:00[^]*Check/); assert.match((await ask({ action: 'list' }, { unattended: true })).text, /Check/);
+  assert.match((await ask({ action: 'list' }, { cwd: '/other' })).text, /no scheduled tasks/); // another project's are its own
+  await assert.rejects(ask({ action: 'delete', id }, { cwd: '/other' }), /No task/);
+  await ask({ action: 'delete', id }); assert.equal(schedule.list().length, count - 1);
+});
+test('scheduling from a real chat, and reminders in it', async () => {
+  const cwd = join(root, 'project'), { createBackend } = require('../backend.cjs');
+  const backend = createBackend({ dataDir: join(root, 'home', 'data-tool') }), events = [], client = backend.connect(r => events.push(r)), h = client.handlers;
+  client.setWorkspace(cwd);
+  const chatId = '00000000-0000-4000-8000-000000000001', settled = () => events.filter(e => e.type === 'agent_settled').length;
+  const say = async text => { const before = settled(); await h.prompt(chatId, text, [], ny); await until(() => settled() > before, text); };
+  await h.openChat(chatId); await until(async () => (await h.running())[0]?.sessionFile, 'the chat'); const file = (await h.running())[0].sessionFile;
+  await say('schedule:' + JSON.stringify({ action: 'create', name: 'Later', prompt: 'fine', in_minutes: 60, in_this_chat: true }));
+  const [task] = h.tasks().tasks; assert.equal(task.name, 'Later'); assert.equal(task.chat, file); assert.equal(task.zone, ny);
+  assert.ok(!events.some(e => e.method === 'input')); // the question never reaches a page
+  assert.match(readFileSync(file, 'utf8'), /Scheduled .*Later/);
+  // The chat is open: the reminder is a message in it, and in its turn nothing can be scheduled.
+  await h.runTask(task.id); await until(() => h.tasks().tasks[0].last, 'the reminder');
+  assert.equal(h.tasks().tasks[0].last.status, 'ok'); assert.equal(h.tasks().tasks[0].last.session, file); assert.match(readFileSync(file, 'utf8'), /Reminder: fine/);
+  const loop = await h.saveTask({ ...task, prompt: 'schedule:' + JSON.stringify({ action: 'create', prompt: 'more', in_minutes: 1 }) });
+  await h.runTask(loop); await until(() => readFileSync(file, 'utf8').includes('cannot change the schedule'), 'the refusal'); assert.equal(h.tasks().tasks.length, 1);
+  await until(() => !h.tasks().tasks[0].run, 'its end');
+  await say('schedule:' + JSON.stringify({ action: 'update', id: task.id, prompt: 'fine' })); // you are asking again
+  // While Pi works it waits its turn; taking it out of the queue ends it.
+  const lines = () => readFileSync(file, 'utf8').split('Reminder: fine').length;
+  await h.prompt(chatId, 'hang', []); await until(async () => (await h.running())[0].busy, 'work');
+  await h.runTask(task.id); await until(() => events.some(e => e.type === 'texture_queue' && e.queue.items.length), 'the queue');
+  const [item] = events.filter(e => e.type === 'texture_queue').at(-1).queue.items; assert.equal(h.queue(chatId, 'take', item.id).message, 'Reminder: fine');
+  await until(() => !h.tasks().tasks[0].run, 'its end'); assert.equal(h.tasks().tasks[0].last.status, 'stopped');
+  await h.abort(chatId); const before = lines();
+  // The chat is closed: Pi starts for it, and it goes on in the same file.
+  await h.closeChat(chatId); assert.equal((await h.running()).length, 0);
+  await h.runTask(task.id); await until(() => !h.tasks().tasks[0].run && lines() > before, 'the reminder in a closed chat');
+  assert.equal(h.tasks().tasks[0].last.session, file); assert.equal(h.tasks().tasks[0].last.status, 'ok');
+  rmSync(file); await h.runTask(task.id); await until(() => h.tasks().tasks[0].last.status === 'failed', 'the chat to be missed'); assert.match(h.tasks().tasks[0].last.error, /gone/);
+  assert.throws(() => h.saveTask({ ...task, id: undefined, chat: '/etc/passwd' }), /Unknown session/);
+  backend.stopAll();
+});
 test('a run that never ends is stopped', async () => {
   const { spawn } = require('node:child_process');
   let stopped = false;
@@ -302,7 +363,7 @@ function pretendPi() {
   const args = process.argv.slice(2);
   if (process.env.PRETEND_LOG) fs.appendFileSync(process.env.PRETEND_LOG, JSON.stringify(args) + '\n');
   const dir = join(process.env.PI_CODING_AGENT_DIR, 'sessions', '--' + process.cwd().replace(/^\//, '').replace(/\//g, '-') + '--');
-  const file = join(dir, Date.now() + '_' + randomUUID() + '.jsonl'), timestamp = new Date().toISOString();
+  let file = join(dir, Date.now() + '_' + randomUUID() + '.jsonl'), timestamp = new Date().toISOString();
   const lines = [{ type: 'session', version: 3, id: 'x', timestamp, cwd: process.cwd() }];
   const out = record => process.stdout.write(JSON.stringify(record) + '\n');
   const save = () => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(file, lines.map(l => JSON.stringify(l)).join('\n') + '\n'); };
@@ -318,12 +379,15 @@ function pretendPi() {
     if (r.type === 'set_model') return r.modelId === 'good' ? ok({}) : no('Model not found');
     if (r.type === 'set_session_name') { lines.push({ type: 'session_info', id: 'n', timestamp, name: r.name }); return ok(); }
     if (r.type === 'abort') { ok(); if (lines.some(l => l.message?.content === 'deaf')) return; reply('', { stopReason: 'aborted' }); return settle(); }
-    if (r.type === 'extension_ui_response') { reply('cancelled:' + r.cancelled); return settle(); }
+    if (r.type === 'extension_ui_response') { reply(r.value ?? 'cancelled:' + r.cancelled); return settle(); }
+    if (r.type === 'switch_session') { file = r.sessionPath; lines.splice(0, lines.length, ...fs.readFileSync(file, 'utf8').trim().split('\n').map(l => JSON.parse(l))); return ok({ cancelled: false }); }
     if (r.type !== 'prompt') return no('?');
     if (r.message === 'command') return ok({ disposition: 'handled' });
     lines.push({ type: 'message', id: 'u', timestamp, message: { role: 'user', content: r.message } });
-    ok({ disposition: 'started' }); out({ type: 'agent_start' });
-    if (r.message === 'fine') { reply('Done'); settle(); }
+    ok({ disposition: 'started' }); out({ type: 'agent_start' }); out({ type: 'message_start', message: { role: 'user', content: r.message } });
+    const said = r.message.replace(/^Reminder: /, '');
+    if (said.startsWith('schedule:')) out({ type: 'extension_ui_request', id: 'q', method: 'input', title: 'texture:schedule', placeholder: said.slice(9) });
+    if (said === 'fine') { reply('Done'); settle(); }
     if (r.message === 'error') { reply('', { stopReason: 'error', errorMessage: 'No credit' }); settle(); }
     if (r.message === 'ask') out({ type: 'extension_ui_request', id: 'q', method: 'confirm', title: 'Delete everything?' });
     if (r.message === 'crash') process.exit(3);

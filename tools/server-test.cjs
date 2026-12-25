@@ -84,13 +84,18 @@ function webPage(url, workspace) {
     navigator: {}, addEventListener: window.addEventListener.bind(window), crypto: { randomUUID }, WebSocket: PageSocket, URL, URLSearchParams, setTimeout, clearTimeout,
     setInterval: (...a) => setInterval(...a).unref(), console });
   window.pi.onEvent(e => events.push(e));
-  return { pi: window.pi, events, comeBack: () => document.dispatchEvent(new Event('visibilitychange')) };
+  return { pi: window.pi, events, loaded: () => window.dispatchEvent(new Event('DOMContentLoaded')), comeBack: () => document.dispatchEvent(new Event('visibilitychange')) };
 }
 // Coming back to a phone app whose connection died without a word: it works again in seconds, with nothing lost.
 async function testComingBack() {
   const proxy = await deadableProxy(), folder = join(projects, 'app');
   const page = webPage(proxy.url, folder), chatId = randomUUID(), id = randomUUID();
+  // A server quicker than the page's scripts: its first event, which opens the folder, waits for them.
   await page.pi.running();
+  await wait(200);
+  if (page.events.length) fail('An event came before the page had loaded');
+  page.loaded();
+  if (!page.events.some(e => e.type === 'texture_workspace')) fail('The folder\'s event was lost while the page loaded');
   await page.pi.openChat(chatId);
   await until(() => page.events.some(e => e.chatId === chatId && e.command === 'get_state'), 'web.js did not get Pi\'s answer');
   const soon = async (what, run, ms) => {

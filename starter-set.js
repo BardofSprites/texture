@@ -7,6 +7,9 @@
 const starterSet = [
   { name: 'pi-web-access', about: 'Web search, URL fetching, GitHub repo cloning, PDF extraction, YouTube video understanding, and local video analysis for Pi coding agent.' },
   { name: 'pi-subagents', about: 'Pi extension for single-agent delegation and scripted multi-agent workflows' },
+  { name: '@juicesharp/rpiv-ask-user-question', about: 'Pi extension. A structured questionnaire the model can put to you when it would otherwise guess, with typed options instead of free-form replies.' },
+  { name: '@juicesharp/rpiv-todo', about: 'Pi extension. A todo list for the model, rendered as a live overlay that survives /reload and conversation compaction.' },
+  { name: 'pi-hermes-memory', about: 'Persistent memory + session search + secret scanning for Pi.' },
 ];
 const isStarter = name => starterSet.some(pkg => pkg.name === name);
 const starterSource = pkg => pkg.source ?? 'npm:' + pkg.name;

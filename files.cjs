@@ -13,10 +13,10 @@ const { basename, extname, join, resolve, sep } = require('node:path');
 const previewLimit = 25 * 1024 * 1024;
 // How each type is previewed. The ones with '' have a card, but no preview.
 const kinds = {
-  '.docx': 'word', '.docm': 'word', '.dotx': 'word', '.xlsx': 'sheet', '.xlsm': 'sheet', '.csv': 'csv', '.tsv': 'csv', '.pdf': 'pdf',
+  '.docx': 'word', '.docm': 'word', '.dotx': 'word', '.pptx': 'slides', '.pptm': 'slides', '.ppsx': 'slides', '.potx': 'slides', '.xlsx': 'sheet', '.xlsm': 'sheet', '.csv': 'csv', '.tsv': 'csv', '.pdf': 'pdf',
   '.html': 'html', '.htm': 'html',
   '.png': 'image', '.jpg': 'image', '.jpeg': 'image', '.gif': 'image', '.webp': 'image', '.svg': 'image', '.bmp': 'image', '.avif': 'image',
-  ...Object.fromEntries('doc xls pptx ppt odt ods odp rtf epub pages numbers mp4 webm mov mp3 wav m4a ogg'.split(' ').map(ext => ['.' + ext, ''])),
+  ...Object.fromEntries('doc xls ppt odt ods odp rtf epub pages numbers mp4 webm mov mp3 wav m4a ogg'.split(' ').map(ext => ['.' + ext, ''])),
 };
 const mimes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.bmp': 'image/bmp', '.avif': 'image/avif' };
 const extOf = path => extname(path).toLowerCase();
@@ -42,7 +42,7 @@ async function library(path) {
 // What can be told from the first bytes, so the card can say it plainly. null: go ahead.
 function problemWith(kind, data) {
   if (!data.length) return 'This file is empty.';
-  if (kind === 'word' || kind === 'sheet') {
+  if (kind === 'word' || kind === 'slides' || kind === 'sheet') {
     if (data.subarray(0, 2).toString('latin1') === 'PK') return null;
     // An Office file with a password is an older kind of container, with the encrypted document inside.
     if (data.subarray(0, 4).toString('hex') === 'd0cf11e0' && data.includes(Buffer.from('EncryptedPackage', 'utf16le'))) return 'This file is password-protected.';

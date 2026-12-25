@@ -75,6 +75,52 @@ function book() {
     'xl/worksheets/sheet2.xml': X + `<worksheet ${S}><sheetData><row><c t="inlineStr"><is><t>Second sheet</t></is></c></row></sheetData></worksheet>`,
   });
 }
+// A presentation: a master and layout with a title style, then slides with text, a table, charts and hostile parts.
+function deck() {
+  const N = `xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${office}"`, inch = n => Math.round(n * 914400);
+  const at = (x, y, w, h) => `<a:off x="${inch(x)}" y="${inch(y)}"/><a:ext cx="${inch(w)}" cy="${inch(h)}"/>`;
+  const run = (t, props = '') => `<a:r><a:rPr${props.startsWith('<') ? '>' + props : ' ' + props + '>'}</a:rPr><a:t>${t}</a:t></a:r>`, line = (inner, props = '') => `<a:p>${props}${inner}</a:p>`;
+  let id = 1;
+  const sp = ({ ph = '', box, fill = '', shape = 'rect', body = '', more = '' }) => `<p:sp${more}><p:nvSpPr><p:cNvPr id="${++id}" name="s"/><p:cNvSpPr/><p:nvPr>${ph}</p:nvPr></p:nvSpPr><p:spPr>${box ? `<a:xfrm>${at(...box)}</a:xfrm><a:prstGeom prst="${shape}"/>` : ''}${fill}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>${body || '<a:p/>'}</p:txBody></p:sp>`;
+  const frame = (box, uri, inner) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${++id}" name="f"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm>${at(...box)}</p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/${uri}">${inner}</a:graphicData></a:graphic></p:graphicFrame>`;
+  const pic = (link, box) => `<p:pic><p:nvPicPr><p:cNvPr id="${++id}" name="p" descr="A dot"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${link}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm>${at(...box)}</a:xfrm><a:prstGeom prst="rect"/></p:spPr></p:pic>`;
+  const tree = shapes => `<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>${shapes}</p:spTree></p:cSld>`, solid = c => `<a:solidFill><a:srgbClr val="${c}"/></a:solidFill>`;
+  const cell = t => `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${line(run(t))}</a:txBody><a:tcPr/></a:tc>`;
+  const table = `<a:tbl><a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}</a:tableStyleId></a:tblPr><a:tblGrid>${'<a:gridCol w="1828800"/>'.repeat(2)}</a:tblGrid>${[['Region', 'Sales'], ['North', '120'], ['South', '95']].map(r => `<a:tr h="370840">${r.map(cell).join('')}</a:tr>`).join('')}</a:tbl>`;
+  const C = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"', cache = (kind, list) => `<c:${kind}Cache><c:ptCount val="${list.length}"/>${list.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:${kind}Cache>`;
+  const ser = (i, name, values) => `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx><c:strRef><c:f>x</c:f>${cache('str', [name])}</c:strRef></c:tx><c:cat><c:strRef><c:f>x</c:f>${cache('str', ['Q1', 'Q2', 'Q3', 'Q4'])}</c:strRef></c:cat><c:val><c:numRef><c:f>x</c:f>${cache('num', values)}</c:numRef></c:val></c:ser>`;
+  const chart = (plot, axes) => X + `<c:chartSpace ${C}><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>Sales</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:layout/>${plot}${axes ? '<c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:crossAx val="1"/></c:valAx>' : ''}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>`;
+  const chartFrame = (link, box) => frame(box, 'chart', `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${link}"/>`);
+  const slide = shapes => X + `<p:sld ${N}>${tree(shapes)}</p:sld>`, levels = (name, props) => `<p:${name}><a:lvl1pPr ${props}</a:lvl1pPr></p:${name}>`;
+  const colors = { dk1: '222222', lt1: 'FFFFFF', dk2: '1F3A5F', lt2: 'EEEEEE', accent1: '2F6DB5', accent2: 'E0733A', accent3: '4FA36B', accent4: 'C9A227', accent5: '7A5EA8', accent6: '3AA6A6', hlink: '0563C1', folHlink: '954F72' };
+  const fill = '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>', ln = `<a:ln w="9525">${fill}</a:ln>`, effect = '<a:effectStyle><a:effectLst/></a:effectStyle>';
+  const evil = '&lt;script&gt;parent.postMessage("hostile","*")&lt;/script&gt;&lt;img src=x onerror=\'parent.postMessage("hostile","*")\'&gt;';
+  const slideRels = (...more) => rels([['l', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ...more]);
+  return zip({
+    '[Content_Types].xml': X + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/>'
+      + [['presentation', 'presentation.main'], ['slideMasters/slideMaster1', 'slideMaster'], ['slideLayouts/slideLayout1', 'slideLayout'], ...[1, 2, 3].map(n => ['slides/slide' + n, 'slide'])].map(([n, t]) => `<Override PartName="/ppt/${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.${t}+xml"/>`).join('')
+      + '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>' + [1, 2, 3].map(n => `<Override PartName="/ppt/charts/chart${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`).join('') + '</Types>',
+    '_rels/.rels': rels([['r1', 'officeDocument', 'ppt/presentation.xml']]),
+    'ppt/presentation.xml': X + `<p:presentation ${N}><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="m"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="s1"/><p:sldId id="257" r:id="s2"/><p:sldId id="258" r:id="s3"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`,
+    'ppt/_rels/presentation.xml.rels': rels([['m', 'slideMaster', 'slideMasters/slideMaster1.xml'], ...[1, 2, 3].map(n => ['s' + n, 'slide', `slides/slide${n}.xml`])]),
+    'ppt/theme/theme1.xml': X + `<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="T"><a:themeElements><a:clrScheme name="T">${Object.entries(colors).map(([n, c]) => `<a:${n}><a:srgbClr val="${c}"/></a:${n}>`).join('')}</a:clrScheme><a:fontScheme name="T"><a:majorFont><a:latin typeface="Cambria"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="Calibri"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="T"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${ln.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${effect.repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`,
+    'ppt/slideMasters/slideMaster1.xml': X + `<p:sldMaster ${N}>${tree(sp({ ph: '<p:ph type="title"/>', box: [.6, .4, 12, 1] }) + sp({ ph: '<p:ph type="body" idx="1"/>', box: [.6, 1.6, 6, 4] }) + sp({ box: [0, 7.2, 13.333, .3], fill: solid('E0733A') }))}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="l"/></p:sldLayoutIdLst><p:txStyles>${levels('titleStyle', 'algn="l"><a:defRPr sz="4000"><a:solidFill><a:schemeClr val="tx2"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr>')}<p:bodyStyle><a:lvl1pPr marL="342900" indent="-342900"><a:buChar char="•"/><a:defRPr sz="2400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr><a:lvl2pPr marL="742950" indent="-285750"><a:buChar char="–"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl2pPr></p:bodyStyle><p:otherStyle/></p:txStyles></p:sldMaster>`,
+    'ppt/slideMasters/_rels/slideMaster1.xml.rels': rels([['l', 'slideLayout', '../slideLayouts/slideLayout1.xml'], ['t', 'theme', '../theme/theme1.xml']]),
+    'ppt/slideLayouts/slideLayout1.xml': X + `<p:sldLayout ${N}>${tree(sp({ ph: '<p:ph type="title"/>', body: line(run('Click to add a title')) }) + sp({ ph: '<p:ph idx="1"/>' }))}</p:sldLayout>`,
+    'ppt/slideLayouts/_rels/slideLayout1.xml.rels': rels([['m', 'slideMaster', '../slideMasters/slideMaster1.xml']]),
+    'ppt/slides/slide1.xml': slide(sp({ ph: '<p:ph type="title"/>', body: line(run('Quarterly results')) }) + sp({ ph: '<p:ph idx="1"/>', body: line(run('Sales were ') + run('up', 'b="1"')) + line(run('In every region'), '<a:pPr lvl="1"/>') + line(run('First'), '<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>') + line(run('Second'), '<a:pPr><a:buFont typeface="+mj-lt"/><a:buAutoNum type="arabicPeriod"/></a:pPr>') })
+      + frame([7.2, 1.7, 4, 1.2], 'table', table) + sp({ box: [7.2, 4, 2.4, 1], shape: 'rightArrow', fill: solid('4FA36B'), body: line(run('Next', '<a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>'), '<a:pPr algn="ctr"/>') }) + pic('img', [10, 4, 1, 1])),
+    'ppt/slides/_rels/slide1.xml.rels': slideRels(['img', 'image', '../media/image1.png']),
+    'ppt/slides/slide2.xml': slide(chartFrame('c1', [.6, .5, 6, 3]) + chartFrame('c2', [6.9, .5, 5.8, 3]) + chartFrame('c3', [.6, 3.8, 6, 3])),
+    'ppt/slides/_rels/slide2.xml.rels': slideRels(...[1, 2, 3].map(n => ['c' + n, 'chart', `../charts/chart${n}.xml`])),
+    'ppt/charts/chart1.xml': chart(`<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>${ser(0, 'North', [120, 95, 140, 160])}${ser(1, 'South', [80, 110, -20, 130])}<c:gapWidth val="80"/><c:axId val="1"/><c:axId val="2"/></c:barChart>`, true),
+    'ppt/charts/chart2.xml': chart(`<c:pieChart><c:varyColors val="1"/>${ser(0, 'Share', [40, 30, 20, 10])}</c:pieChart>`),
+    'ppt/charts/chart3.xml': chart(`<c:lineChart><c:grouping val="standard"/>${ser(0, 'Visits', [12000, 15500, 14000, 21000])}<c:axId val="1"/><c:axId val="2"/></c:lineChart>`, true),
+    'ppt/slides/slide3.xml': slide(sp({ ph: '<p:ph type="title"/>', body: line(run(evil, '<a:solidFill><a:srgbClr val="red;background:url(https://example.com/x)"/></a:solidFill><a:latin typeface="x&quot;;background:url(https://example.com/f)"/><a:hlinkClick r:id="js"/>')) }) + sp({ ph: '<p:ph idx="1"/>', body: line(run('Still readable')) }) + pic('remote', [7, 2, 2, 1]) + pic('escape', [7, 4, 2, 1])),
+    'ppt/slides/_rels/slide3.xml.rels': slideRels(['remote', 'image', 'https://example.com/track.png', 'External'], ['escape', 'image', '../../../../etc/passwd.png'], ['js', 'hyperlink', 'javascript:parent.postMessage(1)', 'External']),
+    'ppt/media/image1.png': pixel, 'ppt/vbaProject.bin': 'Sub AutoOpen()',
+  });
+}
 function pdfFile(objects, trailer = '') {
   let out = '%PDF-1.4\n';
   const at = objects.map((o, i) => { const from = out.length; out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; return from; });
@@ -117,7 +163,10 @@ module.exports = function writeFixtures(folder, outside) {
   put('scan.pdf', Buffer.from(scan(), 'latin1'));
   put('page.html', '<!doctype html><title>Page</title><h1>A page</h1><script>document.body.append("script ran")</script>');
   put('pixel.png', pixel);
-  put('slides.pptx', zip({ 'ppt/presentation.xml': '<p/>' }));
+  put('slides.pptx', deck());
+  put('empty.pptx', zip({ 'ppt/presentation.xml': '<p/>' }));
+  put('old.ppt', 'not shown here');
+  put('two words.csv', 'a,b\n1,2'); put('after a colon.csv', 'a,b\n1,2');
   put('huge.csv', 'a,b\n'); truncateSync(join(folder, 'huge.csv'), 26 * 1024 * 1024);
   put('notes.txt', 'not a document\n');
   writeFileSync(join(outside, 'private.docx'), good);

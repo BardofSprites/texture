@@ -400,6 +400,8 @@ button:disabled { opacity: .5; cursor: default; }
 .bar .app-menu svg { stroke-linecap: round; }
 /* Search in the open chat: the button at the top right, and while searching a field in place of the chat's name. */
 .bar .find-toggle { margin: 0 -6px 0 -4px; }
+.bar .browser-toggle { margin: 0 -6px 0 -4px; }
+.browser-toggle[aria-pressed=true] { color: var(--accent); }
 .find-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; margin-left: -6px; padding: 0 2px 0 10px; height: 34px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
 .find-bar[hidden] { display: none; }
 .find-bar:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
@@ -478,6 +480,7 @@ body.side-resizing iframe { pointer-events: none; }
 .search-empty { padding: 10px; font-size: 13px; color: var(--muted); }
 @media (pointer: coarse) { .chat-search { height: 40px; } .chat-search input { font-size: 16px; } }
 .history-working, .history-unread { flex: none; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--accent); }
+.history-watching { flex: none; font-size: 12px; color: var(--muted); }
 .history-working::before, .history-unread::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .history-working::before { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
@@ -683,6 +686,53 @@ dialog.image-viewer::backdrop { background: rgb(0 0 0 / 88%); }
 #stop:disabled { opacity: .5; }
 #stop svg { width: 20px; height: 20px; fill: currentColor; }
 /* Messages waiting for Pi to finish: a row each, next one first. */
+/* What Pi scheduled from the chat (scheduleCard in scheduled.js). */
+.schedule-card { display: flex; align-items: center; gap: 8px; max-width: 460px; margin: 10px 0 18px; padding: 8px 10px 8px 0; border: 1px solid var(--line); border-radius: 12px; }
+.schedule-open { flex: 1; min-width: 0; display: grid; grid-template-columns: auto 1fr; column-gap: 12px; padding: 2px 0 2px 14px; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.schedule-open svg { grid-row: 1 / 3; align-self: center; width: 18px; height: 18px; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.schedule-open strong { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.schedule-words { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.schedule-card.gone strong { color: var(--muted); text-decoration: line-through; }
+/* Pi's to-do list (todo-list.js), above the queue. */
+.todos { margin: -6px 0 6px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.todos summary { display: flex; align-items: center; gap: 8px; min-width: 0; height: 38px; padding: 0 12px; cursor: pointer; list-style: none; }
+.todos summary::-webkit-details-marker { display: none; }
+.todos summary::after { content: ''; flex: none; width: 6px; height: 6px; margin: 0 4px 0 2px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); }
+.todos[open] summary::after { margin: -4px 4px 0 2px; transform: rotate(45deg); }
+.todos + .message.work { margin-top: 0; }
+.todos ul { display: grid; gap: 2px; max-height: 172px; margin: 0; padding: 0 12px 8px; overflow: auto; list-style: none; }
+.todos li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; }
+.todos svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.todos .todo-doing { color: var(--accent); }
+.todos .todo-done { color: var(--success); }
+.todos .todo-dot { fill: currentColor; stroke: none; }
+.todo-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todos li.done .todo-text { color: var(--muted); text-decoration: line-through; }
+.todo-count { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) { .todos summary { height: 44px; } .todos li { min-height: 32px; } }
+/* What Pi watches in the background (monitors.js), at the end of the chat, and what came of it. */
+.monitors { display: grid; margin: -8px 0 20px; padding: 3px; list-style: none; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.monitors[hidden] { display: none; }
+.monitors li { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 8px; }
+.monitors svg, .monitor-event summary svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.monitors li > svg { color: var(--accent); animation: work-pulse 1.6s ease-in-out infinite; }
+.monitor-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-time { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; }
+.monitors button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); }
+.monitors button svg { width: 20px; height: 20px; }
+.monitors button svg rect { fill: currentColor; stroke: none; }
+.message.monitor-message { margin: 4px -8px; }
+.monitor-event { list-style: none; color: var(--muted); font-size: 13px; }
+.monitor-event summary { display: flex; align-items: center; gap: 8px; min-height: 28px; min-width: 0; padding: 3px 8px; border-radius: 6px; list-style: none; cursor: pointer; }
+.monitor-event summary::-webkit-details-marker { display: none; }
+.monitor-event .monitor-name { flex: 0 1 auto; color: var(--text); }
+.monitor-last { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/1.4 ui-monospace, monospace; }
+.monitor-end { flex: none; }
+.monitor-end.failed { color: var(--danger); }
+.monitor-output { margin: 2px 8px 6px; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: 8px; background: var(--panel); font: 12px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (hover: hover) { .monitors button:hover:not(:disabled), .monitor-event summary:hover { background: var(--line); color: var(--text); } }
+@media (pointer: coarse) { .monitors button { width: 36px; height: 36px; } .monitor-event summary { min-height: 36px; } }
+@media (prefers-reduced-motion: reduce) { .monitors li > svg { animation: none; } }
 .queue { display: grid; gap: 2px; max-height: 148px; margin: 0 0 8px; padding: 4px; overflow: auto; list-style: none; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
 .queue[hidden] { display: none; }
 .queue li { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 8px; }
@@ -824,6 +874,13 @@ body.file-full .file-viewer { position: fixed; z-index: 55; inset: 0; width: aut
 .file-viewer iframe { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
 .file-viewer.themed iframe { background: var(--bg); }
 .file-card.shown { border-color: var(--accent); }
+/* The browser beside the chat (browser-pane.js): its page is drawn by the app over .browser-page. */
+.browser-address { flex: 1; min-width: 60px; margin: 0 4px; app-region: no-drag; }
+.browser-address input { width: 100%; height: 32px; box-sizing: border-box; padding: 0 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; text-overflow: ellipsis; }
+.browser-address input:focus { outline: none; border-color: var(--focus-line); }
+.browser-page { flex: 1; min-height: 0; }
+.browser-problem { margin: 0; padding: 8px 14px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.file-viewer-bar .file-action:disabled { opacity: .35; }
 @media (hover: hover) { .file-viewer-bar .file-action:hover { color: var(--text); background: var(--panel); } }
 @media (pointer: coarse) { .file-viewer-bar .file-action { width: 44px; height: 44px; } .file-viewer-bar .file-window { display: none; } }
 @media (max-width: 700px) { .file-viewer-bar { padding: 2px 4px; } }
@@ -1354,11 +1411,13 @@ body > .device-menu { z-index: 55; }
   .settings-title { margin: 0; font-size: 17px; letter-spacing: 0; text-transform: none; color: var(--text); width: 100%; }
   .settings-tablist { flex-direction: row; flex: 1; }
   .settings-tab { width: auto; flex: 1; justify-content: center; padding: 8px 10px; }
+  .settings-tab { white-space: nowrap; }
   .settings-main { flex: 1; }
   .settings-head { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); padding: 0; }
   .settings-head h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .settings-panel { padding: 12px 16px 24px; }
 }
+@media (max-width: 480px) and (not (pointer: coarse)) { .settings-tab svg { display: none; } } /* four tabs there: Shortcuts too */
 /* On a touch screen there's no keyboard to press shortcuts on: Settings has no Shortcuts tab. */
 @media (pointer: coarse) { #settings-tab-shortcuts { display: none; } }
 /* Shortcuts: one row each, grouped; a click on the keys records new ones. */
@@ -1469,6 +1528,36 @@ body > .device-menu { z-index: 55; }
 .signins-devices button[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .signins-list { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
 .signin-row { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+/* A chat setting: its name, what it is for behind an info button, and its control (reply-limit.js). In Settings the
+   controls line up below each other. */
+#chats-list { display: grid; grid-template-columns: fit-content(60%) auto; justify-content: start; gap: 6px 16px; margin-top: 16px; }
+#chats-list .chat-setting { display: contents; }
+.chat-setting { display: flex; align-items: center; gap: 16px; width: fit-content; max-width: 100%; }
+.chat-setting-name, .chat-setting-value { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; font-size: 14px; }
+.chat-setting-value span { color: var(--muted); }
+.chat-setting-field { position: relative; }
+.chat-setting-field :is(input:not(.pkg-switch), select) { display: block; box-sizing: border-box; width: 106px; height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; font-variant-numeric: tabular-nums; }
+.chat-setting-field select:not(.pkg-switch) { width: 132px; padding: 0 4px 0 6px; }
+.chat-setting-field :is(input:not(.pkg-switch), select):focus { outline: none; border-color: var(--focus-line); }
+.chat-setting-field .pkg-switch { display: block; }
+.chat-setting-field .chat-setting-reset { visibility: hidden; position: absolute; inset: 0 1px 0 auto; width: 28px; height: auto; margin: 0; }
+.chat-setting-field select ~ .chat-setting-reset { right: 22px; }
+.chat-setting-reset svg { width: 15px; height: 15px; }
+.chat-setting-field .chat-setting-reset.changed { visibility: visible; }
+.info-button { flex: none; display: grid; place-items: center; width: 24px; height: 24px; margin-left: -4px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.info-button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+@media (hover: hover) { .info-button:hover { color: var(--text); } }
+.info-bubble { position: fixed; inset: auto; box-sizing: border-box; width: max-content; max-width: min(280px, calc(100vw - 24px)); margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); box-shadow: 0 8px 24px var(--shadow); font-size: 13px; line-height: 1.45; text-align: start; }
+.setup .chat-setting { align-self: center; }
+@media (pointer: coarse) {
+  .chat-setting-name, .chat-setting-value { min-height: 48px; }
+  .chat-setting-field :is(input:not(.pkg-switch), select) { width: 126px; height: 44px; padding-right: 36px; font-size: 16px; }
+  .chat-setting-field select:not(.pkg-switch) { width: 148px; padding-right: 4px; }
+  .chat-setting-field .chat-setting-reset { width: 36px; }
+  .info-button { width: 44px; height: 44px; margin: 0 -10px; }
+}
+@media (max-width: 480px) { #chats-list { grid-template-columns: minmax(0, max-content) auto; column-gap: 10px; } }
+@media (max-width: 370px) { #chats-list .chat-setting-value span { display: none; } }
 .signin-row button.danger { color: var(--danger); }
 .signins-list .login-empty { margin: 4px 0; }
 .signins-foot { margin-top: 16px; }
@@ -1517,12 +1606,12 @@ body > .device-menu { z-index: 55; }
 .setup[data-screen="signin"] h1 { display: flex; align-items: center; justify-content: center; gap: 12px; }
 /* The starter set (starter-set.js): one row per package, as Settings' lists are. */
 .starter-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--side); }
-.starter-list li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.starter-list li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
 .starter-list li + li { border-top: 1px solid var(--line); }
 .starter-list svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .starter-list label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; cursor: pointer; }
 .starter-list strong { font-size: 15px; font-weight: 600; }
-.starter-list small { font-size: 13px; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.starter-list small { font-size: 13px; line-height: 1.35; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .setup-head p:empty { display: none; }
 .starter-list .pkg-icon { margin: 0 -4px 0 -6px; width: 36px; height: 36px; }
 .starter-list.installing label { cursor: default; }
@@ -1555,6 +1644,7 @@ body > .device-menu { z-index: 55; }
   .setup-pie, .setup:is([data-screen="connect"], [data-screen="signin"], [data-screen="starter"]) .setup-pie { --size: min(360px, 36vw, 68dvh); height: auto; width: var(--size); }
   .setup-body { flex: 0 1 400px; padding-top: 0; gap: 28px; }
   .setup-head { text-align: left; }
+  .setup .chat-setting { align-self: flex-start; }
   .setup[data-screen="signin"] h1 { justify-content: flex-start; }
   .setup-head h1 { font-size: 40px; }
   .setup-actions { margin-top: 0; }
