@@ -944,6 +944,7 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .catalog-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 2px; }
 .catalog-name { min-width: 0; padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 17px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
 .catalog-badge { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; padding: 1px 6px; border-radius: 5px; background: var(--accent); color: var(--on-accent); }
+.catalog-badge.recommended { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 .catalog-line { margin: 0; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .catalog-line svg { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .catalog-description { margin: 10px 0 0; font-size: 14px; color: var(--text); display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
@@ -1392,7 +1393,7 @@ body > .device-menu { z-index: 55; }
 .setup-pie { --size: min(264px, 34dvh); flex: none; display: grid; place-items: center; height: calc(var(--size) + 36px); transition: height .25s ease, filter .3s; }
 .setup-pie svg { width: var(--size); height: var(--size); overflow: visible; transition: width .25s ease, height .25s ease; }
 .setup-pie .dish { stroke: var(--line); }
-.setup:is([data-screen="connect"], [data-screen="signin"]) .setup-pie { --size: 88px; }
+.setup:is([data-screen="connect"], [data-screen="signin"], [data-screen="starter"]) .setup-pie { --size: 88px; }
 .setup[data-screen="failed"] .setup-pie { filter: saturate(.35) brightness(.8); }
 .setup-body { flex: 1; display: flex; flex-direction: column; gap: 24px; padding-top: 20px; }
 .setup-head { display: flex; flex-direction: column; gap: 10px; text-align: center; }
@@ -1414,6 +1415,26 @@ body > .device-menu { z-index: 55; }
 .setup-signin .login-list, .setup-signin .login-choice, .setup-signin .login-tabs { background: var(--side); }
 .setup-signin .login-list { box-sizing: border-box; padding: 4px; border: 1px solid var(--line); border-radius: 12px; }
 .setup[data-screen="signin"] h1 { display: flex; align-items: center; justify-content: center; gap: 12px; }
+/* The starter set (starter-set.js): one row per package, as Settings' lists are. */
+.starter-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--side); }
+.starter-list li { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.starter-list li + li { border-top: 1px solid var(--line); }
+.starter-list svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.starter-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.starter-icon svg { width: 20px; height: 20px; }
+.starter-list label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; cursor: pointer; }
+.starter-list strong { font-size: 15px; font-weight: 600; }
+.starter-list small { font-size: 13px; line-height: 1.35; color: var(--muted); }
+.starter-list .pkg-icon { margin: 0 -4px 0 -6px; width: 36px; height: 36px; }
+.starter-list.installing label { cursor: default; }
+.starter-list.installing .pkg-switch, .starter-list:not(.installing) .starter-mark { display: none; }
+.starter-list .unpicked { opacity: .5; }
+.starter-mark { flex: none; display: grid; place-items: center; width: 34px; height: 20px; }
+[data-state="now"] .starter-mark::after { content: ''; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+[data-state="done"] .starter-mark::after { content: ''; width: 5px; height: 10px; margin-top: -4px; border: solid var(--success); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+[data-state="failed"] .starter-mark::after { content: '!'; font-weight: 700; color: var(--danger); }
+.starter-list [data-state="failed"] small { color: var(--danger); }
+.starter-page .package-actions :is(.primary, .install-split) { display: none; }
 .setup-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .setup-steps li { display: flex; align-items: center; gap: 12px; font-size: 15px; line-height: 22px; color: var(--muted); }
 .setup-steps li.now { color: var(--text); }
@@ -1432,7 +1453,7 @@ body > .device-menu { z-index: 55; }
 /* With the room for it, the pie stands beside the rest. */
 @media (min-width: 760px) {
   .setup-page { flex-direction: row; align-items: center; justify-content: center; gap: clamp(40px, 7vw, 96px); max-width: 980px; min-height: 0; padding: 56px 40px; }
-  .setup-pie, .setup:is([data-screen="connect"], [data-screen="signin"]) .setup-pie { --size: min(360px, 36vw, 68dvh); height: auto; width: var(--size); }
+  .setup-pie, .setup:is([data-screen="connect"], [data-screen="signin"], [data-screen="starter"]) .setup-pie { --size: min(360px, 36vw, 68dvh); height: auto; width: var(--size); }
   .setup-body { flex: 0 1 400px; padding-top: 0; gap: 28px; }
   .setup-head { text-align: left; }
   .setup[data-screen="signin"] h1 { justify-content: flex-start; }

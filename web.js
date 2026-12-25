@@ -218,7 +218,7 @@
       },
     }));
   }
-  function hideConnect() { if (welcome.screen && welcome.screen !== 'ready') welcome.close(); }
+  function hideConnect() { if (welcome.screen && !['ready', 'starter', 'signed-in'].includes(welcome.screen)) welcome.close(); }
 
   // Open folder: browse the server's folders, or make a new one.
   async function pickFolder() {

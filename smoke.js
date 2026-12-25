@@ -557,6 +557,9 @@
   await until(async () => await $$smokeCopied() === 'let code = "$x$";' && codeCopy.dataset.state === 'copied', 'Copying a code block failed');
   node.remove();
   // /login: pick a provider, pick API key, enter it; /logout signs out again. (A pretend provider, kept in memory.)
+  // The starter set follows a device's first sign-in, once: not here, but after the first screens below.
+  const starterKey = starterSeen('local'), savedStarter = localStorage.getItem(starterKey);
+  localStorage.setItem(starterKey, '1');
   const loginFlow = () => document.querySelector('#login-flow');
   const smokeRow = () => [...document.querySelectorAll('#login-list .login-provider')].find(b => b.textContent.includes('Smoke AI'));
   await runBuiltin('login', '');
@@ -597,6 +600,62 @@
   loginFlow().querySelector('.login-form').requestSubmit();
   await until(() => textureWelcome.screen === 'signed-in', 'The first screens did not finish the sign-in');
   textureWelcome.close();
+  // The starter set, with the fixture package in place of the real ones and one that can't install. Nothing installs until
+  // the button is pressed, a failure can be left behind, and what is installed is not offered again.
+  const realSet = starterSet.splice(0), fixture = await $$smokePackageDir();
+  starterSet.push({ name: 'pi-smoke-catalog', title: 'Greeting', about: 'Says hello.', icon: '', source: fixture },
+    { name: 'pi-smoke-missing', title: 'Broken', about: 'Is not there.', icon: '', source: fixture + '-missing' });
+  const signInFirst = async () => {
+    await pi.logout('smoke-ai');
+    localStorage.removeItem(starterKey);
+    setUpModel({ installed: true });
+    await until(() => smokeRow(), 'The first screens did not list providers again');
+    smokeRow().click();
+    loginFlow().querySelectorAll('.login-choice')[1].click();
+    await until(() => loginFlow().querySelector('.login-form input[type=password]'), 'The first screens did not ask for the key again');
+    loginFlow().querySelector('.login-form input').value = 'smoke-key';
+    loginFlow().querySelector('.login-form').requestSubmit();
+  };
+  const starterRow = title => [...document.querySelectorAll('.starter-list li')].find(li => li.querySelector('strong').textContent === title);
+  const setupButton = text => [...document.querySelectorAll('.setup-actions button')].find(b => b.textContent === text && !b.hidden);
+  const ownPackages = async () => (await pi.packages()).packages.length;
+  await signInFirst();
+  await until(() => textureWelcome.screen === 'starter', 'The starter set did not follow the first sign-in');
+  if (!setupButton('Install 2') || !setupButton('Skip') || !document.querySelector('.setup-head').textContent.includes('run code on this computer')) throw Error('The starter set is wrong: ' + document.querySelector('.setup').textContent);
+  for (const li of document.querySelectorAll('.starter-list li')) li.querySelector('input').click();
+  if (!setupButton('Install').disabled) throw Error('The starter set would install nothing');
+  setupButton('Skip').click();
+  if (textureWelcome.screen !== 'signed-in' || await ownPackages()) throw Error('Skipping the starter set did not go on, or installed something');
+  textureWelcome.close();
+  await signInFirst();
+  await until(() => textureWelcome.screen === 'starter', 'The starter set did not come back');
+  showView(null); // as during setup
+  // A package's page opens over the setup, without its Install, and Back returns.
+  starterRow('Greeting').querySelector('.pkg-icon.page').click();
+  await until(() => document.querySelector('#package-readme a')?.textContent === 'a link', 'A starter package has no page');
+  if (!document.querySelector('#package-readme').checkVisibility()) throw Error('The page over the setup is hidden');
+  if ([...document.querySelectorAll('#package-actions button')].some(b => b.textContent === 'Install' && b.offsetParent)) throw Error('The page over the setup offers Install');
+  document.querySelector('#package-back').click();
+  if (document.querySelector('#catalog-dialog').open || textureWelcome.screen !== 'starter') throw Error('Back did not return to the starter set');
+  await until(() => document.querySelector('#packages').contains(document.querySelector('#catalog-dialog')), 'The catalog window did not go back to Packages');
+  setupButton('Install 2').click();
+  await until(() => setupButton('Try again'), 'The starter set did not finish: ' + document.querySelector('.setup').textContent);
+  if (starterRow('Greeting').dataset.state !== 'done' || starterRow('Broken').dataset.state !== 'failed' || !document.querySelector('.setup h1').textContent.startsWith('Broken didn') || packageBusy) throw Error('The starter set did not say what failed: ' + document.querySelector('.setup').textContent);
+  setupButton('Continue').click();
+  if (textureWelcome.screen !== 'signed-in' || !document.querySelector('.setup-head').textContent.includes('Added Greeting.') || await ownPackages() !== 1) throw Error('The starter set did not install its package');
+  textureWelcome.close();
+  // Browse catalog marks the same packages.
+  openCatalog('', 'packages');
+  await until(() => document.querySelector('.catalog-badge.recommended')?.textContent === 'Recommended', 'The catalog does not mark a starter package');
+  document.querySelector('#catalog-dialog').close();
+  await pi.removePackage(fixture);
+  // With everything there already, or a provider signed in, there is nothing to offer.
+  starterSet.splice(0);
+  await signInFirst();
+  await until(() => textureWelcome.screen === 'signed-in', 'An empty starter set held up the setup');
+  textureWelcome.close();
+  starterSet.push(...realSet);
+  savedStarter === null ? localStorage.removeItem(starterKey) : localStorage.setItem(starterKey, savedStarter);
   if (login.setup || !document.querySelector('#login-dialog').contains(loginFlow())) throw Error('The sign-in window did not get its parts back');
   // Settings › Sign-ins lists it, with Replace key and Sign out.
   openSettings('signins');

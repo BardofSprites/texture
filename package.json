@@ -71,6 +71,7 @@
       "renderer.js",
       "connector-picks.js",
       "connectors.js",
+      "starter-set.js",
       "provider-icons.js",
       "index.html",
       "style.css",
