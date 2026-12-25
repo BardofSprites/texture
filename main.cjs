@@ -330,6 +330,8 @@ async function open() {
     await writeSmokeSession(cwd);
     await writeSmokePackage();
     await writeFile(join(app.getPath('userData'), 'smoke-run.sh'), 'echo hi\n', { mode: 0o755 });
+    await mkdir(join(app.getPath('userData'), 'uploads'), { recursive: true });
+    await writeFile(join(app.getPath('userData'), 'uploads', 'smoke.pdf'), '%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n');
     await writeFile(join(app.getPath('userData'), 'smoke pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   }
   setWorkspace(cwd);

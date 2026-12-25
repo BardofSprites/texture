@@ -16,10 +16,10 @@
   const note = text => el('p', 'note', text);
   const count = n => n.toLocaleString('en-US');
 
-  function lock() {
+  function lock(scripts) {
     const policy = document.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
-    policy.content = "script-src 'none'; connect-src 'none'; img-src data: blob:; font-src data: blob:; frame-src 'none'; object-src 'none'; form-action 'none'";
+    policy.content = "script-src " + scripts + "; connect-src 'none'; img-src data: blob:; font-src data: blob:; frame-src 'none'; object-src 'none'; form-action 'none'";
     document.head.append(policy);
   }
 
@@ -498,12 +498,28 @@
     view().replaceChildren(grid(rows.map(r => r.map(t => ({ text: t.length > 5000 ? t.slice(0, 5000) + '…' : t, right: /^-?[\d.,]*\d%?$/.test(t) }))), { total, columns }));
   }
 
+  function fromBase64(text) {
+    const binary = atob(text), bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
   // ---- PDF, drawn by PDF.js. Its forms' scripts are not run (that part of PDF.js is not even here).
   async function pdf(bytes) {
     const lib = globalThis.pdfjsLib;
     if (!lib) throw new Problem('PDF previews are not available.');
     let doc;
-    try { doc = await lib.getDocument({ data: bytes, useWasm: false, useWorkerFetch: false, enableXfa: false, disableAutoFetch: true, stopAtErrors: false, verbosity: 0 }).promise; }
+    // Instead of fetching its extra files, PDF.js gets those that are in this page. The ones that aren't (tables for
+    // some Chinese, Japanese and Korean fonts) are said to be missing.
+    class InPage {
+      async fetch({ kind, filename }) {
+        const holder = document.getElementById(filename);
+        if (holder && (kind === 'wasmUrl' || kind === 'standardFontDataUrl')) return fromBase64(holder.textContent);
+        if (kind === 'cMapUrl' && !document.getElementById('missing-text')) { const say = note('Some of this file’s text can’t be shown here.'); say.id = 'missing-text'; view().prepend(say); }
+        throw Error('Not included: ' + filename);
+      }
+    }
+    try { doc = await lib.getDocument({ data: bytes, BinaryDataFactory: InPage, useWorkerFetch: false, enableXfa: false, disableAutoFetch: true, stopAtErrors: false, verbosity: 0 }).promise; }
     catch (error) { throw new Problem(error?.name === 'PasswordException' ? 'This file is password-protected.' : damaged().message); }
     const box = el('div', 'pdf'), pages = Math.min(doc.numPages, LIMITS.pages);
     const shape = page => { const { width, height } = page.getViewport({ scale: 1 }); return width + ' / ' + height; };
@@ -546,10 +562,10 @@
   addEventListener('DOMContentLoaded', async () => {
     const holder = document.getElementById('texture-file'), kind = document.body.dataset.kind;
     try {
-      const binary = atob(holder.textContent), bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const bytes = fromBase64(holder.textContent);
       holder.remove();
-      lock();
+      // PDF.js's image decoders are WebAssembly; that alone stays allowed, and no script does.
+      lock(kind === 'pdf' ? "'wasm-unsafe-eval'" : "'none'");
       await { word, sheet, csv, pdf }[kind](bytes);
     } catch (error) {
       if (!(error instanceof Problem)) console.error(error);

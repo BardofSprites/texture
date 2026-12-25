@@ -20,7 +20,8 @@ RUN npm install -g @earendil-works/pi-coding-agent@${PI_VERSION} && npm cache cl
 
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
+# Optional packages are left out: the only one is a 36 MB drawing library PDF.js uses outside a browser.
+RUN npm ci --omit=dev --omit=optional --ignore-scripts && npm cache clean --force
 COPY backend.cjs files.cjs file-view.js registry.cjs server.cjs sync.cjs pisetup.cjs devices.cjs handoff.cjs hub.cjs web-files.cjs web.js welcome.js packages.mjs login.mjs mcp.mjs renderer.js connector-picks.js connectors.js file-cards.js provider-icons.js index.html style.css icon.png icon.svg ./
 COPY pi/visualize.mjs ./pi/
 

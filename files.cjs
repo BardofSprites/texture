@@ -24,12 +24,18 @@ const known = path => Object.hasOwn(kinds, extOf(path));
 const megabytes = size => (size / 1024 / 1024).toFixed(size < 100 * 1024 * 1024 ? 1 : 0) + ' MB';
 
 // The scripts a preview page may ask for with <script data-texture-lib="…"> (see viewerPage in file-cards.js).
-const libraries = { 'file-view': ['file-view.js'], pdfjs: ['node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs', 'node_modules/pdfjs-dist/legacy/build/pdf.min.mjs'] };
+// The .wasm ones are PDF.js's decoders for the image formats scanned PDFs use, and the .pfb ones its fonts for symbols; they go in as text.
+const libraries = {
+  'file-view': ['file-view.js'],
+  pdfjs: ['legacy/build/pdf.worker.min.mjs', 'legacy/build/pdf.min.mjs', 'wasm/jbig2.wasm', 'wasm/openjpeg.wasm', 'standard_fonts/FoxitSymbol.pfb', 'standard_fonts/FoxitDingbats.pfb'].map(path => 'node_modules/pdfjs-dist/' + path),
+};
 // Without PDF.js, a PDF has a card but no preview.
 if (!libraries.pdfjs.every(path => existsSync(join(__dirname, path)))) kinds['.pdf'] = '';
 const libraryCache = new Map();
 async function library(path) {
-  if (!libraryCache.has(path)) libraryCache.set(path, await readFile(join(__dirname, path), 'utf8'));
+  const binary = /\.(wasm|pfb)$/.test(path);
+  if (!libraryCache.has(path)) libraryCache.set(path, await readFile(join(__dirname, path), binary ? 'base64' : 'utf8'));
+  if (binary) return '<script type="text/plain" id="' + basename(path) + '">' + libraryCache.get(path) + '</script>';
   return '<script' + (path.endsWith('.mjs') ? ' type="module"' : '') + '>' + libraryCache.get(path).replace(/<(\/script|!--)/gi, '\\x3c$1') + '</script>';
 }
 

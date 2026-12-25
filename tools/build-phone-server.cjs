@@ -1,6 +1,7 @@
 // Packs Texture's server into the Android app, for running it on the phone itself (RuntimePlugin.java). It is the
 // same set of files the Dockerfile copies, plus ws (its one runtime library) and the few files it serves from the
-// other packages: the web client's (web-files.cjs) and the widget libraries and maps (widgetFiles in backend.cjs).
+// other packages: the web client's (web-files.cjs), the widget libraries and maps (widgetFiles in backend.cjs) and
+// PDF.js (files.cjs).
 // All plain JavaScript, so it runs inside the phone's Ubuntu as it is. Pi itself is not in it: the app installs that
 // from npm on the phone.
 const { execFileSync } = require('node:child_process');
@@ -23,7 +24,9 @@ const backend = readFileSync(join(root, 'backend.cjs'), 'utf8');
 const widgets = /const widgetFiles = \{([^}]*)\}/.exec(backend)?.[1], maps = /const widgetMaps = new Set\(\[([^\]]*)\]/.exec(backend)?.[1];
 if (!widgets || !maps) throw Error('backend.cjs changed: could not find widgetFiles and widgetMaps in it');
 const fromBackend = [...widgets.matchAll(/:\s*'([^']+)'/g), ...maps.matchAll(/'([^']+)'/g)].map(m => 'node_modules/' + m[1]);
-const outer = ['node_modules/ws', ...served, ...fromBackend];
+const pdfjs = 'node_modules/pdfjs-dist/'; // PDF previews (libraries in files.cjs), with the licenses
+const viewers = [...require('../files.cjs').libraries.pdfjs, ...['LICENSE', 'wasm/LICENSE_JBIG2', 'wasm/LICENSE_PDFJS_JBIG2', 'wasm/LICENSE_OPENJPEG', 'wasm/LICENSE_PDFJS_OPENJPEG', 'standard_fonts/LICENSE_FOXIT'].map(p => pdfjs + p)];
+const outer = ['node_modules/ws', ...served, ...fromBackend, ...viewers];
 
 mkdirSync(join(out, '..'), { recursive: true });
 execFileSync('tar', ['-czf', out, '--owner=0', '--group=0', '--sort=name', '--mtime=2026-01-01', ...files, ...outer], { cwd: root });

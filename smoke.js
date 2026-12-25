@@ -656,6 +656,11 @@
   document.querySelector('#image-viewer').close();
   const sheetPage = crypto.randomUUID() + '.html';
   await pi.filePreview('package.json', viewerPage('csv', 'x'), sheetPage).then(() => { throw Error('Previewed a type it should not'); }, err => { if (!/type of file/.test(err.message)) throw err; });
+  // A PDF is read by PDF.js in the preview: its square page is far taller than a message about a problem would be.
+  const pdfPath = await $$smokeDataDir() + '/uploads/smoke.pdf', pdfCard = fileCard((await pi.fileInfo([pdfPath])).files[pdfPath]);
+  fileRow.after(pdfCard);
+  await pdfCard.open();
+  await until(() => pdfCard.querySelector('iframe')?.offsetHeight > 200, 'The PDF preview did not open: ' + pdfCard.textContent);
   fileRow.parentElement.remove(); document.querySelector('.message.work')?.remove();
 
   // A widget from show_widget: drawn below the reply's text, with Texture's theme and its own copy of Chart.js.

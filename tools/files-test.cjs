@@ -62,7 +62,7 @@ async function main() {
     await run(`const s = await pi.fileInfo(['app/data.csv']); if (!s.files['app/data.csv']) throw Error('folder')`);
     check(await run(`return (await Promise.all(['../x.html', 'x.html', crypto.randomUUID() + '.js'].map(page => pi.filePreview('app/data.csv', '<p>', page).then(() => 'written', e => e.message)))).every(m => m === 'Invalid artifact')`), 'preview pages only go where previews are kept');
     // What Pi would report: a script that makes files, one it writes, and an answer.
-    const names = ['Quarterly report.docx', 'hostile.docx', 'bomb.docx', 'entities.docx', 'damaged.docx', 'locked.docx', 'budget.xlsx', 'data.csv', 'long.csv', 'paper.pdf', 'locked.pdf', 'page.html', 'pixel.png', 'slides.pptx', 'huge.csv', 'link.docx'];
+    const names = ['Quarterly report.docx', 'hostile.docx', 'bomb.docx', 'entities.docx', 'damaged.docx', 'locked.docx', 'budget.xlsx', 'data.csv', 'long.csv', 'paper.pdf', 'locked.pdf', 'scan.pdf', 'page.html', 'pixel.png', 'slides.pptx', 'huge.csv', 'link.docx'];
     const now = new Date(); for (const name of names.slice(0, -1)) require('node:fs').utimesSync(join(folder, name), now, now);
     require('node:fs').utimesSync(join(folder, 'long.csv'), new Date(0), new Date(0)); // an old one, only mentioned
     const say = `const say = message => { onEvent({ type: 'message_start', message, chatId: active.id }); onEvent({ type: 'message_end', message, chatId: active.id }); };
@@ -123,7 +123,10 @@ async function main() {
 
     if (hasPdf) {
       const paper = await preview('paper.pdf');
-      check(await until(() => paper.ask(`(() => { const c = document.querySelector('canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 128) ink++; return ink > 200; })()`), 'the PDF page stayed blank') && await paper.ask(`document.querySelectorAll('.page').length === 2`), 'a PDF is drawn');
+      const drawn = view => until(() => view.ask(`(() => { const c = document.querySelector('canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 128) ink++; return ink > 200; })()`), 'the PDF page stayed blank');
+      check(await drawn(paper) && await paper.ask(`document.querySelectorAll('.page').length === 2`), 'a PDF is drawn');
+      check(await paper.ask(`(() => { const s = document.createElement('script'); s.textContent = 'window.ran = 1'; document.body.append(s); let evaluated = true; try { (0, eval)('1'); } catch { evaluated = false; } return window.ran === undefined && !evaluated; })()`), 'and its page runs no more scripts either');
+      check(await drawn(await preview('scan.pdf')), 'a scanned PDF is drawn');
       check((await preview('locked.pdf')).text.includes('password-protected'), 'a PDF with a password says so');
       await shot('pdf-desktop');
     } else console.log('--  PDF.js is not installed: PDF previews not tested');

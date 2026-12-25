@@ -75,17 +75,29 @@ function book() {
     'xl/worksheets/sheet2.xml': X + `<worksheet ${S}><sheetData><row><c t="inlineStr"><is><t>Second sheet</t></is></c></row></sheetData></worksheet>`,
   });
 }
-// A PDF of one page, or one that says it needs a password.
+function pdfFile(objects, trailer = '') {
+  let out = '%PDF-1.4\n';
+  const at = objects.map((o, i) => { const from = out.length; out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; return from; });
+  const xref = out.length;
+  return out + 'xref\n0 ' + (objects.length + 1) + '\n0000000000 65535 f \n' + at.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]${trailer} >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+// A PDF of two pages, or one that says it needs a password.
 function pdf(locked) {
   const stream = 'BT /F1 36 Tf 60 700 Td (Hello from a PDF) Tj ET 0.85 0.47 0.34 rg 60 560 200 80 re f';
   const objects = ['<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert\\(1\\)) >> >>', '<< /Type /Pages /Kids [3 0 R 3 0 R] /Count 2 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Filter /Standard /V 1 /R 2 /P -4 /O <${'11'.repeat(32)}> /U <${'22'.repeat(32)}> >>`];
-  let out = '%PDF-1.4\n';
-  const at = objects.map((o, i) => { const from = out.length; out += (i + 1) + ' 0 obj\n' + o + '\nendobj\n'; return from; });
-  const xref = out.length;
-  return out + 'xref\n0 7\n0000000000 65535 f \n' + at.map(n => String(n).padStart(10, '0') + ' 00000 n \n').join('') +
-    `trailer\n<< /Size 7 /Root 1 0 R /ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]${locked ? ' /Encrypt 6 0 R' : ''} >>\nstartxref\n${xref}\n%%EOF\n`;
+  return pdfFile(objects, locked ? ' /Encrypt 6 0 R' : '');
+}
+
+// A scanned page: one fax-compressed (CCITT) picture, which PDF.js needs its WebAssembly decoder for.
+function scan() {
+  const image = Buffer.from('JqB4b//8ihf///yXH4IH6fhB+n/6f/p////+1/7X/teGF7XgwXj///H//gAgAg==', 'base64').toString('latin1');
+  const draw = 'q 360 0 0 270 20 15 cm /I Do Q';
+  return pdfFile(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 300] /Contents 4 0 R /Resources << /XObject << /I 5 0 R >> >> >>', `<< /Length ${draw.length} >>\nstream\n${draw}\nendstream`,
+    `<< /Type /XObject /Subtype /Image /Width 64 /Height 48 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 64 /Rows 48 /BlackIs1 true >> /Length ${image.length} >>\nstream\n${image}\nendstream`]);
 }
 
 // folder: the project; outside: a folder beside it that a link in the project points to.
@@ -102,6 +114,7 @@ module.exports = function writeFixtures(folder, outside) {
   put('long.csv', 'n,square\n' + Array.from({ length: 3000 }, (_, i) => i + ',' + i * i).join('\n') + '\n');
   put('paper.pdf', pdf());
   put('locked.pdf', pdf(true));
+  put('scan.pdf', Buffer.from(scan(), 'latin1'));
   put('page.html', '<!doctype html><title>Page</title><h1>A page</h1><script>document.body.append("script ran")</script>');
   put('pixel.png', pixel);
   put('slides.pptx', zip({ 'ppt/presentation.xml': '<p/>' }));
