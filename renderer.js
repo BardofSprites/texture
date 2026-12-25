@@ -4021,8 +4021,8 @@ const setDrawer = open => {
   document.body.classList.toggle('side-open', open);
   if (open) closeKeyboard();
 };
-// Android's Back button (MainActivity asks here first): closes what's on top (the image viewer or another dialog, the
-// device menu, the sidebar drawer), or leaves Packages / Usage for the chat. False: nothing to close, so the app goes
+// Android's Back button (MainActivity asks here first): closes what's on top (the image viewer or another dialog, an
+// open file, the device menu, the sidebar drawer), or leaves Packages / Usage for the chat. False: nothing to close, so the app goes
 // to the background as usual.
 // Escape leaves Packages and Usage, unless something on top of them (a dialog, a menu) takes it first.
 addEventListener('keydown', event => {
@@ -4155,6 +4155,7 @@ window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   if (open?.matches('.setup')) return textureWelcome.back(); // the welcome (welcome.js)
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
+  if (fileViewer.close()) return true;
   if (closeFind(false)) return true;
   if (!$('device-menu').hidden) { closeDeviceMenu(); return true; }
   if (document.body.classList.contains('side-open')) { setDrawer(false); return true; }

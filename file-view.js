@@ -204,6 +204,8 @@
       if (box > 0) img.style.width = Math.min(box, 2000) + 'px';
       return img;
     }
+    // A file's own colors are kept as variables: the page's style adapts them to a dark theme. White is just paper.
+    const shade = (node, fill) => { if (!/^#f{6}$/i.test(fill)) { node.style.setProperty('--fill', fill); node.classList.add('fill'); } };
     function format(node, style) {
       const css = node.style;
       if (style.b !== undefined) css.fontWeight = style.b ? '700' : '400';
@@ -211,8 +213,8 @@
       if (style.u || style.strike) css.textDecoration = [style.u && 'underline', style.strike && 'line-through'].filter(Boolean).join(' ');
       if (style.caps) css.textTransform = 'uppercase';
       if (style.size) css.fontSize = style.size + 'pt';
-      if (style.color) css.color = style.color;
-      if (style.back) css.background = style.back;
+      if (style.color) { css.setProperty('--ink', style.color); node.classList.add('ink'); }
+      if (style.back) shade(node, style.back);
       if (style.raised === 'superscript' || style.raised === 'subscript') { css.verticalAlign = style.raised.slice(0, -6); css.fontSize = '.75em'; }
     }
     // What is in a paragraph: runs, and what wraps them. looks: the paragraph's own run style.
@@ -301,7 +303,7 @@
             const td = el('td');
             if (span > 1) td.colSpan = span;
             const fill = color(attr(kid(props, 'shd'), 'fill'));
-            if (fill) td.style.background = fill;
+            if (fill) shade(td, fill);
             await blocks(from, td);
             tr.append(td);
             open[column] = merge ? td : null;
@@ -504,6 +506,37 @@
     return bytes;
   }
 
+  // A PDF's page is a picture, so the page's style recolors it for the theme when it is light paper. Its photos are laid
+  // over it as they are; an image that is mostly white itself (a scan, a chart) goes with the paper.
+  function mostlyLight(canvas, x = 0, y = 0, width = canvas.width, height = canvas.height) {
+    const small = el('canvas'), size = small.width = small.height = 48, pen = small.getContext('2d', { willReadFrequently: true });
+    pen.drawImage(canvas, x, y, width, height, 0, 0, size, size);
+    const { data } = pen.getImageData(0, 0, size, size);
+    let light = 0;
+    for (let i = 0; i < data.length; i += 4) if (Math.min(data[i], data[i + 1], data[i + 2]) > 190) light++;
+    return light > size * size * .55;
+  }
+  // places: three corners of each image, as shares of the page (PDF.js's imageCoordinates).
+  function photos(canvas, places) {
+    const { width, height } = canvas, found = [];
+    for (let i = 0; i + 5 < places.length; i += 6) {
+      const [ax, bx, cx] = [0, 2, 4].map(n => places[i + n] * width), [ay, by, cy] = [1, 3, 5].map(n => places[i + n] * height);
+      const corners = [[ax, ay], [bx, by], [bx + cx - ax, by + cy - ay], [cx, cy]], xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+      const left = Math.max(0, Math.floor(Math.min(...xs))), top = Math.max(0, Math.floor(Math.min(...ys)));
+      const w = Math.min(width, Math.ceil(Math.max(...xs))) - left, h = Math.min(height, Math.ceil(Math.max(...ys))) - top;
+      if (w >= 12 && h >= 12) found.push({ corners, left, top, w, h });
+    }
+    let room = width * height * 1.5; // what the copies may take together
+    return found.sort((a, b) => b.w * b.h - a.w * a.h).slice(0, 60).filter(p => (room -= p.w * p.h) > 0 && !mostlyLight(canvas, p.left, p.top, p.w, p.h)).map(({ corners, left, top, w, h }) => {
+      const photo = el('canvas', 'photo'), pen = photo.getContext('2d');
+      photo.width = w; photo.height = h;
+      pen.beginPath(); for (const [x, y] of corners) pen.lineTo(x - left, y - top); pen.clip();
+      pen.drawImage(canvas, left, top, w, h, 0, 0, w, h);
+      Object.assign(photo.style, { left: left / width * 100 + '%', top: top / height * 100 + '%', width: w / width * 100 + '%', height: h / height * 100 + '%' });
+      return photo;
+    });
+  }
+
   // ---- PDF, drawn by PDF.js. Its forms' scripts are not run (that part of PDF.js is not even here).
   async function pdf(bytes) {
     const lib = globalThis.pdfjsLib;
@@ -537,9 +570,13 @@
         const scale = Math.min(sheet.clientWidth / plain.width * Math.min(devicePixelRatio || 1, 3), Math.sqrt(12e6 / (plain.width * plain.height)));
         const viewport = page.getViewport({ scale }), canvas = el('canvas');
         canvas.width = Math.max(1, Math.floor(viewport.width)); canvas.height = Math.max(1, Math.floor(viewport.height));
-        job.task = page.render({ canvas, viewport });
+        canvas.className = 'leaf';
+        job.task = page.render({ canvas, viewport, recordImages: true });
         await job.task.promise;
-        if (wanted.get(sheet) === job) sheet.replaceChildren(canvas);
+        if (wanted.get(sheet) !== job) return;
+        const light = mostlyLight(canvas);
+        sheet.classList.toggle('light', light);
+        sheet.replaceChildren(canvas, ...(light ? photos(canvas, page.imageCoordinates ?? []) : []));
       } catch (error) { if (wanted.get(sheet) === job && error?.name !== 'RenderingCancelledException') sheet.replaceChildren(el('p', 'say', 'This page can’t be shown.')); }
     }
     const seen = new IntersectionObserver(changes => {
@@ -558,6 +595,14 @@
     if (doc.numPages > pages) view().append(note('The first ' + pages + ' of ' + count(doc.numPages) + ' pages are shown.'));
     for (const sheet of box.children) seen.observe(sheet);
   }
+
+  // The app's theme, when it changes while the file is open (file-cards.js).
+  addEventListener('message', event => {
+    const theme = event.source === parent && event.data?.fileTheme;
+    if (!theme) return;
+    document.documentElement.dataset.mode = theme.mode;
+    document.getElementById('theme').textContent = theme.css;
+  });
 
   addEventListener('DOMContentLoaded', async () => {
     const holder = document.getElementById('texture-file'), kind = document.body.dataset.kind;

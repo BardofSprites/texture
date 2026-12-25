@@ -659,9 +659,14 @@
   // A PDF is read by PDF.js in the preview: its square page is far taller than a message about a problem would be.
   const pdfPath = await $$smokeDataDir() + '/uploads/smoke.pdf', pdfCard = fileCard((await pi.fileInfo([pdfPath])).files[pdfPath]);
   fileRow.after(pdfCard);
+  let pdfHeight = 0;
+  const heard = event => { if (event.source === fileViewer.showing(pdfCard)?.contentWindow) pdfHeight = event.data?.textureHeight ?? pdfHeight; };
+  addEventListener('message', heard);
   await pdfCard.open();
-  await until(() => pdfCard.querySelector('iframe')?.offsetHeight > 200, 'The PDF preview did not open: ' + pdfCard.textContent);
+  await until(() => pdfHeight > 200, 'The PDF preview did not open: ' + pdfCard.textContent);
+  removeEventListener('message', heard);
   fileRow.parentElement.remove(); document.querySelector('.message.work')?.remove();
+  await until(() => fileViewer.el.hidden, 'An open file stayed when its chat went');
 
   // A widget from show_widget: drawn below the reply's text, with Texture's theme and its own copy of Chart.js.
   let widgetResult;

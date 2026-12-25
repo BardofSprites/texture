@@ -101,6 +101,15 @@ async function main() {
     check(await word.ask(`!!document.querySelector('h1') && [...document.querySelectorAll('.label')].map(l => l.textContent.trim()).join() === '1.,1a),2.' && document.querySelector('td[rowspan="2"]')?.innerText.trim() === 'North' && document.querySelector('img').naturalWidth === 1 && [...document.querySelectorAll('span')].some(s => s.textContent === 'up' && s.style.fontWeight === '700')`), 'with its headings, lists, tables, images and bold');
     check(await word.ask(`fetch('https://example.com').then(() => 'open', () => 'blocked')`) === 'blocked' && await word.ask(`(() => { try { return parent.document ? 'open' : ''; } catch { return 'blocked'; } })()`) === 'blocked' && await word.ask('location.origin === "null" || self.origin === "null"'), 'the preview has no network and can’t reach Texture');
     check(await word.ask(`(() => { const s = document.createElement('script'); s.textContent = 'window.ran = 1'; document.body.append(s); return window.ran === undefined; })()`), 'and runs no more scripts once the file is read');
+    // The page has the app's colors, also after the theme changes; the file's own are adapted to a dark one.
+    const paper = view => view.ask(`getComputedStyle(document.body).backgroundColor`), app = () => run(`return getComputedStyle(document.documentElement).backgroundColor`);
+    const dark = await paper(word);
+    check(dark === await app() && await word.ask(`document.documentElement.dataset.mode`) === 'dark', 'a DOCX has the theme’s colors', dark);
+    const themes = await run(`return [activeTheme, THEMES.find(t => t.note === 'Light').id]`);
+    await run(`applyTheme('${themes[1]}')`);
+    await until(async () => await paper(word) !== dark && await paper(word) === await app(), 'an open DOCX did not follow the theme');
+    await shot('word-light');
+    await run(`applyTheme('${themes[0]}')`);
     await shot('word-desktop');
 
     const bad = await preview('hostile.docx');
@@ -122,10 +131,10 @@ async function main() {
     check(await csv.ask(`[...document.querySelectorAll('tbody tr')].map(r => [...r.children].slice(1).map(c => c.textContent).join('|')).join('/')`) === 'name|note|amount/Ada|one; "two"|1.5/Bob|<b>bold</b>|20', 'a CSV shows as a table');
 
     if (hasPdf) {
-      const paper = await preview('paper.pdf');
+      const doc = await preview('paper.pdf');
       const drawn = view => until(() => view.ask(`(() => { const c = document.querySelector('canvas'); if (!c) return false; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 128) ink++; return ink > 200; })()`), 'the PDF page stayed blank');
-      check(await drawn(paper) && await paper.ask(`document.querySelectorAll('.page').length === 2`), 'a PDF is drawn');
-      check(await paper.ask(`(() => { const s = document.createElement('script'); s.textContent = 'window.ran = 1'; document.body.append(s); let evaluated = true; try { (0, eval)('1'); } catch { evaluated = false; } return window.ran === undefined && !evaluated; })()`), 'and its page runs no more scripts either');
+      check(await drawn(doc) && await doc.ask(`document.querySelectorAll('.page').length === 2 && document.querySelector('.page').matches('.light') && getComputedStyle(document.querySelector('.leaf')).mixBlendMode === 'screen'`), 'a PDF is drawn');
+      check(await doc.ask(`(() => { const s = document.createElement('script'); s.textContent = 'window.ran = 1'; document.body.append(s); let evaluated = true; try { (0, eval)('1'); } catch { evaluated = false; } return window.ran === undefined && !evaluated; })()`), 'and its page runs no more scripts either');
       check(await drawn(await preview('scan.pdf')), 'a scanned PDF is drawn');
       check((await preview('locked.pdf')).text.includes('password-protected'), 'a PDF with a password says so');
       await shot('pdf-desktop');
@@ -150,17 +159,38 @@ async function main() {
     check(saved.ok && saved.headers.get('content-disposition').includes('hostile.docx') && Buffer.from(await saved.arrayBuffer()).equals(readFileSync(join(folder, 'hostile.docx'))), 'Download gives the file');
     check((await fetch(base + '/download/' + randomUUID())).status === 404 && (await fetch(base + '/download/../server.cjs')).status === 404, 'other download addresses give nothing');
 
+    // Beside the chat, at a width you can drag; full where there is no room; gone with the chat it is from.
+    await run(`fileViewer.close(); await ${card('budget.xlsx')}.open()`);
+    const sides = () => run(`const v = fileViewer.el.getBoundingClientRect(), m = document.querySelector('.main').getBoundingClientRect(); return { chat: Math.round(m.width), file: Math.round(v.width), apart: m.right <= v.left + 1, end: Math.round(v.right) === innerWidth, full: document.body.classList.contains('file-full'), marked: ${card('budget.xlsx')}.matches('.shown') }`);
+    const halves = await sides();
+    check(halves.apart && halves.end && !halves.full && halves.marked && Math.abs(halves.chat - halves.file) <= 8, 'a file opens beside the chat', halves);
+    await shot('beside');
+    await run(`document.querySelector('.file-resize').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`);
+    check((await sides()).file === halves.file - 16 && await run(`return localStorage.getItem('fileWidth') === '${halves.file - 16}'`), 'and can be made narrower');
+    await run(`document.querySelector('.file-resize').dispatchEvent(new MouseEvent('dblclick'))`);
+    check((await sides()).file === halves.file && await run(`return localStorage.getItem('fileWidth') === null`), 'and reset');
+    win.setContentSize(800, 700);
+    await until(async () => (await sides()).full, 'a file did not take a small window whole');
+    win.setContentSize(1080, 800);
+    await until(async () => !(await sides()).full, 'a file did not go back beside the chat');
+    await run(`showView('usage')`);
+    await until(() => run(`return fileViewer.el.hidden && !${card('budget.xlsx')}.matches('.shown')`), 'a file stayed open outside its chat');
+    await run(`showView(null)`);
+
     // A phone.
     win.setContentSize(375, 780);
     await wait(500);
     for (const [name, label] of [['Quarterly report.docx', 'word'], ['budget.xlsx', 'sheet'], ...(hasPdf ? [['paper.pdf', 'pdf']] : [])]) {
-      await run(`await ${card(name)}.open(); ${card(name)}.scrollIntoView({ block: 'start' })`);
+      await run(`fileViewer.close(); await ${card(name)}.open()`);
       await wait(700);
-      const fit = await run(`const c = ${card(name)}; return { page: document.documentElement.scrollWidth, card: Math.round(c.getBoundingClientRect().right), wide: innerWidth, tall: c.querySelector('.artifact-frame').offsetHeight, buttons: Math.min(...[...c.querySelectorAll('button:not([hidden])')].map(b => b.offsetHeight)) }`);
-      check(fit.wide === 375 && fit.page <= 375 && fit.card <= 375 && fit.tall > 60 && fit.tall <= 600 && fit.buttons >= 36, 'a ' + label + ' preview fits a phone', fit);
+      const fit = await run(`const box = e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round).join(); }, v = fileViewer.el;
+        return { all: box(v), wide: innerWidth, tall: innerHeight, page: document.documentElement.scrollWidth, file: v.querySelector('iframe').offsetHeight, name: v.querySelector('.file-name').textContent, buttons: Math.min(...[...v.querySelectorAll('.file-viewer-close, .file-viewer-save')].map(b => b.offsetHeight)) }`);
+      check(fit.all === '0,0,375,' + fit.tall && fit.page <= 375 && fit.file > fit.tall - 60 && fit.name === name && fit.buttons >= 36, 'a ' + label + ' fills a phone’s screen', fit);
       await shot(label + '-phone');
+      await run(label === 'word' ? `fileViewer.el.querySelector('.file-viewer-close').click()` : 'if (!textureBack()) throw Error("back")');
+      await until(() => run(`return fileViewer.el.hidden && !fileViewer.el.querySelector('iframe')`), (label === 'word' ? 'Close' : 'Back') + ' did not close the ' + label);
     }
-    await run(`for (const c of document.querySelectorAll('.file-card')) if (c.querySelector('.artifact-frame')) c.querySelector('.file-main').click(); document.querySelector('.file-cards').scrollIntoView()`);
+    await run(`document.querySelector('.file-cards').scrollIntoView()`);
     await shot('cards-phone');
     check(await run('return hostile') === 0, 'nothing in a file ran');
     check(!requests.length, 'nothing was asked of the network', requests);
