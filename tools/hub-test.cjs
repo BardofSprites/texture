@@ -127,6 +127,8 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   check(Array.isArray(sessions.lists) && sessions.owner === added.id, 'deviceSessions answers for the folder');
   const running = await p.call('deviceCall', added.id, 'running', []);
   check(Array.isArray(running), 'deviceCall reaches the home server');
+  const queue = await p.call('deviceCall', added.id, 'queue', [crypto.randomUUID(), 'take', '']).catch(err => err.message);
+  check(/not connected/.test(queue), 'the message queue of a chat there can be reached');
 
   // The page is away while a chat on the home server goes on: it catches up on that too, and is not started over.
   const chat = randomUUID(), asked1 = randomUUID();

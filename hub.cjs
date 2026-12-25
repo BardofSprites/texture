@@ -11,7 +11,7 @@ const handoffs = require('./handoff.cjs');
 const pisetup = require('./pisetup.cjs');
 
 // What a page may ask a server for: the chat calls, and reading its chats for this folder.
-const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions',
+const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions',
   // The Packages tab, switched to a server: its own Pi packages.
   'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages',
   'connectors', 'connectorStates', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout',

@@ -361,7 +361,7 @@
   }
 
   const artifactURL = name => server.replace(/\/+$/, '') + '/artifact/' + encodeURIComponent(name);
-  const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
+  const passthrough = ['openChat', 'adoptChat', 'closeChat', 'prompt', 'queue', 'abort', 'files', 'resolvePaths', 'sessions', 'rpc', 'artifact',
     'packages', 'togglePackageResource', 'togglePackageResources', 'packageReadme', 'saveDefaults', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages', 'connectors', 'connectorStates', 'connectorCatalog', 'connectorReadme', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout', 'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout', 'searchPackages', 'catalogPage', 'usage', 'openSessionFile', 'openSessionFolder', 'openListedFolder', 'readTranscript', 'projectHolder', 'searchSessions',
     'reply', 'running', 'attachChat'];
   // The phone's own server keeps your devices too (TEXTURE_HUB in server.cjs): the desktop's device calls.

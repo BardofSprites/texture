@@ -863,15 +863,16 @@ function controls() {
   const held = active && heldElsewhere(active);
   // You can write while the app starts and the chat connects or opens; the send button (and Enter) waits until it is ready.
   prompt.disabled = !!held; // even before the first chat exists, as the app starts up
-  prompt.placeholder = held ? 'Read only' : 'Ask Pi… or type / for commands';
+  prompt.placeholder = held ? 'Read only' : chat.ready && chat.busy ? 'Queue a message…' : 'Ask Pi… or type / for commands';
   renderOwnerBar(held);
-  // While Pi works, the send button is the stop button.
-  const stopping = !!(chat.ready && chat.busy), send = $('send');
-  send.classList.toggle('stop', stopping);
-  send.type = stopping ? 'button' : 'submit';
-  send.title = stopping ? 'Stop' : 'Send';
+  // While Pi works there is a stop button, and what you send is queued (see message-queue.js).
+  const working = !!(chat.ready && chat.busy), send = $('send');
+  $('stop').hidden = !working;
+  $('stop').disabled = false;
+  send.title = working ? 'Queue' : 'Send';
   send.setAttribute('aria-label', send.title);
-  send.disabled = stopping ? false : !chat.ready || chat.opening || !!held;
+  send.disabled = !chat.ready || chat.opening || !!held;
+  renderQueue(held);
   $('attach').disabled = !chat.ready || chat.opening || !!held;
   $('new').disabled = !active;
   // Opening another folder stops every chat's Pi, so wait for running chats to finish.
@@ -1069,6 +1070,7 @@ const movedChats = n => n ? ' Its files and ' + (n === 1 ? '1 chat' : n + ' chat
 async function moveChat(target) {
   const chat = active;
   if (!chat || project.owner === target) return;
+  if (chat.queue?.items.length) return error('Send or remove the queued messages before moving this chat.', chat);
   const sent = !!chat.el.querySelector('.message.user');
   const draft = prompt.value;
   setHandoff('Moving to ' + deviceOf(target).name + '…');
@@ -1779,7 +1781,7 @@ function api(device) {
   if (!device || device === 'local') return pi;
   if (!deviceApis.has(device)) {
     const call = method => (...args) => pi.deviceCall(device, method, args);
-    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
   }
   return deviceApis.get(device);
 }
@@ -1820,6 +1822,7 @@ async function rejoin(chat, info) {
     const joined = await api(chat.device).attachChat(chat.id);
     if (!joined) throw Error('This chat stopped on the server.');
     chat.busy = !!joined.busy;
+    chat.queue = joined.queue;
     if (!await chat.whenReady) return;
     const partial = chat.partial;
     await reloadTranscript(chat);
@@ -2618,7 +2621,7 @@ prompt.addEventListener('paste', event => {
 $('composer').addEventListener('submit', async event => {
   event.preventDefault();
   const typed = prompt.value;
-  if ((!typed.trim() && !attachments.length && !replies.length) || $('send').disabled || $('send').classList.contains('stop')) return;
+  if ((!typed.trim() && !attachments.length && !replies.length) || $('send').disabled) return;
   hideMenu();
   const command = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(typed.trim());
   if (command) {
@@ -2628,6 +2631,7 @@ $('composer').addEventListener('submit', async event => {
       return runtimeTest(args.trim());
     }
     if (builtins.some(c => c.name === name) && !(name === 'mcp' && args)) { // /mcp reconnect x and such are Pi's own
+      if (active.busy && notWhileWorking.has(name)) return error('/' + name + ' has to wait until Pi finishes.');
       prompt.value = ''; saveDraftNow();
       const chat = active;
       try { await runBuiltin(name, args.trim(), chat); } catch (err) { error(err.message ?? String(err), chat); }
@@ -2646,6 +2650,7 @@ $('composer').addEventListener('submit', async event => {
   if (sent.length && chat.model?.input && !chat.model.input.includes('image')) {
     return error((chat.model.name ?? chat.model.id) + " can't read images. Switch with /model or remove the images.");
   }
+  const queued = chat.busy;
   chat.busy = true;
   chat.title ||= (typed.trim() ? typed : message).replace(/\s+/g, ' ').trim().slice(0, 120);
   controls();
@@ -2653,16 +2658,19 @@ $('composer').addEventListener('submit', async event => {
   attachments = []; renderAttachments();
   replies = []; renderReplies();
   saveDraftNow(); // sent: the kept copy goes (it comes back below if sending fails)
-  try { await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType }) => ({ type: 'image', data, mimeType }))); } catch (err) {
+  try {
+    if (queued) await canQueue(chat);
+    await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType, name }) => ({ type: 'image', data, mimeType, name })));
+  } catch (err) {
     if (chat === active) {
       if (!prompt.value) prompt.value = typed;
       if (!attachments.length) { attachments = sent; renderAttachments(); }
       if (!replies.length) { replies = replied; renderReplies(); }
       saveDraftNow();
     }
-    chat.busy = false;
+    chat.busy = queued && chat.busy;
     controls();
-    error(err.message, chat);
+    error(cleanError(err), chat);
   }
 });
 const menu = $('command-menu');
@@ -2763,9 +2771,8 @@ prompt.addEventListener('keydown', event => {
     $('composer').requestSubmit();
   }
 });
-$('send').onclick = async () => {
-  if (!$('send').classList.contains('stop')) return; // a submit button: the form sends
-  $('send').disabled = true;
+$('stop').onclick = async () => {
+  $('stop').disabled = true;
   const chat = active;
   try { await api(chat.device).abort(chat.id); } catch (err) { controls(); error(err.message, chat); }
 };
@@ -4942,11 +4949,13 @@ function onEvent(event) {
         if (!piCommands.length) rpc('get_commands', undefined, chat).then(data => { piCommands = data?.commands ?? []; }).catch(() => {});
       }
       if ((event.command === 'prompt' && (!event.success || event.data?.disposition === 'handled')) || event.command === 'abort') {
-        chat.busy = false; controls();
+        chat.busy = !!event.busy; controls();
       }
       break;
     case 'agent_start': chat.busy = true; chat.runStarted = Date.now(); showWaiting(chat); controls(); refreshHistory(); break;
+    case 'texture_queue': chat.queue = event.queue; if (chat === active) controls(); break;
     case 'agent_settled':
+      if (event.queued) { dropWaiting(chat); endWork(chat); refreshStats(chat); break; } // a queued message goes next
       chat.busy = false;
       dropWaiting(chat); endWork(chat);
       finishedPing(chat);

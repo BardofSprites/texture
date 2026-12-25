@@ -18,6 +18,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Sign-ins.** `/login` signs in to a model provider with Pi's own flows: a subscription in the browser, a device code, or an API key, on this computer or a server. `/logout` signs out, and the model picker has a shortcut.
 - **Widgets.** Pi can draw diagrams, charts, maps and small interactive tools right in the chat (its `show_widget` tool, which Texture adds). They follow your theme, run offline with Texture's own copies of Chart.js and D3, and a button in one can suggest your next message.
 - **Tidy work.** Tool calls fold into one line. While Pi works, it shows a live status and the output's last lines; when done, the steps, time and cost.
+- **Queue and steer.** Keep typing while Pi works: messages wait above the box and go out in order. Steer sends one into the current work; you can also edit or remove it. Stop ends the work but keeps the queue, which waits until you send something.
 - **A ping when it's done.** A notification on the desktop, a buzz on the phone.
 - **Search** across every chat, on this computer and on your servers.
 - **Fork and copy** any message in one click.
@@ -50,7 +51,7 @@ Pi runs with your permissions, so only open projects you trust.
 
 - [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
-- `npm test`, `npm run test:server`, `npm run test:handoff`: tests
+- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`: tests
 - `npm run test:connectors [folder of @earendil-works/pi-coding-agent]…`: tests connectors with the Pi you have (or those), as they use its insides
 - `npm run logo`: redraws the pie
 

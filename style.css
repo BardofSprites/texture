@@ -678,10 +678,25 @@ dialog.image-viewer::backdrop { background: rgb(0 0 0 / 88%); }
 #send { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; background: var(--accent); color: var(--on-accent); border: 0; }
 #send svg { width: 20px; height: 20px; }
 #send .send-icon { fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
-#send .stop-icon { fill: currentColor; display: none; }
-#send.stop { background: var(--text); }
-#send.stop .send-icon { display: none; }
-#send.stop .stop-icon { display: block; }
+#stop { flex: none; width: 34px; height: 34px; padding: 0; display: grid; place-items: center; border-radius: 9px; background: var(--text); color: var(--on-accent); border: 0; }
+#stop[hidden] { display: none; }
+#stop:disabled { opacity: .5; }
+#stop svg { width: 20px; height: 20px; fill: currentColor; }
+/* Messages waiting for Pi to finish: a row each, next one first. */
+.queue { display: grid; gap: 2px; max-height: 148px; margin: 0 0 8px; padding: 4px; overflow: auto; list-style: none; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.queue[hidden] { display: none; }
+.queue li { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 8px; }
+.queue svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.queue li > svg { color: var(--muted); }
+.queue-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.queue-images { flex: none; display: flex; align-items: center; gap: 3px; color: var(--muted); }
+.queue-buttons { flex: none; display: flex; }
+.queue button { display: flex; align-items: center; justify-content: center; gap: 5px; min-width: 30px; height: 30px; padding: 0 7px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: inherit; }
+.queue .queue-send { color: var(--text); }
+.queue .going { color: var(--muted); }
+.queue .queue-state { flex: none; height: 30px; line-height: 30px; padding-right: 8px; }
+@media (hover: hover) { .queue button:hover:not(:disabled) { background: var(--line); color: var(--text); } }
+@media (pointer: coarse) { .queue { max-height: 172px; } .queue button { min-width: 36px; height: 36px; } .queue .queue-state { height: 36px; line-height: 36px; } }
 .footer-line { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin-top: 8px; font-size: 13px; color: var(--muted); }
 /* Keyboard up on a phone: the model and cost line goes above the message box, so Send is right by the keys. */
 body.keyboard-up footer { display: flex; flex-direction: column; }
