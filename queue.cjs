@@ -11,9 +11,10 @@ const { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writ
 
 const limit = 50, keepFor = 30 * 864e5;
 
+// A message can carry a branch (see branches.cjs): Pi then moves there first, right before the message goes out.
 // dir: where queues are kept (null: only in memory). send(entry, record) writes to a chat's Pi; changed(entry) tells
-// the clients. An entry is a running chat (see startChat in backend.cjs); its busy is what clients see as working.
-function createQueues({ dir, send, changed }) {
+// the clients; move(entry, branch) moves Pi; stuck(entry, error) says a queued message could not go out. An entry is a running chat (see startChat in backend.cjs); its busy is what clients see as working.
+function createQueues({ dir, send, changed, move, stuck }) {
   const saved = new Map(); // session file -> its queue, once it has been open
   const fileOf = path => join(dir, createHash('sha256').update(path).digest('hex').slice(0, 32) + '.json');
   if (dir) try {
@@ -25,7 +26,7 @@ function createQueues({ dir, send, changed }) {
     const queue = { path, items: [], held: false };
     if (dir) try {
       const kept = JSON.parse(readFileSync(fileOf(path), 'utf8'));
-      if (kept.path === path) queue.items = kept.items.map(({ message, images }) => ({ id: randomUUID(), message, images }));
+      if (kept.path === path) queue.items = kept.items.map(({ message, images, branch }) => ({ id: randomUUID(), message, images, branch }));
     } catch {}
     saved.set(path, queue);
     return queue;
@@ -35,17 +36,18 @@ function createQueues({ dir, send, changed }) {
     try {
       if (!items.length) return rmSync(fileOf(path), { force: true });
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(fileOf(path) + '.tmp', JSON.stringify({ path, items: items.map(({ message, images }) => ({ message, images })) }), { mode: 0o600 });
+      writeFileSync(fileOf(path) + '.tmp', JSON.stringify({ path, items: items.map(({ message, images, branch }) => ({ message, images, branch })) }), { mode: 0o600 });
       renameSync(fileOf(path) + '.tmp', fileOf(path));
     } catch (error) { console.error('Could not keep the message queue: ' + error.message); }
   }
   function update(entry) { save(entry.queue); changed(entry); }
 
-  // What Pi is doing. running: a turn; sending: a prompt it has not answered yet; compacting; aborting: Stop was pressed.
+  // What Pi is doing. running: a turn; sending: a prompt it has not answered yet; compacting; aborting: Stop was pressed; moving: to another branch; goOn: stopping only
+  // to send the next message now.
   // wake: starts Pi for what a monitor saw (see answerMonitor in backend.cjs), once Pi is free; not after Stop or a failed
   // reply (quiet), until you send something.
-  const start = entry => Object.assign(entry, { queue: { path: null, items: [], held: false }, pi: { running: false, sending: null, compacting: null, aborting: null, clearing: null, failed: false, wake: null, quiet: false, steering: [], followUp: [] } });
-  const working = ({ pi }) => pi.running || pi.sending || pi.compacting || pi.aborting;
+  const start = entry => Object.assign(entry, { queue: { path: null, items: [], held: false }, pi: { running: false, sending: null, compacting: null, aborting: null, moving: null, goOn: false, clearing: null, failed: false, wake: null, quiet: false, steering: [], followUp: [] } });
+  const working = ({ pi }) => pi.running || pi.sending || pi.compacting || pi.aborting || pi.moving;
   const waiting = item => !item.state; // state: 'sent' (Pi has not answered yet) or 'steered' (in Pi's own queue)
   const drop = (entry, item) => { entry.queue.items = entry.queue.items.filter(i => i !== item); };
   // Whether the queue goes on when Pi finishes.
@@ -64,8 +66,26 @@ function createQueues({ dir, send, changed }) {
 
   const promptRecord = (id, { message, images }, streamingBehavior) => ({ type: 'prompt', id, message, ...(streamingBehavior ? { streamingBehavior } : {}),
     ...(images.length ? { images: images.map(({ type, data, mimeType }) => ({ type, data, mimeType })) } : {}) });
+  // Moves Pi to the branch a message is for. Stop ends it, as writing a summary of the branch it leaves can take a while.
+  async function toBranch(entry, item) {
+    const { pi } = entry, moving = pi.moving = { summarize: !!item.branch.summarize, stopped: false };
+    pi.goOn = false;
+    changed(entry);
+    try {
+      await move(entry, item.branch).catch(error => { throw moving.stopped ? Error('Stopped') : error; });
+      item.branch = undefined; // it is there now, should the message have to go out again
+      if (moving.stopped) throw Error('Stopped');
+    } finally { pi.moving = null; }
+  }
   async function give(entry, item, streamingBehavior) {
     item.state = 'sent';
+    if (item.branch) try { await toBranch(entry, item); } catch (error) {
+      item.state = undefined;
+      entry.queue.held = true;
+      update(entry);
+      stuck(entry, error);
+      throw error;
+    }
     item.promptId = randomUUID();
     item.how = streamingBehavior;
     if (!entry.pi.running && !entry.pi.sending) entry.pi.sending = item.promptId;
@@ -96,6 +116,7 @@ function createQueues({ dir, send, changed }) {
   async function submit(entry, item) {
     const { queue } = entry;
     if (!working(entry)) {
+      if (item.branch) try { await toBranch(entry, item); changed(entry); } catch (error) { changed(entry); setImmediate(next, entry); throw error; }
       entry.pi.sending = item.id;
       try { return await send(entry, promptRecord(item.id, item)); } catch (error) { entry.pi.sending = null; throw error; }
     }
@@ -108,6 +129,13 @@ function createQueues({ dir, send, changed }) {
     const item = entry.queue.items.find(i => i.id === id && waiting(i));
     if (!item) return false;
     const { pi, queue } = entry;
+    if (item.branch && working(entry)) { // it can't join the work: that stops, and it goes next
+      queue.items = [item, ...queue.items.filter(i => i !== item)];
+      queue.held = false;
+      changed(entry);
+      await stop(entry, true);
+      return true;
+    }
     if ((pi.running || pi.sending) && !pi.aborting) { await give(entry, item, 'steer'); return true; }
     queue.items = [item, ...queue.items.filter(i => i !== item)];
     queue.held = false;
@@ -121,7 +149,7 @@ function createQueues({ dir, send, changed }) {
     if (!item) return null;
     drop(entry, item);
     update(entry);
-    return { message: item.message, images: item.images };
+    return { message: item.message, images: item.images, branch: item.branch };
   }
 
   // Messages steered but not read by Pi yet come back to the queue: Pi would otherwise go on with them after Stop.
@@ -130,10 +158,12 @@ function createQueues({ dir, send, changed }) {
     entry.pi.clearing = randomUUID();
     send(entry, { type: 'clear_queue', id: entry.pi.clearing }).catch(() => { entry.pi.clearing = null; });
   }
-  // Stop ends the work in progress; the queue stays, and waits.
-  function stop(entry) {
+  // Stop ends the work in progress; the queue stays, and waits (goOn: goes on).
+  function stop(entry, goOn = false) {
     const id = randomUUID();
-    if (entry.queue.items.length && !entry.queue.held) { entry.queue.held = true; changed(entry); }
+    entry.pi.goOn = goOn;
+    if (entry.pi.moving) entry.pi.moving.stopped = true;
+    if (!goOn && entry.queue.items.length && !entry.queue.held) { entry.queue.held = true; changed(entry); }
     recall(entry);
     entry.pi.aborting = id;
     return send(entry, { type: 'abort', id }).catch(error => { entry.pi.aborting = null; throw error; });
@@ -169,7 +199,8 @@ function createQueues({ dir, send, changed }) {
         pi.running = false;
         pi.quiet = !!(record.aborted || pi.failed || pi.aborting);
         const stopped = (record.aborted || pi.failed === 'aborted') && !pi.aborting;
-        if ((stopped || pi.failed === 'error') && queue.items.length && !queue.held) { queue.held = true; changed(entry); }
+        if ((stopped || pi.failed === 'error') && queue.items.length && !queue.held && !pi.goOn) { queue.held = true; changed(entry); }
+        pi.goOn = false;
         if (queue.held) recall(entry);
         setImmediate(next, entry); // once the clients have this event
         return goesOn(entry);
@@ -211,10 +242,10 @@ function createQueues({ dir, send, changed }) {
     setImmediate(next, entry);
   }
   // Whether a chat that is not running a turn still has something to do.
-  const pending = entry => !!(entry.pi.sending || goesOn(entry));
+  const pending = entry => !!(entry.pi.sending || entry.pi.moving || goesOn(entry));
 
   // What clients show: each message's start, not its images.
-  const view = ({ queue }) => ({ held: queue.held, items: queue.items.map(i => ({ id: i.id, text: i.message.slice(0, 1000), images: i.images.length, going: !waiting(i) })) });
+  const view = ({ queue, pi }) => ({ held: queue.held, ...(pi.moving?.summarize ? { summing: true } : {}), items: queue.items.map(i => ({ id: i.id, ...(i.branch ? { branch: true } : {}), text: i.message.slice(0, 1000), images: i.images.length, going: !waiting(i) })) });
 
   return { start, wake, open, submit, steer, take, stop, compacting, track, pending, view };
 }

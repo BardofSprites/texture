@@ -17,6 +17,7 @@
   <script defer src="message-queue.js"></script>
   <script defer src="todo-list.js"></script>
   <script defer src="monitors.js"></script>
+  <script defer src="branches.js"></script>
   <script defer src="renderer.js"></script>
   <script defer src="connector-picks.js"></script>
   <script defer src="connectors.js"></script>
@@ -61,6 +62,7 @@
         <button id="device" class="device-button" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="device-menu" hidden><span id="device-icon" class="device-icon"></span><span id="device-name" class="device-name"></span><span id="device-dot" class="device-dot"></span><svg class="device-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
       </div>
+      <button id="branches-toggle" class="panel-toggle branches-toggle" type="button" title="Branches (/tree)" aria-label="Branches" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></svg></button>
       <button id="browser-toggle" class="panel-toggle browser-toggle" type="button" title="Browser" aria-label="Browser" aria-controls="browser-pane" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg></button>
       <button id="find-toggle" class="panel-toggle find-toggle" type="button" title="Search this chat (Ctrl+F)" aria-label="Search this chat" aria-controls="find-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
       <div id="find-bar" class="find-bar" role="search" hidden>
@@ -224,6 +226,7 @@
         <ul id="command-menu" role="listbox" aria-label="Commands" hidden></ul>
         <div id="attachments" aria-label="Attached images" hidden></div>
         <div id="reply-preview" class="reply-preview" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg><div id="reply-text" class="reply-text"></div><button id="reply-drop" type="button" title="Don’t reply to this (Esc)" aria-label="Don’t reply to this">×</button></div>
+        <div id="branch-strip" class="branch-strip" role="status" hidden><span class="strip-mark"></span><span class="strip-files"></span><button type="button" class="strip-summary" aria-pressed="false" title="Pi sums up what you leave behind and takes it along"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 6H3"/><path d="M15 12H3"/><path d="M17 18H3"/></svg>Summary</button><button type="button" class="strip-leave"></button></div>
         <button id="attach" type="button" class="plus" aria-label="Attach files" title="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button>
         <textarea id="prompt" rows="1" placeholder="Ask Pi… or type / for commands" aria-controls="command-menu" aria-autocomplete="list"></textarea>
         <button id="stop" type="button" aria-label="Stop" title="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect width="12" height="12" x="6" y="6" rx="2"/></svg></button>

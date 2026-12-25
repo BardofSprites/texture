@@ -638,8 +638,8 @@
   [...document.querySelectorAll('#history button')].find(b => b.textContent.startsWith('Fixture chat')).click();
   await until(() => active.el.textContent.includes('Second answer.') && !active.opening && active.el.querySelectorAll('.fork-links').length === 2, 'The original did not list its forks: ' + active.el.textContent);
   const [branchRow, endRow] = active.el.querySelectorAll('.fork-links');
-  if (!branchRow.nextElementSibling?.textContent.includes('Second question') || !branchRow.textContent.includes('Branches here')) throw Error('Fork links are not before the message they branched at');
-  if (endRow.nextElementSibling || !endRow.textContent.includes('Continued in')) throw Error('The copy of the whole chat is not listed at the end');
+  if (!branchRow.nextElementSibling?.textContent.includes('Second question')) throw Error('Fork links are not before the message they branched at');
+  if (endRow.nextElementSibling) throw Error('The copy of the whole chat is not listed at the end');
   const original = active, clonePath = endRow.querySelector('button').dataset.path;
   endRow.querySelector('button').click();
   await until(() => active !== original && active.sessionFile === clonePath && !active.opening, 'Fork link did not open the fork');

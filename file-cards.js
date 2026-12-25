@@ -149,7 +149,8 @@ function fileCard(file, device) {
 }
 // A pane beside the chat: its width, the edge you drag, and full screen where there is no room for both.
 // key: where its width is kept. Only one is shown at a time.
-function sidePane(el, { key, label }) {
+// usual: its width until you drag it; half without one.
+function sidePane(el, { key, label, usual }) {
   const least = 320, edge = document.createElement('div'); // px, for the chat and for the pane
   let width = Number(localStorage.getItem(key)) || 0; // 0: half
   edge.className = 'side-resize file-resize'; edge.tabIndex = 0; edge.title = 'Drag to resize · double-click to reset'; edge.hidden = true;
@@ -160,7 +161,7 @@ function sidePane(el, { key, label }) {
     const room = innerWidth - $('sidebar').offsetWidth, most = room - least, full = narrow.matches || most < least;
     document.body.classList.toggle('file-full', full);
     edge.hidden = full;
-    const now = Math.round(Math.min(most, Math.max(least, width || room / 2)));
+    const now = Math.round(Math.min(most, Math.max(least, width || usual || room / 2)));
     el.style.setProperty('--file-width', now + 'px');
     edge.setAttribute('aria-valuenow', now); edge.setAttribute('aria-valuemax', Math.max(least, most));
   }

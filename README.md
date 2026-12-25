@@ -29,6 +29,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Monitors.** Pi can watch a command that keeps running while the chat goes on, such as a dev server, a build or a CI run, and reacts to what it prints. What is running shows at the end of the chat, with Stop. A monitor has a time limit (10 minutes unless Pi sets another, 2 hours at most) and ends with its chat; the tool has a switch in Packages.
 - **Scheduled tasks.** Let Pi run a prompt in a project once, daily, on chosen weekdays or every few hours. Ask for it in a chat (“every weekday at 9, check my open issues”, “remind me here in an hour”) or add it yourself; what Pi schedules shows as a card with Undo, and the tool has a switch in Packages. Each run is an ordinary chat, marked in the sidebar when it is done or failed. On a desktop or phone they run while Texture is open, on a server always.
 - **Search** across every chat, on this computer and on your servers.
+- **Branches.** Edit a message and try again in the same chat: every version stays, a click apart, with an overview of them all.
 - **Fork and copy** any message in one click.
 - **Model and thinking pickers.** Your last pick is the default for new chats.
 - **Pi packages.** Browse, install, update and toggle extensions, skills and prompts. Packages with a newer version on npm say so. On the desktop app, the device button in the top bar switches to the packages of a server you are connected to.
@@ -59,7 +60,7 @@ Pi runs with your permissions, so only open projects you trust.
 
 - [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
-- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`, `npm run test:schedule`, `npm run test:monitor`, `npm run test:files`: tests
+- `npm test`, `npm run test:server`, `npm run test:handoff`, `npm run test:queue`, `npm run test:branches`, `npm run test:schedule`, `npm run test:monitor`, `npm run test:browser`, `npm run test:settings`, `npm run test:files`: tests
 - `npm run test:files`: file cards and previews, with hostile and broken files it makes itself
 - `npm run test:connectors [folder of @earendil-works/pi-coding-agent]…`: tests connectors with the Pi you have (or those), as they use its insides
 - `npm run logo`: redraws the pie

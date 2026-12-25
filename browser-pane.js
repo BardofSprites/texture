@@ -1,6 +1,6 @@
 // The browser beside the chat (desktop only): its bar, and the space its page takes. The page itself is a view of its own
 // that main draws over this one (browser.cjs), so it steps aside while a menu or a window is on top of it.
-// It opens with the button at the top, and by itself when Pi uses it. An open file takes its place until you close it.
+// It opens with the button at the top, and by itself when Pi uses it. An open file, or the chat's branches, take its place until you close them.
 if (pi.browserOpen) (() => {
   const icon = { back: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>', forward: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>', reload: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>', stop: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>' };
   const button = (name, label) => '<button type="button" class="file-action browser-' + name + '" title="' + label + '" aria-label="' + label + '">' + (icon[name] ? svgIcon(icon[name]) : '') + '</button>';
@@ -36,7 +36,7 @@ if (pi.browserOpen) (() => {
     pi.browserPlace(rect).catch(() => { placed = null; });
   }
   function fit() {
-    const show = open && fileViewer.el.hidden;
+    const show = open && fileViewer.el.hidden && $('branches-pane')?.hidden !== false;
     if (show === el.hidden) {
       el.hidden = !show;
       side.show(show);
@@ -82,5 +82,5 @@ if (pi.browserOpen) (() => {
   };
   new MutationObserver(fit).observe(fileViewer.el, { attributeFilter: ['hidden'] });
   new ResizeObserver(place).observe(page);
-  window.browserPane = { draw, close, el };
+  window.browserPane = { draw, close, el, fit };
 })();

@@ -107,6 +107,7 @@ const builtins = [
   { name: 'name', description: 'Set the session name, or show it', hint: '[name]' },
   { name: 'session', description: 'Show session information and statistics' },
   { name: 'fork', description: 'Start a new session from an earlier message' },
+  { name: 'tree', description: 'Show this chat’s branches' },
   { name: 'clone', description: 'Duplicate the session at its current position' },
   { name: 'copy', description: 'Copy the last reply to the clipboard' },
   { name: 'export', description: 'Export the session as HTML', hint: '[path]' },
@@ -115,7 +116,7 @@ const builtins = [
   { name: 'mcp', description: 'Connectors: the MCP servers Pi can use' },
 ].map(c => ({ ...c, source: 'texture' }));
 // These need Pi's terminal interface, so Texture lists them and explains where to run them.
-const terminalOnly = ['settings', 'scoped-models', 'resume', 'tree', 'reload', 'import', 'share', 'bug', 'trust', 'llama', 'hotkeys', 'changelog', 'quit']
+const terminalOnly = ['settings', 'scoped-models', 'resume', 'reload', 'import', 'share', 'bug', 'trust', 'llama', 'hotkeys', 'changelog', 'quit']
   .map(name => ({ name, description: 'Run this in the pi terminal app', source: 'terminal' }));
 let piCommands = [], menuItems = [], menuIndex = 0;
 const argCache = new Map();
@@ -723,7 +724,7 @@ $('to-bottom').onclick = () => {
 };
 addEventListener('resize', showToBottom);
 function follow() {
-  if (scrollFrame || !pinned) return;
+  if (scrollFrame || !pinned || active?.other) return; // looking at another branch: that one doesn't grow
   scrollFrame = requestAnimationFrame(() => {
     scrollFrame = null;
     // While Pi replies, following stops once your latest message reaches the top, so a long reply stays at its start
@@ -748,7 +749,8 @@ function item(label, kind, chat = active) {
   title.textContent = label;
   body.className = 'message-body';
   article.append(title, body);
-  chat.el.append(article);
+  // While you look at another branch, what Texture has to say shows there (see endVersion in branches.js).
+  if (chat.other && kind.startsWith('notice')) { article.dataset.live = ''; chat.other.el.append(article); } else chat.el.append(article);
   return body;
 }
 
@@ -866,13 +868,15 @@ function controls() {
   prompt.placeholder = held ? 'Read only' : chat.ready && chat.busy ? 'Queue a message…' : 'Ask Pi… or type / for commands';
   renderOwnerBar(held);
   // While Pi works there is a stop button, and what you send is queued (see message-queue.js).
-  const working = !!(chat.ready && chat.busy), send = $('send');
+  const working = !!(chat.ready && (chat.busy || chat.queue?.summing)), send = $('send');
   $('stop').hidden = !working;
   $('stop').disabled = false;
   send.title = working ? 'Queue' : 'Send';
   send.setAttribute('aria-label', send.title);
-  send.disabled = !chat.ready || chat.opening || !!held;
+  send.disabled = !chat.ready || chat.opening || !!held || !!chat.sending;
   renderQueue(held);
+  renderBranches(held);
+  prompt.readOnly = !!chat.sending?.keep; // your message, while a summary for it is written
   renderTodos();
   renderMonitors();
   $('attach').disabled = !chat.ready || chat.opening || !!held;
@@ -882,9 +886,9 @@ function controls() {
   if (active) showModel(active);
   renderHistory();
   // When the chat is idle the status shows what the session has cost so far; hover it for the details.
-  const state = chat.opening ? 'opening' : !chat.ready ? 'connecting' : chat.busy ? 'working' : 'ready';
+  const state = chat.opening ? 'opening' : !chat.ready ? 'connecting' : working ? 'working' : 'ready';
   $('status').dataset.state = state;
-  $('status').textContent = handoffText ?? { opening: 'Opening…', connecting: 'Connecting…', working: 'Working…' }[state] ?? money(chat.stats?.cost);
+  $('status').textContent = handoffText ?? { opening: 'Opening…', connecting: 'Connecting…', working: chat.queue?.summing ? 'Summarizing…' : 'Working…' }[state] ?? money(chat.stats?.cost);
   renderDevice();
 }
 
@@ -1436,6 +1440,7 @@ function clear(chat = active) {
   dropWaiting(chat);
   if (chat.work) { clearInterval(chat.work.timer); chat.work = null; }
   chat.el.replaceChildren();
+  chat.other = chat.viewing = null; // drawn again once the branches are read
   if (chat === active) $('welcome').hidden = false;
   chat.partial = null;
   chat.tools.clear();
@@ -1481,6 +1486,7 @@ const money = cost => '$' + (cost ?? 0).toFixed(cost >= 1 || !cost ? 2 : 4);
 const short = n => n == null ? '–' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 async function refreshStats(chat = active) {
   if (!chat?.ready || !chats.has(chat.id)) return;
+  loadBranches(chat);
   try { chat.stats = await rpc('get_session_stats', undefined, chat); } catch { return; }
   if (chat === active) { controls(); if (!$('session-card').hidden) renderSessionCard(chat); }
 }
@@ -1792,7 +1798,7 @@ function api(device) {
   if (!device || device === 'local') return pi;
   if (!deviceApis.has(device)) {
     const call = method => (...args) => pi.deviceCall(device, method, args);
-    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'stopMonitor', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
+    deviceApis.set(device, Object.fromEntries(['openChat', 'adoptChat', 'closeChat', 'running', 'attachChat', 'prompt', 'queue', 'stopMonitor', 'branches', 'branchMessages', 'nameBranch', 'goToBranch', 'abort', 'rpc', 'reply', 'readTranscript', 'saveDefaults', 'searchSessions'].map(m => [m, call(m)])));
   }
   return deviceApis.get(device);
 }
@@ -1898,16 +1904,20 @@ function storeDraft(chat, text, quoted = []) {
   if (!chat) return;
   const all = readDrafts(), key = draftKey(chat), week = Date.now() - 7 * 864e5;
   for (const [k, d] of Object.entries(all)) if (!(d.at > week)) delete all[k];
-  if (text.trim() || quoted.length) all[key] = { text, replies: quoted, at: Date.now() }; else delete all[key];
+  // While you edit a sent message, the box has that, and your draft waits (see startEdit in branches.js).
+  const edit = chat.edit ? { id: chat.edit, text } : chat.editDraft;
+  if (chat.edit) { text = chat.kept.text; quoted = chat.kept.replies; }
+  if (text.trim() || quoted.length || edit) all[key] = { text, replies: quoted, edit, at: Date.now() }; else delete all[key];
   if (draftStore) { draftStore.clear(); for (const [k, d] of Object.entries(all)) draftStore.set(k, d); }
   else try { localStorage.setItem('drafts', JSON.stringify(all)); } catch {}
 }
 // Puts a kept draft back into the chat in front, if nothing has been written there since. The new chat's draft comes
 // back only into the chat the app starts with, not into every new chat after it.
 function restoreDraft(chat, startup = false) {
-  if (chat !== active || prompt.value.trim() || replies.length || unsent(chat) && !startup) return;
+  if (chat !== active || chat.edit || prompt.value.trim() || replies.length || unsent(chat) && !startup) return;
   const kept = readDrafts()[draftKey(chat)];
   if (!kept) return;
+  chat.editDraft = kept.edit; // goes on once the branches are read
   prompt.value = kept.text ?? '';
   replies = kept.replies ?? []; renderReplies();
   prompt.dispatchEvent(new Event('input'));
@@ -1980,7 +1990,12 @@ const transcriptKey = messages => messages.filter(m => ['user', 'assistant', 'to
 function renderMessages(chat, messages) {
   chat.preview = null;
   clear(chat);
-  const replay = event => onEvent({ ...event, chatId: chat.id });
+  replayMessages(chat, messages);
+  if (chat === active) { renderForks(); pinned = true; scroll.scrollTop = scroll.scrollHeight; }
+}
+// Draws saved messages at the end of a chat (or of the branch being looked at: see viewBranch).
+function replayMessages(chat, messages) {
+  const replay = event => onEvent({ ...event, chat });
   // at: when it happened, so a replayed block's time is the real one.
   for (const message of messages) {
     const at = message.timestamp ?? 0;
@@ -1997,7 +2012,6 @@ function renderMessages(chat, messages) {
   }
   // A chat still working keeps its last block live (its steps so far are in); otherwise it's done.
   if (chat.busy && chat.work) liveWork(chat, chat.work); else { endWork(chat); chat.tools.clear(); }
-  if (chat === active) { renderForks(); pinned = true; scroll.scrollTop = scroll.scrollHeight; }
 }
 // Reads the session a chat's Pi now has open, so the footer and history follow it.
 async function syncState(chat = active) {
@@ -2266,6 +2280,7 @@ function goToChat(path, focusFork) {
     link?.classList.add('flash');
   });
 }
+const forksOf = chat => chat.sessionFile ? sessions.filter(s => s.parent === chat.sessionFile && s.path !== chat.sessionFile && s.shared != null && s.here !== false) : [];
 function renderForks() {
   const chat = active, banner = $('fork-banner');
   if (!chat) return;
@@ -2284,24 +2299,29 @@ function renderForks() {
     back.onclick = () => goToChat(parentPath, chat.sessionFile);
     banner.replaceChildren(back);
   }
-  const forks = chat.sessionFile ? sessions.filter(s => s.parent === chat.sessionFile && s.path !== chat.sessionFile && s.shared != null && s.here !== false) : [];
-  const signature = forks.map(s => s.path + s.shared + s.branch + Math.floor(s.modified / 60000)).join('|');
-  if (chat.forkSignature === signature && chat.el.querySelectorAll('.fork-links').length === new Set(forks.map(s => s.shared)).size) return;
+  const users = shownUsers(chat), tagged = users.some(u => u.dataset.entry);
+  // Before the message after the last one they share; not in a branch without that one.
+  const places = new Map();
+  for (const fork of forksOf(chat)) {
+    const place = fork.after === undefined || !tagged ? fork.shared : fork.after === null ? 0 : users.findIndex(u => u.dataset.entry === fork.after) + 1 || null;
+    if (place !== null) places.set(place, [...places.get(place) ?? [], fork]);
+  }
+  const signature = [...places].map(([place, forks]) => place + ':' + forks.map(s => s.path + s.branch + Math.floor(s.modified / 60000))).join('|') + '|' + (chat.view ?? '');
+  if (chat.forkSignature === signature && chat.el.querySelectorAll('.fork-links').length === places.size) return;
   chat.forkSignature = signature;
   chat.el.querySelectorAll('.fork-links').forEach(row => row.remove());
-  const users = [...chat.el.querySelectorAll('.message.user')];
-  for (const shared of [...new Set(forks.map(s => s.shared))]) {
+  for (const [place, forks] of places) {
     const row = document.createElement('div');
     row.className = 'fork-links';
-    const lead = document.createElement('span'); lead.textContent = shared < users.length ? '↳ Branches here:' : '↳ Continued in:';
-    row.append(lead);
-    for (const fork of forks.filter(s => s.shared === shared)) {
+    row.innerHTML = icons.fork;
+    for (const fork of forks) {
       const link = document.createElement('button');
-      link.type = 'button'; link.dataset.path = fork.path; link.textContent = forkName(fork);
+      link.type = 'button'; link.dataset.path = fork.path; link.textContent = forkName(fork); link.title = 'Open this fork';
       link.onclick = () => goToChat(fork.path);
       row.append(link);
     }
-    if (users[shared]) users[shared].before(row); else chat.el.append(row);
+    const before = users[place]?.previousElementSibling?.matches('.branch-summary') ? users[place].previousElementSibling : users[place];
+    if (before) before.before(row); else (chat.other?.el ?? chat.el).append(row);
   }
 }
 // A saved chat being opened (or rejoined, still running) comes on screen once its conversation is read from its file,
@@ -2371,22 +2391,27 @@ const sameText = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, '
 // Pi forks only at your messages. Forking from Pi's reply therefore branches at your next message (keeping the whole
 // turn, tool steps included) with an empty box, or clones the chat when that reply is the latest.
 async function forkFromMessage(source, article) {
-  const users = [...source.el.querySelectorAll('.message.user')];
+  const users = shownUsers(source);
   const after = article.matches('.assistant');
   const mine = after ? users.find(u => article.compareDocumentPosition(u) & Node.DOCUMENT_POSITION_FOLLOWING) : article;
   try {
-    if (!mine) return await forkAt(source, null, true);
+    if (!mine) {
+      // The end of the branch shown, which the file's own end need not be.
+      const last = hasBranches(source) && shownPath(source).at(-1);
+      return await forkAt(source, null, true, last && last.tip !== last.id && (source.view || !source.busy) ? last.tip : null);
+    }
+    if (mine.dataset.entry) return await forkAt(source, { entryId: mine.dataset.entry, text: messageText.get(mine) }, after);
     const index = users.indexOf(mine), text = mine.querySelector('.message-body').textContent;
     const { messages } = await rpc('get_fork_messages', undefined, source);
-    // Pi lists your messages on the current branch in order; match by position, then by text if they differ.
+    // The branches aren't read (yet, or on an older server): match by position, then by text if they differ.
     let target = messages[index];
     if (!target || !sameText(target.text, text)) target = messages.find(m => sameText(m.text, text)) ?? target;
     if (!target) return error('Pi has no message to fork from here.', source);
     await forkAt(source, target, after);
   } catch (err) { error(err.message ?? String(err), source); }
 }
-// target null clones the chat as it is; after keeps the box empty for a new message instead of the forked one.
-async function forkAt(source, target, after = false) {
+// target null clones the chat as it is, or up to an entry (end); after keeps the box empty for a new message instead of the forked one.
+async function forkAt(source, target, after = false, end = null) {
   if (source.sessionFile && !sessions.some(s => s.path === source.sessionFile)) await refreshHistory();
   const saved = source.sessionFile && sessions.some(s => s.path === source.sessionFile);
   if (!saved && source.busy) return error('This chat is still working and not saved yet. Fork it once it finishes.', source);
@@ -2400,6 +2425,7 @@ async function forkAt(source, target, after = false) {
       if (!await chat.whenReady) throw Error('Pi did not start for the fork.');
       await rpc('switch_session', { sessionPath: source.sessionFile }, chat);
     }
+    if (end && !target) await api(chat.device).goToBranch(chat.id, end);
     const result = target ? await rpc('fork', { entryId: target.entryId }, chat) : await rpc('clone', undefined, chat);
     if (result?.cancelled) return notice('An extension cancelled the fork.', chat);
     await reloadTranscript(chat);
@@ -2418,7 +2444,8 @@ const icons = {
   copied: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
   fork: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>',
 };
-// Each message has Copy (its whole text, as written: markdown for Pi's replies) and Fork, shown on hover.
+// Each message has Copy (its whole text, as written: markdown for Pi's replies) and Fork, shown on hover; yours also Edit
+// and its versions (see branches.js).
 const messageText = new WeakMap();
 function messageActions(article, text, forkTitle) {
   messageText.set(article, text);
@@ -2431,7 +2458,9 @@ function messageActions(article, text, forkTitle) {
     b.innerHTML = icon; // fixed markup from this file, never message text
     return b;
   };
-  actions.append(button('copy-button', 'Copy message', icons.copy), button('fork-button', forkTitle, icons.fork));
+  actions.append(button('copy-button', 'Copy message', icons.copy));
+  if (article.matches('.user')) actions.append(button('edit-button', 'Edit and try again', branchIcon('edit')));
+  actions.append(button('fork-button', forkTitle, icons.fork));
   article.append(actions);
 }
 // On a touch screen branching takes two taps, as a phone makes it easy to hit by accident: the first arms the button
@@ -2451,13 +2480,19 @@ function disarmFork(fork) {
 document.addEventListener('pointerdown', event => {
   for (const fork of transcripts.querySelectorAll('.fork-button.armed')) if (!fork.contains(event.target)) disarmFork(fork);
 }, true);
-keepsKeyboard(transcripts, '.message-actions button, .code-copy');
+keepsKeyboard(transcripts, '.message-actions button:not(.edit-button), .code-copy');
 transcripts.addEventListener('click', async event => {
   const fork = event.target.closest('.fork-button');
   if (fork && active) {
     if (touchScreen.matches && !fork.classList.contains('armed')) return armFork(fork);
     disarmFork(fork);
     return forkFromMessage(active, fork.closest('.message'));
+  }
+  const pressed = event.target.closest('.edit-button, .versions button'), mine = pressed?.closest('.message');
+  if (pressed && active?.tree) {
+    if (pressed.matches('.edit-button')) return void startEdit(active, mine.dataset.entry);
+    const all = versionsOf(active, branchNode(active, mine.dataset.entry)), at = all.findIndex(n => n.id === mine.dataset.entry);
+    return void goToMessage(active, all[at + (pressed === pressed.parentElement.firstChild ? -1 : 1)]?.id, mine);
   }
   const copy = event.target.closest('.copy-button');
   if (!copy) return;
@@ -2565,7 +2600,11 @@ async function runBuiltin(name, args, chat = active) {
       }
       return forkAt(chat, target);
     }
+    case 'tree':
+      if (!hasBranches(chat)) return say('This chat has no branches.');
+      return openBranches();
     case 'clone': {
+      stopEdit(chat); chat.view = null;
       const result = await call('clone');
       if (result?.cancelled) return say('Clone cancelled.');
       await reloadTranscript(chat);
@@ -2663,27 +2702,45 @@ $('composer').addEventListener('submit', async event => {
   if (sent.length && chat.model?.input && !chat.model.input.includes('image')) {
     return error((chat.model.name ?? chat.model.id) + " can't read images. Switch with /model or remove the images.");
   }
-  const queued = chat.busy;
+  const queued = chat.busy, branch = branchToSend(chat), { edit, view: viewed, sum, kept } = chat;
+  // Where it goes is settled: the strip goes, and the text stays in the box only while a summary is written first.
+  const keep = !!branch?.summarize && !queued;
+  if (branch) chat.sending = { keep };
   chat.busy = true;
   chat.title ||= (typed.trim() ? typed : message).replace(/\s+/g, ' ').trim().slice(0, 120);
   controls();
-  prompt.value = '';
-  attachments = []; renderAttachments();
-  replies = []; renderReplies();
+  const empty = () => {
+    chat.edit = chat.kept = null; // sent, so what the box held before comes back into it, not this
+    if (kept) return putBack(chat, kept);
+    if (chat !== active) return void Object.assign(chat, { draft: '', attachments: [], replies: [] });
+    prompt.value = '';
+    attachments = []; renderAttachments();
+    replies = []; renderReplies();
+  };
+  if (!keep) empty();
   saveDraftNow(); // sent: the kept copy goes (it comes back below if sending fails)
   try {
     if (queued) await canQueue(chat);
-    await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType, name }) => ({ type: 'image', data, mimeType, name })), taskZone());
+    await api(chat.device).prompt(chat.id, message, sent.map(({ data, mimeType, name }) => ({ type: 'image', data, mimeType, name })), taskZone(), branch);
+    if (keep) { empty(); saveDraftNow(); }
+    if (branch) {
+      chat.sending = null; chat.sum = false;
+      if (queued) { for (const el of chat.el.querySelectorAll('.edit-from')) el.classList.remove('edit-from'); await viewBranch(chat, null); }
+      controls();
+    }
   } catch (err) {
+    chat.sending = null;
+    if (branch) { Object.assign(chat, { edit, view: viewed, sum, kept }); if (kept && !keep && chat === active) prompt.value = ''; }
     if (chat === active) {
       if (!prompt.value) prompt.value = typed;
-      if (!attachments.length) { attachments = sent; renderAttachments(); }
-      if (!replies.length) { replies = replied; renderReplies(); }
+      if (!attachments.length || edit) { attachments = sent; renderAttachments(); }
+      if (!replies.length || edit) { replies = replied; renderReplies(); }
       saveDraftNow();
     }
     chat.busy = queued && chat.busy;
     controls();
-    error(cleanError(err), chat);
+    if (branch) loadBranches(chat);
+    if (cleanError(err) !== 'Stopped') error(cleanError(err), chat);
   }
 });
 const menu = $('command-menu');
@@ -2850,6 +2907,7 @@ function showView(name) {
   if (!$('device-menu').hidden) closeDeviceMenu();
   renderHistory();
   renderDevice();
+  renderBranches(active && heldElsewhere(active));
 }
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
@@ -4062,13 +4120,12 @@ addEventListener('keydown', event => {
   showView(null);
   if (!narrow.matches) $('prompt').focus();
 });
-// Escape drops what the message is replying to, once nothing else open (the command menu, a picker, the image
+// Escape drops what the message is replying to, or leaves the edit or branch you're at (branches.js), once nothing else open (the command menu, a picker, the image
 // viewer, a dialog) has taken it.
 addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || event.defaultPrevented || !replies.length || view || document.querySelector('dialog[open]')
+  if (event.key !== 'Escape' || event.defaultPrevented || view || document.querySelector('dialog[open]')
     || !$('picker').hidden) return;
-  event.preventDefault();
-  $('reply-drop').click();
+  if (replies.length) { event.preventDefault(); $('reply-drop').click(); } else if (leaveBranch()) event.preventDefault();
 });
 // Search in the open chat: Ctrl/Cmd+F or the button at the top right. Matches are marked with the browser's highlight
 // API (the chat itself isn't changed), the current one stronger; Enter and Shift+Enter (or the arrows) move between
@@ -4101,7 +4158,7 @@ function findRanges(query) {
   if (!query || !active) return ranges;
   const needle = query.toLowerCase();
   const skip = 'button, .message-actions, .message-label, .katex-mathml, svg, style, script, iframe, textarea';
-  for (const block of active.el.children) {
+  for (const block of active.other ? shownBlocks(active) : active.el.children) {
     const nodes = [], walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
       acceptNode: node => node.parentElement.closest(skip) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
@@ -4186,12 +4243,12 @@ window.textureBack = () => {
   const open = [...document.querySelectorAll('dialog[open]')].pop();
   if (open?.matches('.setup')) return textureWelcome.back(); // the welcome (welcome.js)
   if (open) { open.requestClose ? open.requestClose() : open.close(); return true; }
-  if (fileViewer.close()) return true;
+  if (fileViewer.close() || branchPane?.close()) return true;
   if (closeFind(false)) return true;
   if (!$('device-menu').hidden) { closeDeviceMenu(); return true; }
   if (document.body.classList.contains('side-open')) { setDrawer(false); return true; }
   if (view) { showView(null); return true; }
-  return false;
+  return leaveBranch(); // an edit, or another branch (branches.js)
 };
 function fitSidebar() {
   if (narrow.matches) $('expand').hidden = false; else { setDrawer(false); $('expand').hidden = !document.body.classList.contains('side-collapsed'); }
@@ -4944,8 +5001,9 @@ function onEvent(event) {
   if (event.type === 'texture_setup') return textureWelcome.progress(event);
   if (event.device && !event.chatId) return; // a server's own notices (its folder changing) are main's business
   // Events carry the chat they belong to; the smoke test's synthetic events go to the chat in front.
-  const chat = event.chatId ? chats.get(event.chatId) : active;
+  const chat = event.chat ?? (event.chatId ? chats.get(event.chatId) : active);
   if (!chat) return;
+  if (chat.hold && !event.chat && event.type !== 'response') return void chat.hold.push(event); // see branchMoved
   switch (event.type) {
     case 'texture_offline':
       chat.ready = chat.busy = chat.opening = false;
@@ -4974,7 +5032,7 @@ function onEvent(event) {
         controls();
         refreshStats(chat);
         if (noModel(event.data.model)) askForModel(chat);
-        if (!piCommands.length) rpc('get_commands', undefined, chat).then(data => { piCommands = data?.commands ?? []; }).catch(() => {});
+        if (!piCommands.length) rpc('get_commands', undefined, chat).then(data => { piCommands = (data?.commands ?? []).filter(c => c.name !== 'texture-branch'); }).catch(() => {});
       }
       if ((event.command === 'prompt' && (!event.success || event.data?.disposition === 'handled')) || event.command === 'abort') {
         chat.busy = !!event.busy; controls();
@@ -4986,6 +5044,8 @@ function onEvent(event) {
       if (chat === active) controls(); else if (!chat.opening && !keepsPi(chat)) closeChat(chat); // its last one ended
       refreshHistory();
       break;
+    case 'texture_branch': branchMoved(chat, event); break;
+    case 'texture_branches': loadBranches(chat); break;
     case 'texture_queue': chat.queue = event.queue; if (chat === active) controls(); break;
     case 'agent_settled':
       if (event.queued) { dropWaiting(chat); endWork(chat); refreshStats(chat); break; } // a queued message goes next
@@ -5005,6 +5065,7 @@ function onEvent(event) {
         const waiting = chat.waiting?.line; // stays after your message
         const body = item('You', 'user', chat);
         if (waiting) { chat.el.append(waiting); placeTodos(chat); }
+        if (event.at === undefined) loadBranchesSoon(chat);
         const said = textOf(event.message.content);
         richCode(body, said, { breaks: true }); // Markdown, keeping your line breaks
         linkify(body);

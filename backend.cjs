@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto');
 const { mkdir, open, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const registry = require('./registry.cjs');
 const { createQueues } = require('./queue.cjs');
+const { createBranches } = require('./branches.cjs');
 const { createScheduler, runInChat, reminderText } = require('./schedule.cjs');
 const { scheduleQuestion, runScheduleTool } = require('./schedule-tool.cjs');
 const { createFiles } = require('./files.cjs');
@@ -53,7 +54,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   if (!smoke) try { settings = JSON.parse(require('node:fs').readFileSync(settingsFile, 'utf8')) ?? {}; } catch {}
   // The longest a reply can be, in tokens (pi/limit.mjs reads it from the settings file). 0: as long as the model can.
   const replyLimit = () => Number.isInteger(settings.replyLimit) && settings.replyLimit >= 0 ? settings.replyLimit : 64000;
-  const limitExtension = join(__dirname, 'pi', 'limit.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
+  // Always on, unlike the others: they are how Texture itself works with Pi.
+  const needed = ['limit.mjs', 'branches.mjs'].map(file => ({ path: join(__dirname, 'pi', file).replace('app.asar' + sep, 'app.asar.unpacked' + sep) }));
   const extensionOn = ({ key }) => settings[key] !== false;
   const extensions = ownExtensions.filter(({ key }) => key !== 'browser' || browser); // what this device has
   async function saveSetting(key, value) {
@@ -91,12 +93,40 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     dir: smoke ? null : join(dataDir, 'queues'),
     send: (entry, record) => send(entry.chatId, record),
     changed: entry => { if (chats.get(entry.chatId) === entry) broadcast({ type: 'texture_queue', chatId: entry.chatId, queue: queues.view(entry) }); },
+    move: async (entry, branch) => {
+      clearTimeout(entry.idleTimer);
+      if (!entry.busy) Object.assign(entry, { busy: true, since: Date.now() });
+      try { await branches.move(entry, branch); } catch (error) { entry.busy = false; checkIdle(entry); throw error; }
+    },
+    // The clients still show the chat as working: these end that, and say what went wrong unless you stopped it.
+    stuck: (entry, error) => broadcast({ type: 'response', chatId: entry.chatId, busy: false, ...(error.message === 'Stopped' ? { command: 'abort', success: true } : { command: 'prompt', success: false, error: error.message }) }),
   });
+  // Asks a chat's Pi something for the backend itself: clients don't see the answer.
+  function ask(entry, record) {
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      (entry.asked ??= new Map()).set(id, { resolve, reject });
+      send(entry.chatId, { ...record, id }).catch(error => { entry.asked.delete(id); reject(error); });
+    });
+  }
+  function answeredHere(entry, record) {
+    const asked = record.type === 'response' && entry.asked?.get(record.id);
+    if (!asked) return false;
+    entry.asked.delete(record.id);
+    if (record.success) asked.resolve(record.data); else asked.reject(Error(record.error));
+    return true;
+  }
+  const branches = createBranches({ ask, broadcast });
+  function forget(entry) { // its Pi is gone
+    for (const { reject } of entry.asked?.values() ?? []) reject(Error('Pi is not connected'));
+    branches.ended(entry);
+  }
 
   function stopChat(chatId) {
     const entry = chats.get(chatId);
     chats.delete(chatId);
     if (!entry) return;
+    forget(entry);
     entry.onEnd?.({ closed: true });
     entry.reminder?.over({ status: 'interrupted', error: 'Its chat was closed before it finished.' });
     clearTimeout(entry.idleTimer);
@@ -135,7 +165,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     // versions then save them among your own chats.
     const smokeDir = smoke && process.env.PI_CODING_AGENT_SESSION_DIR;
     const args = ['--mode', 'rpc', ...(smoke ? [...(smokeDir ? ['--session-dir', sessionFolder(smokeDir, client.workspace)] : ['--no-session']), '--no-extensions'] : []),
-      ...[{ path: limitExtension }, ...extensions.filter(extensionOn)].flatMap(({ path }) => ['--extension', process.platform === 'win32' ? '"' + path + '"' : path]), ...extra];
+      ...[...needed, ...extensions.filter(extensionOn)].flatMap(({ path }) => ['--extension', process.platform === 'win32' ? '"' + path + '"' : path]), ...extra];
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
     const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, env: { ...process.env, TEXTURE_SETTINGS: settingsFile }, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
@@ -155,6 +185,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === scheduleQuestion) { answerSchedule(entry, record); continue; }
         if (browser && record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:browser') { answerBrowser(entry, record); continue; }
         if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:monitor') { answerMonitor(entry, record); continue; }
+        if (answeredHere(entry, record) || branches.took(entry, record)) continue;
+        if (record.type === 'response' && ['switch_session', 'new_session', 'fork', 'clone'].includes(record.command)) entry.tree = null;
         const queued = track(entry, record);
         if (record.type === 'agent_settled' && entry.watch) setImmediate(showMonitors, entry); // Stop can leave its events waiting
         followReminder(entry, record, queued);
@@ -168,6 +200,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (!live()) return;
       chats.delete(entry.chatId);
       clearTimeout(entry.idleTimer);
+      forget(entry);
       entry.onEnd?.({ message });
       entry.reminder?.over({ status: 'failed', error: message });
       broadcast({ type: 'texture_offline', chatId: entry.chatId, message });
@@ -393,10 +426,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return { path, name, title, parent, cwd, messages, ids, users, modified: lastSent ?? mtimeMs };
   }
   // A fork copies its original's entries with the same ids. The number of your messages they share says where it
-  // branched (before your next message in the original), and its first message of its own names it.
+  // branched (before your next message in the original), after is the last of them, and its first message of its own names it.
   function placeFork(fork, original) {
     const own = fork.users.filter(u => !original.ids.has(u.id));
-    return { shared: fork.users.length - own.length, branch: own[0]?.text };
+    return { shared: fork.users.length - own.length, after: fork.users.findLast(u => original.ids.has(u.id))?.id ?? null, branch: own[0]?.text };
   }
 
   // Project paths for @ completions: git's view of the project when it is a repository, otherwise a bounded walk.
@@ -770,6 +803,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (path.startsWith('~/')) path = join(homedir(), path.slice(2));
       return resolve(client.workspace, path);
     }
+    const isEntry = id => typeof id === 'string' && /^[\w-]{1,100}$/.test(id);
+    const running = chatId => { const entry = chats.get(chatId); if (!entry) throw Error('Pi is not connected'); return entry; };
     const knownSession = path => typeof path === 'string' && (client.listedSessions.has(path) || client.listedElsewhere.has(path) || client.usageOpened.has(path));
 
     const handlers = {
@@ -799,8 +834,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return { busy: entry.busy, queue: queues.view(entry), watch: monitorView(entry) };
       },
       // Sends a message, or queues it while Pi works.
-      // zone: the time zone you are in, for what Pi schedules.
-      prompt: async (chatId, message, images, zone) => {
+      // zone: the time zone you are in, for what Pi schedules. branch: where it goes, when that isn't where Pi is: { id: one
+      // of your messages, to go before it, or the end of a branch; node: the message of yours that is; summarize }.
+      prompt: async (chatId, message, images, zone, branch) => {
         checkLock(chats.get(chatId)?.cwd ?? client.workspace);
         images ??= [];
         if (typeof message !== 'string' || message.length > 200_000 || !Array.isArray(images) || images.length > 20) throw Error('Invalid prompt');
@@ -808,10 +844,30 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           if (image?.type !== 'image' || !Object.values(imageTypes).includes(image.mimeType) || typeof image.data !== 'string' || image.data.length > imageLimit * 4 / 3 + 4) throw Error('Invalid image');
         }
         if (!message.trim() && !images.length) throw Error('Invalid prompt');
+        if (branch != null && !(isEntry(branch.id) && isEntry(branch.node))) throw Error('Invalid branch');
         const entry = chats.get(chatId);
         if (!entry) throw Error('Pi is not connected');
         if (validZone(zone)) entry.zone = zone;
-        await queues.submit(entry, { id: randomUUID(), message, images: images.map(({ type, data, mimeType, name }) => ({ type, data, mimeType, name: typeof name === 'string' ? name.slice(0, 300) : undefined })) });
+        await queues.submit(entry, { id: randomUUID(), message, ...(branch ? { branch: { id: branch.id, node: branch.node, summarize: branch.summarize === true } } : {}), images: images.map(({ type, data, mimeType, name }) => ({ type, data, mimeType, name: typeof name === 'string' ? name.slice(0, 300) : undefined })) });
+      },
+      // The chat's branches (see branches.cjs): your messages and where Pi is, and the messages of one branch.
+      branches: chatId => branches.outline(running(chatId)),
+      branchMessages: (chatId, tip, from) => {
+        if (!isEntry(tip) || !(from == null || isEntry(from))) throw Error('Invalid branch');
+        return branches.messages(running(chatId), tip, from);
+      },
+      nameBranch: async (chatId, id, name) => {
+        const entry = running(chatId);
+        if (!isEntry(id) || typeof name !== 'string' || name.length > 200) throw Error('Invalid branch name');
+        checkLock(entry.cwd);
+        await branches.name(entry, id, name.trim());
+      },
+      // For a fork: its Pi has the chat open, and goes to the end of the branch to copy.
+      goToBranch: async (chatId, id) => {
+        const entry = running(chatId);
+        if (!isEntry(id)) throw Error('Invalid branch');
+        checkLock(entry.cwd);
+        await branches.move(entry, { id });
       },
       // A queued message: 'steer' sends it into the work in progress (or now, if Pi is free), 'take' takes it out and
       // returns it (see queue.cjs).
