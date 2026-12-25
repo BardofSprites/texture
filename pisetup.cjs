@@ -2,7 +2,7 @@
 // list), your own extensions, skills, prompts and themes, and the config files packages keep in Pi's folder.
 // Installed packages are not copied: the side receiving the setup installs them itself (pi update --extensions), for
 // its own system. Sessions, caches and Pi's own install stay where they are, and so do your sign-ins and API keys
-// (auth.json) unless you include them. What only makes sense on one machine stays on it: its session folder and the
+// (auth.json, mcp-auth.json, and the keys in mcp.json) unless you include them. What only makes sense on one machine stays on it: its session folder and the
 // packages it loads from a folder of its own.
 const { execFile } = require('node:child_process');
 const { homedir } = require('node:os');
@@ -13,7 +13,9 @@ const sync = require('./sync.cjs');
 
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 // Never copied: what Pi rebuilds or keeps per machine.
-const skipTop = new Set(['sessions', 'install', 'bin', 'npm', 'git', 'tmp', 'models-store.json', 'auth.json']);
+const skipTop = new Set(['sessions', 'install', 'bin', 'npm', 'git', 'tmp', 'models-store.json', 'auth.json', 'mcp-auth.json']);
+// Among those, the ones that go when you include sign-ins: model providers' and connectors' (MCP servers).
+const authFiles = new Set(['auth.json', 'mcp-auth.json']);
 const skipAnywhere = name => name === 'node_modules' || name === '.git' || /cache/i.test(name) || /\.(?:lock|log)$/.test(name);
 const fileLimit = 5 * 1024 * 1024, totalLimit = 25 * 1024 * 1024, countLimit = 5000;
 // Package sources that name a folder on this computer: the server has no such folder.
@@ -30,12 +32,44 @@ async function walk(root, dir, out) {
   return out;
 }
 
+const editJson = (file, edit) => ({ ...file, data: gzipSync(JSON.stringify(edit(JSON.parse(gunzipSync(Buffer.from(file.data, 'base64')).toString('utf8'))), null, 2) + '\n').toString('base64') });
+const serversOf = config => config?.mcpServers && typeof config.mcpServers === 'object' ? Object.entries(config.mcpServers).filter(([, server]) => server && typeof server === 'object') : [];
+// Connectors keep keys in their headers, environment and OAuth secret. Values that only name where the key is
+// (${VARIABLE}, or a !command) are no secret and stay.
+const isReference = value => typeof value === 'string' && (/^!/.test(value) || /^(?:Bearer )?\$\{\w+\}$/.test(value));
+function withoutKeys(config) {
+  for (const [, server] of serversOf(config)) {
+    for (const field of ['headers', 'env']) {
+      if (!server[field] || typeof server[field] !== 'object') continue;
+      server[field] = Object.fromEntries(Object.entries(server[field]).filter(([, value]) => isReference(value)));
+      if (!Object.keys(server[field]).length) delete server[field];
+    }
+    if (server.oauth?.clientSecret && !isReference(server.oauth.clientSecret)) delete server.oauth.clientSecret;
+  }
+  return config;
+}
+// On the side receiving it: a connector that came without its keys keeps the ones this machine has for it.
+async function keepKeys(root, file) {
+  const text = await readFile(join(root, 'mcp.json'), 'utf8').catch(() => 'null');
+  let mine;
+  try { mine = Object.fromEntries(serversOf(JSON.parse(text))); } catch { return file; }
+  return editJson(file, config => {
+    for (const [name, server] of serversOf(config)) {
+      const own = mine[name];
+      if (!own || own.url !== server.url || own.command !== server.command) continue;
+      for (const field of ['headers', 'env']) if (own[field]) server[field] = { ...own[field], ...server[field] };
+      if (own.oauth?.clientSecret && server.oauth && !server.oauth.clientSecret) server.oauth.clientSecret = own.oauth.clientSecret;
+    }
+    return config;
+  });
+}
+
 // Reads this machine's setup, to send to the other side. Resolves { files: [{ path, exec, data }], left: [package sources left out] }.
 async function gather({ includeAuth = false } = {}) {
   const root = agentDir();
   const paths = [];
   for (const entry of await readdir(root, { withFileTypes: true }).catch(() => [])) {
-    if (skipTop.has(entry.name) && !(includeAuth && entry.name === 'auth.json')) continue;
+    if (skipTop.has(entry.name) && !(includeAuth && authFiles.has(entry.name))) continue;
     if (skipAnywhere(entry.name)) continue;
     if (entry.isDirectory()) await walk(root, entry.name, paths);
     else if (entry.isFile()) paths.push(entry.name);
@@ -47,7 +81,11 @@ async function gather({ includeAuth = false } = {}) {
     total += size;
   }
   if (total > totalLimit) throw Error('Pi’s setup is over 25 MB without its packages; that is more than Texture copies at once.');
-  const files = await sync.readBatch(root, paths.filter(p => p !== 'settings.json'));
+  const files = (await sync.readBatch(root, paths.filter(p => p !== 'settings.json')))
+    .flatMap(file => {
+      if (file.path !== 'mcp.json' || includeAuth) return [file];
+      try { return [editJson(file, withoutKeys)]; } catch { return []; } // not readable, so its keys can't be left out: it stays
+    });
   // Settings: local-folder packages and this machine's session folder do not apply on the other side.
   const left = [];
   const settingsText = await readFile(join(root, 'settings.json'), 'utf8').catch(() => null);
@@ -89,14 +127,14 @@ async function apply({ files }, backup) {
   if (!Array.isArray(files) || !files.length) throw Error('Nothing to copy');
   const root = agentDir();
   await mkdir(root, { recursive: true });
-  files = await Promise.all(files.map(file => file?.path === 'settings.json' ? keepLocal(root, file) : file));
+  files = await Promise.all(files.map(file => file?.path === 'settings.json' ? keepLocal(root, file) : file?.path === 'mcp.json' ? keepKeys(root, file) : file));
   const incoming = new Set(files.map(f => f.path));
-  if (![...incoming].every(sync.safeRel) || [...incoming].some(p => skipTop.has(p.split('/')[0]) && p !== 'auth.json')) throw Error('Invalid setup');
+  if (![...incoming].every(sync.safeRel) || [...incoming].some(p => skipTop.has(p.split('/')[0]) && !authFiles.has(p))) throw Error('Invalid setup');
   const folders = new Set(files.map(f => f.path.split('/')).filter(parts => parts.length > 1).map(parts => parts[0]));
   const stale = [];
   for (const folder of folders) for (const rel of await walk(root, folder, [])) if (!incoming.has(rel)) stale.push(rel);
   await sync.applyBatch(root, backup, { files, remove: stale });
-  if (incoming.has('auth.json')) await chmod(join(root, 'auth.json'), 0o600).catch(() => {});
+  for (const name of [...authFiles, 'mcp.json']) if (incoming.has(name)) await chmod(join(root, name), 0o600).catch(() => {});
   const output = await new Promise(resolve => execFile(process.env.TEXTURE_PI || 'pi', ['update', '--extensions'],
     { cwd: homedir(), timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, shell: process.platform === 'win32' },
     (error, stdout, stderr) => resolve({ ok: !error, text: (stdout + stderr).replace(/\x1b\[[0-9;]*m/g, '').trim().slice(-1500) })));

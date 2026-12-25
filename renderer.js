@@ -112,9 +112,10 @@ const builtins = [
   { name: 'export', description: 'Export the session as HTML', hint: '[path]' },
   { name: 'login', description: 'Sign in to a model provider', hint: '[provider]' },
   { name: 'logout', description: 'Sign out of a model provider' },
+  { name: 'mcp', description: 'Connectors: the MCP servers Pi can use' },
 ].map(c => ({ ...c, source: 'texture' }));
 // These need Pi's terminal interface, so Texture lists them and explains where to run them.
-const terminalOnly = ['settings', 'scoped-models', 'resume', 'tree', 'reload', 'import', 'share', 'bug', 'trust', 'mcp', 'llama', 'hotkeys', 'changelog', 'quit']
+const terminalOnly = ['settings', 'scoped-models', 'resume', 'tree', 'reload', 'import', 'share', 'bug', 'trust', 'llama', 'hotkeys', 'changelog', 'quit']
   .map(name => ({ name, description: 'Run this in the pi terminal app', source: 'terminal' }));
 let piCommands = [], menuItems = [], menuIndex = 0;
 const argCache = new Map();
@@ -2479,6 +2480,7 @@ async function runBuiltin(name, args, chat = active) {
     case 'new': return $('new').click();
     case 'login': return openLogin('login', args);
     case 'logout': return openLogin('logout', args);
+    case 'mcp': return showConnectors(chat?.device);
     case 'model': {
       let provider, modelId;
       if (args) [provider, modelId] = [args.slice(0, args.indexOf('/')), args.slice(args.indexOf('/') + 1)];
@@ -2615,7 +2617,7 @@ $('composer').addEventListener('submit', async event => {
       prompt.value = ''; saveDraftNow();
       return runtimeTest(args.trim());
     }
-    if (builtins.some(c => c.name === name)) {
+    if (builtins.some(c => c.name === name) && !(name === 'mcp' && args)) { // /mcp reconnect x and such are Pi's own
       prompt.value = ''; saveDraftNow();
       const chat = active;
       try { await runBuiltin(name, args.trim(), chat); } catch (err) { error(err.message ?? String(err), chat); }
@@ -3006,7 +3008,7 @@ function switchPkgDevice(id) {
   if (packageBusy) return packageStatus('Wait for the package change to finish first.', true);
   if (pkgChanges.size && !confirm('Discard ' + plural(pkgChanges.size, 'unsaved change') + ' to ' + (pkgDevice === 'local' ? 'this computer' : deviceOf(pkgDevice).name) + '’s packages?')) return;
   pkgDevice = id;
-  pkgChanges.clear(); pkgUpdates = {}; updatesFor = ''; installed = null;
+  pkgChanges.clear(); pkgUpdates = {}; updatesFor = ''; installed = null; resetConnectors();
   if (pagePackage) closePackagePage({ focus: false });
   $('installed-list').replaceChildren(); $('pkg-chips').hidden = true; $('pkg-savebar').hidden = true; $('update-all').hidden = true;
   renderDevice();
@@ -3021,9 +3023,9 @@ async function loadInstalled() {
     installed = list;
     // A staged change for something gone, or that now matches what Pi has, is dropped.
     const now = new Map(Object.values(installed.resources).flat().map(r => [r.path, r.enabled]));
-    for (const [path, change] of pkgChanges) if (!now.has(path) || now.get(path) === change.enabled) pkgChanges.delete(path);
+    for (const [path, change] of pkgChanges) if (change.type !== 'connectors' && (!now.has(path) || now.get(path) === change.enabled)) pkgChanges.delete(path);
     renderInstalled(); renderCatalog();
-    checkUpdates();
+    checkUpdates(); loadConnectors();
   }
   catch (err) { if (device === pkgDevice) packageStatus(err.message ?? String(err), true); }
 }
@@ -3123,8 +3125,8 @@ function iconButton(icon, label, onclick) {
 }
 function renderChips(all) {
   const counts = { all: all.length, off: all.filter(r => !isOn(r.resource)).length };
-  for (const type of Object.keys(kinds)) counts[type] = all.filter(r => r.type === type).length;
-  const labels = { all: 'All', ...kinds, off: 'Turned off' };
+  for (const type of ['connectors', ...Object.keys(kinds)]) counts[type] = all.filter(r => r.type === type).length;
+  const labels = { all: 'All', connectors: 'Connectors', ...kinds, off: 'Turned off' };
   const focused = document.activeElement?.closest('#pkg-chips')?.dataset.kind ?? document.activeElement?.dataset.kind;
   $('pkg-chips').replaceChildren(...Object.keys(labels).filter(kind => kind === 'all' || kind === pkgKind || counts[kind]).map(kind => {
     const chip = document.createElement('button'); chip.type = 'button'; chip.dataset.kind = kind;
@@ -3141,7 +3143,8 @@ function renderInstalled() {
   const focusKey = document.activeElement?.closest('#installed-list') && document.activeElement.dataset.focusKey;
   const filter = $('installed-filter').value.trim().toLowerCase();
   const groups = packageGroups();
-  renderChips(groups.flatMap(g => g.resources));
+  renderChips([...connectorGroups(), ...groups].flatMap(g => g.resources));
+  const connected = connectorSection(filter); // the connectors' own group, above the packages (connectors.js)
   const narrowed = !!filter || pkgKind !== 'all';
   const cards = groups.map(group => {
     const failure = installed.failures.find(f => f.source === group.pkg?.source);
@@ -3211,13 +3214,15 @@ function renderInstalled() {
     return card;
   }).filter(Boolean);
   // The built-in card alone still counts as nothing installed: the note goes above it.
-  if (!cards.length || (!narrowed && cards.every(card => card.classList.contains('built-in')))) {
+  if (connected && !cards.length && (filter || pkgKind !== 'all')) { /* what matches is a connector */ }
+  else if (!cards.length || (!narrowed && cards.every(card => card.classList.contains('built-in')))) {
     const p = document.createElement('p'); p.className = 'pkg-empty';
     p.textContent = filter ? 'Nothing installed matches “' + filter + '”. Press Enter to look in the catalog.'
       : pkgKind !== 'all' ? 'Nothing here.' : 'Nothing installed yet. Find packages with Browse catalog.';
     cards.unshift(p);
   }
-  $('installed-list').replaceChildren(...cards);
+  if (connected && cards.length) cards.unshift(loginEl('h2', { className: 'pkg-section-title', textContent: 'Packages' }));
+  $('installed-list').replaceChildren(...(connected ? [connected] : []), ...cards);
   const updates = Object.keys(pkgUpdates).filter(source => installed.packages.some(p => p.source === source)).length;
   $('update-all').hidden = !installed.packages.length;
   $('update-all').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkgIcons.update + '</svg><span class="update-label">Update all</span>'
@@ -3235,7 +3240,9 @@ $('pkg-save').onclick = () => {
   const changes = [...pkgChanges.values()];
   if (!changes.length) return;
   packageTask('Saving ' + plural(changes.length, 'change') + '…', async () => {
-    await pkgCall('togglePackageResources', changes);
+    const switched = changes.filter(c => c.type === 'connectors'), resources = changes.filter(c => c.type !== 'connectors');
+    if (resources.length) await pkgCall('togglePackageResources', resources);
+    if (switched.length) await pkgCall('toggleConnectors', switched.map(({ path, enabled }) => ({ name: path.slice('mcp:'.length), enabled })));
     pkgChanges.clear();
     await loadInstalled();
     packageStatus('Saved ' + plural(changes.length, 'change') + '. Chats you start next use them.');
@@ -3254,19 +3261,38 @@ function removePackage(pkg) {
   });
 }
 // Browse catalog: a floating window over the list, with popular packages until you search. Esc or × closes it.
-function openCatalog(query) {
+let catalogKind = 'packages'; // or 'connectors', drawn by connectors.js
+function openCatalog(query, kind = catalogKind) {
+  setCatalogKind(kind);
   const dialog = $('catalog-dialog');
   // A dialog focuses its first field (the search) on opening; on a touch screen that brings up the keyboard, so
   // there it starts on the close button instead.
   $('catalog-close').autofocus = touchScreen.matches;
   if (!dialog.open) { dialog.showModal(); loadOtherPackages(); }
   showCatalogGrid();
-  if (query !== undefined && query !== catalogQuery) { $('catalog-query').value = query; searchCatalog(query); }
+  if (kind === 'connectors') { if (query !== undefined) $('catalog-query').value = query; searchConnectors($('catalog-query').value.trim()); }
+  else if (query !== undefined && query !== catalogQuery) { $('catalog-query').value = query; searchCatalog(query); }
   else if (catalogQuery === undefined) searchCatalog('');
   else renderCatalog();
   if (!touchScreen.matches) $('catalog-query').focus();
 }
-$('browse-catalog').onclick = () => openCatalog();
+function setCatalogKind(kind) {
+  catalogKind = kind;
+  for (const b of $('catalog-kinds').children) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
+  const connecting = kind === 'connectors';
+  $('catalog-query').placeholder = connecting ? 'Search connectors' : 'Search Pi packages on npm';
+  $('catalog-query').setAttribute('aria-label', connecting ? 'Search connectors' : 'Search the Pi package catalog');
+  $('catalog-installed-only').closest('label').hidden = connecting;
+}
+// The switch keeps what you typed, and looks for it on the other side.
+$('catalog-kinds').onclick = event => {
+  const kind = event.target.closest('button')?.dataset.kind;
+  if (!kind || kind === catalogKind) return;
+  setCatalogKind(kind); packageStatus(''); $('catalog-list').scrollTop = 0; $('catalog-list').replaceChildren();
+  runCatalogSearch();
+};
+const runCatalogSearch = () => { const query = $('catalog-query').value.trim(); return catalogKind === 'connectors' ? searchConnectors(query) : query === catalogQuery ? renderCatalog() : searchCatalog(query); };
+$('browse-catalog').onclick = () => openCatalog(undefined, pkgKind === 'connectors' ? 'connectors' : 'packages');
 $('catalog-close').onclick = () => $('catalog-dialog').close();
 // A click on the dimmed backdrop (the dialog itself, outside its content) closes it too.
 $('catalog-dialog').addEventListener('click', event => { if (event.target === $('catalog-dialog')) $('catalog-dialog').close(); });
@@ -3309,7 +3335,7 @@ async function loadCatalogPage() {
 }
 // Watches the end of the list: once it is within a screen of view, the next page loads.
 const catalogObserver = new IntersectionObserver(entries => {
-  if (entries.some(entry => entry.isIntersecting) && catalogMore && !catalogLoading && !catalogFailed) loadCatalogPage();
+  if (entries.some(entry => entry.isIntersecting) && catalogKind === 'packages' && catalogMore && !catalogLoading && !catalogFailed) loadCatalogPage();
 }, { root: $('catalog-list'), rootMargin: '0px 0px 800px 0px' });
 const isInstalled = name => installed?.packages.some(pkg => pkg.source === 'npm:' + name || pkg.source.startsWith('npm:' + name + '@'));
 // The npm packages each of your other devices has, so one installed here still offers Install on the devices without
@@ -3323,6 +3349,7 @@ const missingOn = name => pkgServers().length ? pkgTargets().filter(d => d.statu
 let otherPkgsAsked = 0;
 async function loadOtherPackages() {
   if (!pkgServers().length) return;
+  loadOtherConnectors();
   const asked = ++otherPkgsAsked;
   await Promise.allSettled(pkgTargets().filter(d => d.status === 'online' && d.id !== pkgDevice).map(async d => {
     const list = await pkgCallOn(d.id, 'packages');
@@ -3376,32 +3403,33 @@ function installElsewhereButton(name, className, after = () => {}) {
   b.onclick = () => $('install-menu')?.anchor === b ? closeInstallMenu() : openInstallMenu(b, name, after);
   return b;
 }
-function openInstallMenu(anchor, name, after) {
+// how: the same for a connector (connectors.js), which knows by itself where it is and how to add it.
+function openInstallMenu(anchor, name, after, how = { on: id => installedOn(id, name), add: targets => installFromCatalog(name, targets), verb: 'Install', done: 'Installed' }) {
   closeInstallMenu();
   const menu = document.createElement('div'); menu.id = 'install-menu'; menu.className = 'device-menu install-menu';
-  menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', 'Install ' + name + ' on'); menu.anchor = anchor;
+  menu.setAttribute('role', 'menu'); menu.setAttribute('aria-label', how.verb + ' ' + name + ' on'); menu.anchor = anchor;
   const option = (icon, text, targets, { status, disabled, title, current, has }) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'device-option' + (current ? ' current' : ''); b.setAttribute('role', 'menuitem');
     b.innerHTML = icon;
     const label = document.createElement('span'); label.className = 'device-option-name'; label.textContent = text; b.append(label);
-    if (has) { const tag = document.createElement('span'); tag.className = 'device-option-note'; tag.textContent = 'Installed'; b.append(tag); }
+    if (has) { const tag = document.createElement('span'); tag.className = 'device-option-note'; tag.textContent = how.done; b.append(tag); }
     else if (status) { const dot = document.createElement('span'); dot.className = 'device-dot'; dot.dataset.status = status; b.append(dot); }
     b.disabled = !!disabled; b.title = title;
-    b.onclick = () => { closeInstallMenu(); installFromCatalog(name, targets).then(after); };
+    b.onclick = () => { closeInstallMenu(); how.add(targets).then(after); };
     return b;
   };
-  const devices = pkgTargets(), missing = missingOn(name);
-  const some = devices.some(d => installedOn(d.id, name)); // then All devices is all the rest
+  const devices = pkgTargets(), missing = devices.filter(d => d.status === 'online' && !how.on(d.id)).map(d => d.id);
+  const some = devices.some(d => how.on(d.id)); // then All devices is all the rest
   // The device the tab shows (where plain Install installs) is shaded, as the device menu shades the current one.
   menu.append(...devices.map(d => {
-    const has = installedOn(d.id, name);
+    const has = how.on(d.id);
     return option(deviceIcons[d.kind], d.name, [d.id], {
       status: d.status, disabled: has || d.status !== 'online', current: d.id === pkgDevice, has,
-      title: has ? name + ' is installed on ' + deviceLabel(d.id) : d.status !== 'online' ? d.problem || d.name + ' is ' + statusText[d.status].toLowerCase()
-        : 'Install on ' + deviceLabel(d.id) + (d.id === pkgDevice ? ' (the packages shown, as Install does)' : '') });
+      title: has ? name + ' is ' + how.done.toLowerCase() + ' on ' + deviceLabel(d.id) : d.status !== 'online' ? d.problem || d.name + ' is ' + statusText[d.status].toLowerCase()
+        : how.verb + ' on ' + deviceLabel(d.id) + (d.id === pkgDevice ? ' (the packages shown, as ' + how.verb + ' does)' : '') });
   }),
     Object.assign(document.createElement('hr'), { className: 'device-sep' }),
-    option(deviceIcons.all, some ? 'All the rest' : 'All devices', missing, { disabled: missing.length < 2, title: 'Install on ' + listNames(missing.map(deviceLabel)) }));
+    option(deviceIcons.all, some ? 'All the rest' : 'All devices', missing, { disabled: missing.length < 2, title: how.verb + ' on ' + listNames(missing.map(deviceLabel)) }));
   (anchor.closest('dialog') ?? document.body).append(menu); // in the catalog window's top layer, when it is in one
   // Under the ▾, right-aligned with it, or above it when there is no room below.
   const at = anchor.getBoundingClientRect(), height = menu.offsetHeight, below = at.bottom + 6 + height <= innerHeight - 8;
@@ -3447,6 +3475,7 @@ function catalogLine(icon, text) {
   return p;
 }
 function renderCatalog() {
+  if (catalogKind === 'connectors') return renderConnectorCatalog();
   const onlyInstalled = $('catalog-installed-only').checked;
   const shown = catalog.filter(pkg => !onlyInstalled || isInstalled(pkg.name));
   const list = $('catalog-list'), scroll = list.scrollTop;
@@ -3501,10 +3530,10 @@ function renderCatalog() {
 }
 // Searching as you type, a moment after you stop; Enter searches straight away.
 let catalogTimer;
-$('catalog-query').oninput = () => { clearTimeout(catalogTimer); catalogTimer = setTimeout(() => searchCatalog($('catalog-query').value.trim()), 350); };
-$('catalog-search').onsubmit = event => { event.preventDefault(); clearTimeout(catalogTimer); searchCatalog($('catalog-query').value.trim()); };
+$('catalog-query').oninput = () => { clearTimeout(catalogTimer); catalogTimer = setTimeout(runCatalogSearch, 350); };
+$('catalog-search').onsubmit = event => { event.preventDefault(); clearTimeout(catalogTimer); runCatalogSearch(); };
 // Enter in the list's search looks the same words up in the catalog window.
-$('installed-search').onsubmit = event => { event.preventDefault(); openCatalog($('installed-filter').value.trim()); };
+$('installed-search').onsubmit = event => { event.preventDefault(); openCatalog($('installed-filter').value.trim(), pkgKind === 'connectors' ? 'connectors' : 'packages'); };
 $('source-install').onsubmit = event => {
   event.preventDefault();
   const source = $('source').value.trim();
@@ -3522,7 +3551,8 @@ function showCatalogGrid() {
   if (pagePackage?.inCatalog) closePackagePage({ focus: false });
   $('catalog-browse').hidden = false;
 }
-async function openPackagePage(target) {
+// Shows the page's frame for a package, or a connector (connectors.js).
+function showPage(target) {
   pagePackage = target;
   const page = $('package-page');
   if (target.inCatalog) { $('catalog-dialog').append(page); $('catalog-browse').hidden = true; }
@@ -3530,10 +3560,13 @@ async function openPackagePage(target) {
   page.hidden = false;
   page.scrollTop = 0; $('packages').scrollTop = 0;
   $('package-back').lastChild.textContent = target.inCatalog ? 'Catalog' : 'Packages';
+  packageStatus('');
+}
+async function openPackagePage(target) {
+  showPage(target);
   $('package-name').textContent = target.source ? packageLabel(target.source) : target.name;
   $('package-meta').textContent = '';
   $('package-description').textContent = target.catalog?.description ?? installed?.packages.find(p => p.source === target.source)?.description ?? '';
-  packageStatus('');
   renderPageActions(target, {});
   if (!target.inCatalog) loadOtherPackages(); // the catalog asked when it opened
   const readme = $('package-readme');
@@ -3559,6 +3592,7 @@ async function openPackagePage(target) {
   }
 }
 function renderPageActions(target, info) {
+  if (target.connector) return renderConnectorActions(target.connector);
   const pkg = installed?.packages.find(p => p.source === target.source)
     ?? (target.name && installed?.packages.find(p => p.source === 'npm:' + target.name || p.source.startsWith('npm:' + target.name + '@')));
   const name = target.name ?? (target.source && npmName(target.source));
@@ -3585,7 +3619,8 @@ function closePackagePage({ focus = true } = {}) {
     $('packages-home').after($('package-page'));
     $('catalog-browse').hidden = false;
     renderCatalog(); // an install on the page shows on its card
-    if (focus) ([...document.querySelectorAll('#catalog-list .catalog-name')].find(b => b.textContent === from.name) ?? $('catalog-query')).focus();
+    if (focus && from.connector) focusConnector(from.connector);
+    else if (focus) ([...document.querySelectorAll('#catalog-list .catalog-name')].find(b => b.textContent === from.name) ?? $('catalog-query')).focus();
     return;
   }
   $('packages-home').hidden = false;
@@ -4525,7 +4560,7 @@ function pickProvider(p, type) {
 function showLoginFlow(p, type) {
   login.provider = p;
   $('login-title').replaceChildren(providerIcon(p), loginEl('span', { textContent: p.name }));
-  $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = false;
+  $('login-pick').hidden = true; $('login-flow').hidden = false; $('login-back').hidden = !!p.connector; // a connector was not picked from the list
   loginDialog.classList.add('in-flow');
   if (login.setup) textureWelcome.signInTo(p.name, providerIcon(p));
   const tabs = type && p.oauth && p.apiKey ? loginEl('div', { className: 'login-tabs', role: 'tablist' }, ...[['oauth', 'Sign in', p.oauth], ['api_key', 'API key', p.apiKey]].map(([t, label, detail]) => {
@@ -4544,7 +4579,7 @@ async function startLogin(p, type) {
   loginProgress('Starting…');
   const attempt = crypto.randomUUID();
   Object.assign(login, { running: true, cancelled: false, type, attempt, headless: false, url: null });
-  try { await loginCall('login', p.id, type, attempt); }
+  try { await (p.connector ? loginCall('connectorLogin', p.connector, attempt) : loginCall('login', p.id, type, attempt)); }
   catch (err) { if (login.attempt === attempt) { login.running = false; loginFailed(cleanError(err)); } }
   if (!touchScreen.matches) $('login-flow').querySelector('[aria-selected="true"]')?.focus();
 }
@@ -4613,6 +4648,7 @@ function loginEvent(record) {
   else if (record.closed) body.querySelector('[data-prompt="' + CSS.escape(record.closed) + '"]')?.remove();
   else if (record.done) {
     login.running = false;
+    if (login.provider.connector) { const { connector } = login.provider; loginDialog.close(); return connectorSignedIn(connector); }
     argCache.clear(); // model lists change
     const name = login.provider.name;
     const setup = login.setup;
@@ -4671,7 +4707,7 @@ function loginPrompt(prompt) {
     // on a server, where it is the way. Either way the box stays open.
     input.id = 'login-paste-input';
     input.removeAttribute('aria-label');
-    el = loginEl('div', { className: 'login-paste' }, loginEl('label', { htmlFor: input.id, textContent: 'Paste the code' }), form);
+    el = loginEl('div', { className: 'login-paste' }, loginEl('label', { htmlFor: input.id, textContent: login.provider.connector ? prompt.message : 'Paste the code' }), form);
     body.append(el);
     if ((loginRemote() || login.headless) && !touchScreen.matches) input.focus();
   } else {

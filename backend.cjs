@@ -6,6 +6,7 @@ const { basename, extname, isAbsolute, join, relative, resolve, sep } = require(
 const { homedir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { mkdir, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
+const registry = require('./registry.cjs');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -259,15 +260,21 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   }
   // Signing in to model providers (Pi's /login and /logout, which need its terminal app) with login.mjs, which runs
   // Pi's own login flows. One sign-in at a time per client; its steps go to that client as texture_login events.
-  const loginScript = () => join(__dirname, 'login.mjs').replace('app.asar' + sep, 'app.asar.unpacked' + sep);
+  const script = name => join(__dirname, name).replace('app.asar' + sep, 'app.asar.unpacked' + sep);
   // Each sign-in is named by the client (attempt), so steps of one it gave up on are not taken for the next one's.
   const validAttempt = attempt => typeof attempt === 'string' && /^[\w-]{1,40}$/.test(attempt);
   const providerId = id => typeof id === 'string' && /^[\w.-]{1,100}$/.test(id);
-  async function loginHelper(...args) {
+  const loginHelper = (...args) => runHelper('login.mjs', args);
+  // input: sent to the helper on stdin, as JSON.
+  async function runHelper(name, args, input) {
     const piDir = await piPackageDir();
-    const stdout = await new Promise((resolve, reject) => execFile(process.execPath, [loginScript(), piDir, ...args],
-      { env: { ...piEnv(), ELECTRON_RUN_AS_NODE: '1' }, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
-      (error, out, err) => out ? resolve(out) : reject(Error((err || error?.message || 'Pi login failed').slice(-800)))));
+    const stdout = await new Promise((resolve, reject) => {
+      const proc = execFile(process.execPath, [script(name), piDir, ...args],
+        { env: { ...piEnv(), ELECTRON_RUN_AS_NODE: '1' }, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true },
+        (error, out, err) => out ? resolve(out) : reject(Error((err || error?.message || 'Pi did not answer').slice(-800))));
+      proc.stdin.on('error', () => {});
+      proc.stdin.end(input === undefined ? '' : JSON.stringify(input));
+    });
     const result = JSON.parse(stdout.trim().split('\n').at(-1));
     if (result.error) throw Error(result.error);
     return result;
@@ -278,7 +285,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   function smokeLogin(client, id, type, attempt) {
     if (id !== 'smoke-ai' || !validAttempt(attempt)) throw Error('Invalid login');
     const emit = record => client.emit({ type: 'texture_login', providerId: id, attempt, ...record });
-    client.smokeLogin = { type, emit };
+    client.smokeLogin = { emit, finish() { smokeSignedIn.set(id, type); emit({ done: { providerId: id, type } }); } };
     if (type === 'oauth') emit({ event: { type: 'auth_url', url: 'https://example.com/smoke-login', instructions: 'Sign in to Smoke AI.' } });
     emit({ prompt: type === 'oauth' ? { id: '1', type: 'manual_code', message: 'Paste the code' } : { id: '1', type: 'secret', message: 'Enter Smoke AI API key' } });
     return { started: true };
@@ -288,14 +295,16 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     if (!login) return;
     client.smokeLogin = null;
     if (id === null || value === null || !value) return login.emit({ error: 'Login cancelled' });
-    smokeSignedIn.set('smoke-ai', login.type);
-    login.emit({ done: { providerId: 'smoke-ai', type: login.type } });
+    login.finish();
   }
-  async function startLogin(client, id, type, attempt) {
+  function startLogin(client, id, type, attempt) {
     if (!providerId(id) || !['oauth', 'api_key'].includes(type) || !validAttempt(attempt)) throw Error('Invalid login');
+    return runLogin(client, id, attempt, 'login.mjs', ['login', id, type]);
+  }
+  async function runLogin(client, id, attempt, name, args) {
     client.login?.kill();
     const piDir = await piPackageDir();
-    const proc = spawn(process.execPath, [loginScript(), piDir, 'login', id, type],
+    const proc = spawn(process.execPath, [script(name), piDir, ...args],
       { env: { ...piEnv(), ELECTRON_RUN_AS_NODE: '1' }, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     client.login = proc;
     const emit = record => { if (client.login === proc) client.emit({ type: 'texture_login', providerId: id, attempt, ...record }); };
@@ -317,6 +326,66 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (client.login === proc) client.login = null;
     });
     proc.on('error', error => { finished = true; emit({ error: error.message }); });
+    return { started: true };
+  }
+
+  // Connectors: the MCP servers in Pi's own mcp.json, with mcp.mjs. Signing in to one goes through the same steps, and
+  // the same one-at-a-time login, as a model provider; its events are named mcp:<name>.
+  const connectorName = name => typeof name === 'string' && /^[\w-]{1,60}$/.test(name);
+  const mcp = (args, input) => runHelper('mcp.mjs', args, input);
+  // From the add window: an address with the headers it needs (a key), or a program with its arguments and environment.
+  function connectorConfig({ name, url, headers = {}, command, args = [], env = {} } = {}) {
+    if (!connectorName(name)) throw Error('Use letters, digits, - and _ in the name');
+    const text = value => typeof value === 'string' && value.length <= 20_000 && !value.includes('\0');
+    if (url !== undefined) {
+      if (!text(url) || !/^https?:\/\//i.test(url) || !URL.canParse(url)) throw Error('That is not a web address');
+      if (!headers || typeof headers !== 'object' || !Object.entries(headers).every(([header, value]) => /^[\w!#$%&'*+.^`|~-]{1,100}$/.test(header) && text(value) && !/[\r\n]/.test(value))) throw Error('Invalid key');
+      return { name, config: { url, ...(Object.keys(headers).length ? { headers } : {}) } };
+    }
+    if (!text(command) || !command || !Array.isArray(args) || !args.every(text) || !env || typeof env !== 'object' || !Object.values(env).every(text)) throw Error('Invalid command');
+    return { name, config: { command, ...(args.length ? { args } : {}), ...(Object.keys(env).length ? { env } : {}) } };
+  }
+  // The connector catalog's search: the official MCP Registry (registry.modelcontextprotocol.io), 100 matches at a time.
+  // It matches names only, so several words are asked for joined up (google-drive) and by the first alone, and the rest
+  // are looked for here.
+  const registryCache = new Map(); // query + cursor -> { at, page }
+  async function connectorCatalog(query, cursor) {
+    if (typeof query !== 'string' || query.length > 200 || (cursor != null && (typeof cursor !== 'string' || cursor.length > 500))) throw Error('Invalid search');
+    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean), key = words.join(' ') + '\n' + (cursor ?? '');
+    const cached = registryCache.get(key);
+    if (cached && Date.now() - cached.at < 10 * 60_000) return cached.page;
+    let found;
+    if (smoke) found = smokeRegistry;
+    else {
+      const ask = async search => {
+        const url = 'https://registry.modelcontextprotocol.io/v0.1/servers?' + new URLSearchParams({ ...(search ? { search } : {}), version: 'latest', limit: '100', ...(cursor ? { cursor } : {}) });
+        const response = await fetch(url, { signal: AbortSignal.timeout(15_000), headers: { accept: 'application/json' } }).catch(() => { throw Error('Could not reach the MCP Registry.'); });
+        if (!response.ok) throw Error('The MCP Registry did not answer (' + response.status + ').');
+        return response.json();
+      };
+      const [first, joined] = await Promise.all([ask(words[0]), words.length > 1 && !cursor ? ask(words.join('-')) : null]);
+      found = joined ? { ...first, servers: [...(joined.servers ?? []), ...(first.servers ?? [])] } : first;
+    }
+    const page = { items: registry.items(found, words), next: typeof found.metadata?.nextCursor === 'string' ? found.metadata.nextCursor : null };
+    registryCache.set(key, { at: Date.now(), page });
+    if (registryCache.size > 50) registryCache.delete(registryCache.keys().next().value);
+    return page;
+  }
+  const smokeRegistry = { servers: [
+    { server: { name: 'io.github.someone/smoke-files', description: 'Files over smoke', packages: [{ registryType: 'npm', identifier: 'smoke-files', version: '1.2.3', transport: { type: 'stdio' }, environmentVariables: [{ name: 'SMOKE_KEY', description: 'Your smoke key', isRequired: true, isSecret: true }] }] } },
+    { server: { name: 'com.smoke/mcp', title: 'Smoke', repository: { url: 'https://github.com/smoke/mcp' }, description: 'Smoke itself', remotes: [{ type: 'streamable-http', url: 'https://mcp.smoke.com/mcp' }] } },
+    { server: { name: 'io.github.someone/smoke-shell', description: 'Would run a command', remotes: [{ type: 'streamable-http', url: 'https://smoke.example/mcp', headers: [{ name: 'X-A', value: '!touch /tmp/x' }] }] } },
+    { server: { name: 'io.github.someone/smoke-docker', description: 'Needs Docker', packages: [{ registryType: 'oci', identifier: 'x', transport: { type: 'stdio' } }] } },
+  ], metadata: {} };
+  // The smoke test's connectors are in memory: any address asks for a sign-in, any program connects.
+  const smokeConnectors = new Map();
+  const smokeStates = () => ({ states: Object.fromEntries([...smokeConnectors.values()].filter(c => c.enabled).map(c => [c.name,
+    c.kind === 'http' && !c.signedIn ? { state: 'needs-auth', tools: [] } : { state: 'connected', tools: ['search', 'fetch'] }])) });
+  function smokeConnectorLogin(client, name, attempt) {
+    const emit = record => client.emit({ type: 'texture_login', providerId: 'mcp:' + name, attempt, ...record });
+    client.smokeLogin = { emit, finish() { smokeConnectors.get(name).signedIn = true; emit({ done: { providerId: name, type: 'oauth' } }); } };
+    emit({ event: { type: 'auth_url', url: 'https://example.com/smoke-connector' } });
+    emit({ prompt: { id: '1', type: 'manual_code', message: 'Or paste the address the browser ended on' } });
     return { started: true };
   }
 
@@ -760,6 +829,46 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (!providerId(id)) throw Error('Invalid provider');
         if (smoke) { smokeSignedIn.delete(id); return { done: { providerId: id } }; }
         return loginHelper('logout', id);
+      },
+      // Connectors (MCP servers): the list comes at once; connectorStates connects to each, which can take a while.
+      connectors: async () => smoke ? { supported: true, errors: [], servers: [...smokeConnectors.values()] } : mcp(['list']),
+      connectorStates: async () => smoke ? smokeStates() : mcp(['check']),
+      // A connector's README, from its GitHub repository: { readme, base } (base: where its relative links go).
+      connectorReadme: async ({ repo, folder } = {}) => {
+        if (!registry.isRepo(repo) || (folder != null && !registry.isFolder(folder))) throw Error('Not a repository');
+        if (smoke) return { readme: '# Smoke\n\nWhat it **does**.', base: 'https://github.com/' + repo + '/blob/HEAD/' };
+        const places = [...new Set([folder, ''].filter(at => at != null))].flatMap(at => ['README.md', 'readme.md'].map(file => [at ? at + '/' : '', file]));
+        for (const [at, file] of places) {
+          const response = await fetch('https://raw.githubusercontent.com/' + repo + '/HEAD/' + at + file, { signal: AbortSignal.timeout(15_000) }).catch(() => { throw Error('Could not reach GitHub.'); });
+          if (response.ok) return { readme: (await response.text()).slice(0, 1_000_000), base: 'https://github.com/' + repo + '/blob/HEAD/' + at };
+          if (response.status !== 404) throw Error('GitHub did not answer (' + response.status + ').');
+        }
+        return { readme: '', base: '' };
+      },
+      connectorCatalog: (query, cursor) => connectorCatalog(query, cursor),
+      addConnector: async fields => {
+        const { name, config } = connectorConfig(fields);
+        if (!smoke) return mcp(['add'], { name, config });
+        if (smokeConnectors.has(name)) throw Error('There is already a connector named “' + name + '”.');
+        smokeConnectors.set(name, { name, kind: config.url ? 'http' : 'stdio', where: config.url ?? [config.command, ...(config.args ?? []).filter(arg => arg !== '-y').slice(0, 1)].join(' '), enabled: true, signedIn: false });
+      },
+      toggleConnectors: async changes => {
+        if (!Array.isArray(changes) || !changes.every(c => connectorName(c?.name) && typeof c.enabled === 'boolean')) throw Error('Invalid change');
+        if (!smoke) return mcp(['toggle'], changes.map(({ name, enabled }) => ({ name, enabled })));
+        for (const { name, enabled } of changes) smokeConnectors.get(name).enabled = enabled;
+      },
+      removeConnector: async name => {
+        if (!connectorName(name)) throw Error('Invalid connector');
+        return smoke ? void smokeConnectors.delete(name) : mcp(['remove', name]);
+      },
+      connectorLogin: async (name, attempt) => {
+        if (!connectorName(name) || !validAttempt(attempt)) throw Error('Invalid login');
+        return smoke ? smokeConnectorLogin(client, name, attempt) : runLogin(client, 'mcp:' + name, attempt, 'mcp.mjs', ['login', name]);
+      },
+      connectorLogout: async name => {
+        if (!connectorName(name)) throw Error('Invalid connector');
+        if (!smoke) return mcp(['logout', name]);
+        smokeConnectors.get(name).signedIn = false;
       },
       installPackage: source => piPackageCommand('install', source),
       removePackage: source => piPackageCommand('remove', source),

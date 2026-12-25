@@ -23,6 +23,7 @@ The phone and the browser need a [Texture server](docs/server.md). The desktop a
 - **Fork and copy** any message in one click.
 - **Model and thinking pickers.** Your last pick is the default for new chats.
 - **Pi packages.** Browse, install, update and toggle extensions, skills and prompts. Packages with a newer version on npm say so. On the desktop app, the device button in the top bar switches to the packages of a server you are connected to.
+- **Connectors.** Let Pi use other services through MCP servers: pick one in Browse catalog (popular services, and a search of the official MCP Registry) or add it by its address or command, sign in, switch it on or off. They are Pi's own (`~/.pi/agent/mcp.json`), so `pi` in a terminal has them too. Needs Pi 0.99 or newer.
 - **Usage.** See what you've spent.
 - **Themes and shortcuts.** 14 colour themes, and every keyboard shortcut can be changed in Settings.
 - **Home server.** Chats keep running while your laptop sleeps. Add as many servers as you like.

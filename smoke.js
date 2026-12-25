@@ -147,6 +147,85 @@
   document.querySelector('#catalog-dialog').close();
   pkgCard().querySelector('.pkg-icon.remove').click();
   await until(() => status().startsWith('Removed') && packageText().includes('Nothing installed yet'), 'Removing the package failed: ' + status());
+  // The catalog's other side: connector picks, and the registry's under them once you search.
+  document.querySelector('#browse-catalog').click();
+  document.querySelector('#catalog-kinds [data-kind="connectors"]').click();
+  const pickOf = title => [...document.querySelectorAll('.connector-pick')].find(c => c.querySelector('.catalog-name').textContent === title);
+  const picksText = () => document.querySelector('#catalog-list').textContent;
+  const clickIn = (title, label) => [...pickOf(title).querySelectorAll('.catalog-card-foot button')].find(b => b.textContent === label).click();
+  await until(() => pickOf('Notion') && [...pickOf('Notion').querySelectorAll('button')].some(b => b.textContent === 'Add'), 'The catalog shows no connector picks');
+  // A card opens its page; scrolling (here, a list shorter than the window) brings the registry's after the picks.
+  await until(() => pickOf('Smoke'), 'The registry did not load under the picks: ' + picksText());
+  pickOf('Smoke').querySelector('.catalog-description').click();
+  await until(() => document.querySelector('#package-readme strong')?.textContent === 'does' && document.querySelector('#package-name').textContent === 'Smoke', 'A connector card did not open its page');
+  if (!document.querySelector('#package-actions').textContent.includes('Repository')) throw Error('A connector page has no links');
+  document.querySelector('#package-back').click();
+  if (document.querySelector('#catalog-browse').hidden || document.activeElement.textContent !== 'Smoke') throw Error('Back did not return to the connector');
+  clickIn('Notion', 'Add');
+  await until(() => !packageBusy && pickOf('Notion').textContent.endsWith('AddedSign in'), 'A pick was not added straight away: ' + pickOf('Notion').textContent);
+  clickIn('GitHub', 'Add');
+  if (!document.querySelector('#connector-dialog').open || document.querySelector('#connector-ask-0')?.type !== 'password' || !document.querySelector('#connector-where').closest('label').hidden) throw Error('GitHub did not ask for its token');
+  document.querySelector('#connector-form').requestSubmit();
+  if (!document.querySelector('#connector-note').textContent.includes('GitHub access token')) throw Error('A needed key could be left out');
+  document.querySelector('#connector-cancel').click();
+  document.querySelector('#catalog-query').value = 'smoke';
+  document.querySelector('#catalog-search').requestSubmit();
+  await until(() => pickOf('Smoke') && pickOf('files') === undefined && pickOf('smoke-files'), 'The registry was not searched: ' + picksText());
+  if (picksText().includes('smoke-docker') || picksText().includes('smoke-shell') || !picksText().includes('By someone on GitHub')) throw Error('The registry list is wrong: ' + picksText());
+  clickIn('smoke-files', 'Add');
+  if (document.querySelector('#connector-about').textContent !== 'npx -y smoke-files@1.2.3' || document.querySelector('#connector-warning').hidden) throw Error('Adding a program does not show what it runs: ' + document.querySelector('#connector-about').textContent);
+  document.querySelector('#connector-ask-0').value = 'k$&y';
+  document.querySelector('#connector-form').requestSubmit();
+  await until(() => !document.querySelector('#connector-dialog').open && pickOf('smoke-files').textContent.includes('Added · 2 tools'), 'The registry connector was not added');
+  for (const name of ['notion', 'smoke-files']) await pi.removeConnector(name);
+  document.querySelector('#catalog-query').value = '';
+  document.querySelector('#catalog-kinds [data-kind="packages"]').click();
+  await until(() => document.querySelector('#catalog-list').textContent.includes('pi-smoke-catalog') && !document.querySelector('.connector-pick'), 'The switch did not go back to packages');
+  document.querySelector('#catalog-dialog').close();
+  loadConnectors({ force: true });
+  await until(() => connectors.servers.length === 0, 'Connectors were left behind');
+  // Connectors (MCP servers), above the packages: add a program and an address, sign in, turn one off, remove both.
+  // (Pretend ones, kept in memory.) /mcp shows just them.
+  const connectorBox = () => document.querySelector('#connector-list');
+  const connectorOf = name => [...document.querySelectorAll('.pkg-card.connector')].find(c => c.querySelector('strong').textContent === name);
+  const connectorMeta = name => connectorOf(name)?.querySelector('.pkg-meta').textContent;
+  const addConnector = (where, extra = {}) => {
+    document.querySelector('#connector-add').click();
+    const type = (id, value) => { const el = document.querySelector(id); el.value = value; el.dispatchEvent(new Event('input')); };
+    type('#connector-where', where);
+    for (const [id, value] of Object.entries(extra)) type(id, value);
+  };
+  await until(() => connectorBox()?.textContent.includes('Let Pi use other services'), 'Packages has no Connectors group');
+  addConnector('npx -y "@modelcontextprotocol/server-files" .', { '#connector-env': 'oops' });
+  if (document.querySelector('#connector-name').value !== 'files' || !document.querySelector('#connector-key').closest('label').hidden || document.querySelector('#connector-warning').hidden) throw Error('The add window did not take a command: ' + document.querySelector('#connector-name').value);
+  document.querySelector('#connector-form').requestSubmit();
+  if (!document.querySelector('#connector-note').textContent.includes('NAME=value')) throw Error('A badly written key was accepted');
+  document.querySelector('#connector-env').value = 'TOKEN=a=b';
+  document.querySelector('#connector-form').requestSubmit();
+  await until(() => connectorMeta('files') === '2 tools' && !document.querySelector('#connector-dialog').open, 'The added connector did not connect: ' + connectorMeta('files'));
+  addConnector('https://mcp.sentry.dev/mcp');
+  if (document.querySelector('#connector-name').value !== 'sentry' || document.querySelector('#connector-key').closest('label').hidden || !document.querySelector('#connector-warning').hidden) throw Error('The add window did not take an address');
+  document.querySelector('#connector-form').requestSubmit();
+  await until(() => connectorMeta('sentry') === 'Needs sign-in', 'A connector that wants a sign-in does not say so: ' + connectorMeta('sentry'));
+  connectorOf('sentry').querySelector('.connector-signin').click();
+  await until(() => document.querySelector('#login-dialog').open && document.querySelector('.login-paste label')?.textContent.includes('address the browser ended on'), 'Connector sign-in did not start');
+  if (!document.querySelector('#login-back').hidden) throw Error('Connector sign-in offers Back to the model providers');
+  document.querySelector('.login-paste input').value = 'http://127.0.0.1/callback?code=x';
+  document.querySelector('.login-paste form').requestSubmit();
+  await until(() => !document.querySelector('#login-dialog').open && connectorMeta('sentry') === '2 tools', 'Connector sign-in did not finish: ' + connectorMeta('sentry'));
+  connectorOf('files').querySelector('.pkg-switch').click();
+  if (document.querySelector('#pkg-savebar').hidden) throw Error('Turning a connector off did not stage a change');
+  document.querySelector('#pkg-save').click();
+  await until(() => connectorMeta('files') === 'Off' && document.querySelector('#pkg-savebar').hidden, 'Turning a connector off was not saved: ' + connectorMeta('files'));
+  if ((await pi.connectors()).servers.find(c => c.name === 'files').enabled) throw Error('The backend still has the connector on');
+  await runBuiltin('mcp', '');
+  if (pkgKind !== 'connectors' || document.querySelector('.pkg-card:not(.connector)')) throw Error('/mcp did not show the connectors');
+  pkgKind = 'all';
+  for (const name of ['files', 'sentry']) {
+    await until(() => !packageBusy, 'A connector change did not finish');
+    connectorOf(name).querySelector('.pkg-icon.remove').click();
+    await until(() => !connectorOf(name), 'Removing a connector failed: ' + status());
+  }
   document.querySelector('#new').click();
   await until(() => active.ready, 'New chat did not become ready');
   if (document.querySelector('#usage-controls').checkVisibility() || !document.querySelector('#find-toggle').checkVisibility()) throw Error('Back in a chat, the top bar still shows Usage\'s controls or hides search');

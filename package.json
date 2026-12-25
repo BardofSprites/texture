@@ -48,11 +48,13 @@
     "asarUnpack": [
       "packages.mjs",
       "login.mjs",
+      "mcp.mjs",
       "pi/visualize.mjs"
     ],
     "files": [
       "main.cjs",
       "backend.cjs",
+      "registry.cjs",
       "handoff.cjs",
       "sync.cjs",
       "devices.cjs",
@@ -61,10 +63,13 @@
       "piinstall.cjs",
       "packages.mjs",
       "login.mjs",
+      "mcp.mjs",
       "pi/visualize.mjs",
       "preload.cjs",
       "welcome.js",
       "renderer.js",
+      "connector-picks.js",
+      "connectors.js",
       "provider-icons.js",
       "index.html",
       "style.css",

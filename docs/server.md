@@ -36,7 +36,7 @@ What goes across:
 - The receiving side then installs the listed packages itself (`pi update --extensions`). Chats you start there afterwards use the new setup.
 - Left out: sessions, caches, installed packages, Pi's own install, and packages that live in a folder on the sending side (the result names them).
 - Kept on the receiving side: its own session folder setting and the packages it loads from its own folders.
-- Sign-ins and API keys (`auth.json`) are copied only if you tick **Include sign-ins and API keys**.
+- Sign-ins and API keys are copied only if you tick **Include sign-ins and API keys**: `auth.json`, connectors' sign-ins (`mcp-auth.json`), and the keys in connectors' headers and environment. Without it the connectors go across and ask for their own. A key written into a connector's address or command does go along.
 - What a copy replaces or removes is kept in a backup: on the server in `~/.texture-server/backups/pi-setup-<time>`, on this computer in Texture's settings folder under `pi-setup-backups`.
 - Get needs a server updated to this version of Texture.
 

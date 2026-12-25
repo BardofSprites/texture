@@ -15,6 +15,8 @@
   <script defer src="provider-icons.js"></script>
   <script defer src="welcome.js"></script>
   <script defer src="renderer.js"></script>
+  <script defer src="connector-picks.js"></script>
+  <script defer src="connectors.js"></script>
 </head>
 <body>
   <aside class="sidebar" id="sidebar">
@@ -105,6 +107,10 @@
             <button id="catalog-close" class="pkg-icon" type="button" title="Close (Esc)" aria-label="Close the catalog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
           </header>
           <div class="catalog-dialog-bar">
+            <div id="catalog-kinds" class="catalog-kinds" role="group" aria-label="Show">
+              <button type="button" data-kind="packages" aria-pressed="true">Packages</button>
+              <button type="button" data-kind="connectors" aria-pressed="false">Connectors</button>
+            </div>
             <label class="catalog-only"><span>Show installed only</span><input id="catalog-installed-only" class="pkg-switch" type="checkbox" role="switch"></label>
             <span id="catalog-count" class="catalog-count" aria-live="polite"></span>
           </div>
@@ -240,6 +246,21 @@
       <div id="login-list" class="login-list" role="list"></div>
     </section>
     <section id="login-flow" class="login-flow" hidden aria-live="polite"></section>
+  </dialog>
+  <!-- Adding a connector (an MCP server) from the Packages list: connectors.js. -->
+  <dialog id="connector-dialog" aria-labelledby="connector-title">
+    <form id="connector-form" class="device-form connector-form" novalidate>
+      <h2 id="connector-title"><span id="connector-heading">Add connector</span> <span id="connector-place" class="login-device"></span></h2>
+      <p id="connector-about" class="connector-about" hidden></p>
+      <label>Address or command<input id="connector-where" placeholder="https://example.com/mcp" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Name<input id="connector-name" maxlength="60" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div id="connector-asks" class="connector-asks"></div>
+      <label>API key, if it needs one<input id="connector-key" type="password" autocomplete="off"></label>
+      <label>Keys, if it needs any<textarea id="connector-env" rows="2" placeholder="NAME=value" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+      <p id="connector-warning" class="login-muted" hidden></p>
+      <p id="connector-note" class="connector-error" role="status"></p>
+      <div class="actions"><span class="spacer"></span><button type="button" id="connector-cancel">Cancel</button><button id="connector-save" class="primary">Add</button></div>
+    </form>
   </dialog>
   <dialog id="extension-dialog">
     <form method="dialog">

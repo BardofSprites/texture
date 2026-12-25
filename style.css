@@ -885,6 +885,28 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .pkg-switch:indeterminate::after { left: 10px; }
 .pkg-switch:disabled { opacity: .5; cursor: default; }
 .pkg-switch:focus-visible { outline: 2px solid var(--focus-line); outline-offset: 2px; }
+.connector-list { display: flex; flex-direction: column; gap: 10px; }
+.connector-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; }
+.connector-head .pkg-section-title { margin: 0; }
+.connector-head-actions { display: flex; gap: 8px; }
+.connector-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: var(--muted); }
+.connector-dot.on { background: var(--success); }
+.connector-dot.ask { background: var(--accent); }
+.connector-dot.bad { background: var(--danger); }
+.connector-dot.off { background: var(--line); }
+.connector-dot.wait { animation: connector-wait 1s ease-in-out infinite alternate; }
+@keyframes connector-wait { to { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .connector-dot.wait { animation: none; } }
+.connector .pkg-button { padding: 4px 12px; }
+.connector-where { margin: 6px 0; font: 12px ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.connector-error { margin: 6px 0; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; white-space: pre-line; }
+.connector-error:empty { display: none; }
+.connector-tools { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; max-height: 170px; overflow-y: auto; }
+.connector-tools span { font-size: 12px; padding: 1px 7px; border-radius: 5px; background: var(--line); }
+.connector-actions { display: flex; gap: 8px; margin: 8px 0 4px; }
+.device-form.connector-form { min-width: 0; }
+.connector-form textarea { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: 13px ui-monospace, monospace; resize: vertical; }
+.device-form.connector-form p { margin: 0; font-size: 13px; }
 .pkg-section-title { margin: 14px 0 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
 .catalog-dialog { width: min(1180px, calc(100vw - 48px)); height: min(860px, calc(100dvh - 48px)); max-width: none; max-height: none; padding: 0; overflow: hidden; background: var(--bg); box-shadow: 0 24px 64px var(--shadow-lg); }
 .catalog-dialog[open] { display: flex; flex-direction: column; }
@@ -894,6 +916,25 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
 .catalog-dialog-head .pkg-search { flex: 1 1 auto; max-width: 560px; }
 .catalog-dialog-head .pkg-icon { margin-left: auto; }
 .catalog-dialog-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px; padding: 12px 22px 14px; border-bottom: 1px solid var(--line); font-size: 14px; }
+/* The same switch as Usage's ranges. */
+.catalog-kinds { display: inline-flex; padding: 2px; background: var(--side); border: 1px solid var(--line); border-radius: 9px; }
+.catalog-kinds button { padding: 3px 11px; border: 0; border-radius: 7px; background: none; color: var(--muted); font: inherit; font-size: 14px; }
+.catalog-kinds button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+@media (hover: hover) { .catalog-kinds button:hover { color: var(--text); } }
+.catalog-only[hidden] { display: none; }
+.catalog-heading { grid-column: 1 / -1; margin: 6px 0 -4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.catalog-card.connector-pick { min-height: 150px; }
+.connector-pick .catalog-card-head { flex-wrap: nowrap; gap: 10px; margin-bottom: 6px; }
+.connector-pick .catalog-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.connector-pick .catalog-description { margin-top: 4px; -webkit-line-clamp: 3; }
+.connector-pick .catalog-line span { overflow: hidden; text-overflow: ellipsis; }
+.connector-pick .catalog-card-foot { align-items: center; gap: 10px; }
+.package-actions .connector-now { align-self: center; font-size: 13px; color: var(--muted); }
+.connector-pick .connector-now { margin-right: auto; font-size: 13px; color: var(--muted); }
+.connector-about { font-family: ui-monospace, monospace; color: var(--muted); overflow-wrap: anywhere; }
+.connector-about[hidden], .connector-asks:empty { display: none; }
+.connector-asks { display: flex; flex-direction: column; gap: 12px; }
+.connector-asks .pkg-button { align-self: flex-start; padding: 4px 12px; }
 .catalog-only { display: flex; align-items: center; gap: 12px; cursor: pointer; }
 .catalog-count { color: var(--muted); }
 .catalog-dialog > .packages-status, .catalog-browse > .packages-status { padding: 10px 22px 0; }
@@ -938,6 +979,7 @@ dialog input, dialog textarea, dialog select { width: 100%; font: inherit; }
   .catalog-dialog > .packages-status, .catalog-browse > .packages-status { padding: 10px 16px 0; }
   .catalog-grid { grid-template-columns: 1fr; padding: 12px 12px 20px; gap: 10px; }
   .catalog-dialog .package-page { padding: 14px 16px 24px; }
+  .catalog-dialog .package-page-title { flex-basis: 100%; }
 }
 .pkg-savebar { position: sticky; bottom: 12px; z-index: 2; display: flex; align-items: center; gap: 8px; width: min(var(--column, 780px), calc(100% - 32px)); margin: 16px auto 0; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 24px var(--shadow); font-size: 14px; }
 .pkg-savebar[hidden] { display: none; }
