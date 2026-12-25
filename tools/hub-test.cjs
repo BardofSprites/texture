@@ -78,6 +78,19 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   const list1 = await p.call('devices');
   check(list1.find(d => d.id === added.id)?.status === 'online', 'the plain server is online');
   check(p.events.some(e => e.type === 'texture_devices'), 'the page heard the device list change');
+  // Scheduled tasks on that server, through the hub: its projects, adding one, running it, and the server's word that it changed.
+  const onServer = (method, ...args) => p.call('deviceCall', added.id, method, args);
+  check((await onServer('taskFolders')).some(f => f.cwd === own), 'the server offers its projects for a task');
+  const taskId = await onServer('saveTask', { prompt: 'Tidy up', cwd: own, when: { type: 'daily', time: '09:00' }, zone: 'Europe/Berlin' });
+  await onServer('runTask', taskId);
+  await wait(500);
+  const { alwaysOn, tasks } = await onServer('tasks');
+  check(alwaysOn && tasks.length === 1 && tasks[0].last?.status === 'ok' && tasks[0].next > Date.now(), 'a task on the server is added and run');
+  check(p.events.some(e => e.type === 'texture_schedule' && e.device === added.id), 'the page heard of the run');
+  check((await p.call('tasks')).tasks.length === 0 && !(await p.call('tasks')).alwaysOn, 'the task is the server’s alone, and the hub runs tasks only while open');
+  await onServer('switchTask', taskId, false); await onServer('tasksSeen', tasks[0].last.session); await onServer('deleteTask', taskId);
+  check((await onServer('tasks')).tasks.length === 0, 'a task on the server is deleted');
+  rmSync(tasks[0].last.session);
   check((await p.call('projectOwner')).owner === 'local', 'the phone has the project at first');
 
   // Its own projects are listed at once, nothing is made here until one is opened.

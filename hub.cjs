@@ -16,7 +16,9 @@ const deviceMethods = new Set(['openChat', 'adoptChat', 'closeChat', 'running', 
   'packages', 'togglePackageResources', 'packageReadme', 'installPackage', 'removePackage', 'packageUpdates', 'updatePackage', 'updatePackages',
   'connectors', 'connectorStates', 'addConnector', 'toggleConnectors', 'removeConnector', 'connectorLogin', 'connectorLogout',
   // Signing in to model providers on a server.
-  'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout']);
+  'loginProviders', 'login', 'loginAnswer', 'loginCancel', 'logout',
+  // Scheduled tasks on a server.
+  'tasks', 'saveTask', 'switchTask', 'runTask', 'deleteTask', 'tasksSeen', 'taskFolders', 'taskModels']);
 
 // devices: createDevices(); ready: its load(); backend: createBackend(). projects: where a server's own projects get
 // their folder here.

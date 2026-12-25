@@ -57,7 +57,9 @@ function failed(ip) {
 }
 
 // TEXTURE_SMOKE=1 (tools/server-test.cjs): Pi starts without saving sessions or loading extensions.
-const backend = createBackend({ dataDir, keepChats: true, smoke: process.env.TEXTURE_SMOKE === '1' });
+const backend = createBackend({ dataDir, keepChats: true, projects,
+  alwaysOn: process.env.TEXTURE_HUB !== '1', // the phone's own server stops with its app
+  smoke: process.env.TEXTURE_SMOKE === '1' });
 // Projects moved from here to another device, by folder: { [folder]: that device's name }. Their chats can be read
 // here but not continued until the project moves back (see handoff.cjs).
 const awayFile = join(dataDir, 'away.json');
@@ -378,7 +380,8 @@ async function main() {
     if (!process.env.TEXTURE_ACCESS_KEY) console.log('Access key (also in ' + join(dataDir, 'access-key') + '): ' + key);
     else console.log('Access key: from TEXTURE_ACCESS_KEY');
   });
-  const stop = () => { backend.stopAll(); process.exit(0); };
+  if (process.env.TEXTURE_SMOKE !== '1') backend.schedule.start();
+  const stop = () => { backend.schedule.stop(); backend.stopAll(); process.exit(0); };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 }

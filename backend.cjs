@@ -5,8 +5,9 @@ const { execFile, spawn } = require('node:child_process');
 const { basename, extname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 const { homedir } = require('node:os');
 const { randomUUID } = require('node:crypto');
-const { mkdir, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
+const { mkdir, open, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const registry = require('./registry.cjs');
+const { createScheduler, runInChat } = require('./schedule.cjs');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -35,7 +36,9 @@ const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi',
 //   dataDir     where artifacts (HTML previews) are kept
 //   piEnv()     environment for pi package commands
 //   keepChats   the server: chats keep running when their client changes folder or disconnects
-function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false } = {}) {
+//   alwaysOn    this process keeps running by itself, so scheduled tasks run on time (a server, not an app)
+//   projects    the server's projects folder: scheduled tasks can run in any folder in it
+function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keepChats = false, alwaysOn = false, projects } = {}) {
   const artifacts = join(dataDir, 'artifacts');
   // Texture's own settings on this device. widgets: whether chats load the show_widget extension (on unless turned
   // off in Packages). The smoke test keeps them in memory.
@@ -77,13 +80,15 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     const entry = chats.get(chatId);
     chats.delete(chatId);
     if (!entry) return;
+    entry.onEnd?.({ closed: true });
     clearTimeout(entry.idleTimer);
     entry.proc.stdin.end();
     const timer = setTimeout(() => entry.proc.kill(), 2500);
     timer.unref();
     entry.proc.once('close', () => clearTimeout(timer));
   }
-  function stopAll() { for (const chatId of [...chats.keys()]) stopChat(chatId); }
+  // A scheduled task's run (unattended) isn't the open folder's: it goes on when that changes.
+  function stopAll({ unattended = true } = {}) { for (const [chatId, entry] of [...chats]) if (unattended || !entry.unattended) stopChat(chatId); }
 
   function send(chatId, record) {
     const proc = chats.get(chatId)?.proc;
@@ -105,12 +110,12 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
 
   // One Pi per chat. A chat you open while the one you are on is idle takes over that chat's Pi (see adoptChat),
   // so normally a single Pi runs; one that is still working keeps its own while the next chat gets a new one.
-  function startChat(client, chatId) {
+  function startChat(client, chatId, extra = []) {
     if (typeof chatId !== 'string' || !chatIdPattern.test(chatId) || chats.has(chatId) || !client.workspace) throw Error('Invalid chat');
     // Texture's own extension (the show_widget visualizer) loads even with --no-extensions, unless it is turned off in
     // Packages; Pi reads it outside the asar.
     const args = ['--mode', 'rpc', ...(smoke ? ['--no-session', '--no-extensions'] : []),
-      ...(widgetsOn() ? ['--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer] : [])];
+      ...(widgetsOn() ? ['--extension', process.platform === 'win32' ? '"' + visualizer + '"' : visualizer] : []), ...extra];
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
     const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
@@ -127,7 +132,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         let record;
         try { record = JSON.parse(line); } catch { continue; }
         track(entry, record);
-        broadcast({ ...record, chatId: entry.chatId });
+        const shown = entry.onRecord?.(record); // undefined: as it is; null: not at all
+        if (shown !== null) broadcast({ ...shown ?? record, chatId: entry.chatId });
       }
     });
     proc.stdin.on('error', () => {}); // Writes report errors through send(); startup failures through the process.
@@ -135,6 +141,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       if (!live()) return;
       chats.delete(entry.chatId);
       clearTimeout(entry.idleTimer);
+      entry.onEnd?.({ message });
       broadcast({ type: 'texture_offline', chatId: entry.chatId, message });
     };
     proc.on('error', error => ended('Could not start Pi. Check that pi is on PATH. ' + error.message));
@@ -152,7 +159,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   function adoptChat(client, fromId, toId) {
     if (typeof toId !== 'string' || !chatIdPattern.test(toId) || chats.has(toId)) throw Error('Invalid chat');
     const entry = chats.get(fromId);
-    if (!entry || entry.proc.exitCode !== null || entry.proc.signalCode !== null || entry.cwd !== client.workspace) return false;
+    if (!entry || entry.unattended || entry.proc.exitCode !== null || entry.proc.signalCode !== null || entry.cwd !== client.workspace) return false;
     chats.delete(fromId);
     entry.chatId = toId;
     chats.set(toId, entry);
@@ -161,6 +168,81 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     send(toId, { type: 'get_state', id: randomUUID() });
     return true;
   }
+
+  // Scheduled tasks (schedule.cjs). A run's chat is started as any chat is, with no client: you can open it while it
+  // runs, and it stops when it is done unless you did. onRecord sees what Pi sends first, and can replace it.
+  function openUnattended(cwd, onRecord, onEnd, extra) {
+    checkLock(cwd);
+    const chatId = randomUUID();
+    startChat({ workspace: cwd, attached: new Set() }, chatId, extra);
+    const entry = Object.assign(chats.get(chatId), { unattended: true, busy: true, since: Date.now(), onRecord, onEnd });
+    const leave = () => { Object.assign(entry, { unattended: false, busy: false, onRecord: null, onEnd: null }); };
+    return {
+      send: record => send(chatId, record),
+      release: () => { leave(); if (![...clients].some(c => c.attached.has(chatId))) stopChat(chatId); },
+      stop: () => { leave(); stopChat(chatId); },
+    };
+  }
+  // The folders a task can run in: those with chats, latest first, and the server's projects.
+  async function taskFolders() {
+    const root = await sessionsDir(), found = new Map();
+    const dirs = async dir => (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter(e => e.isDirectory() && !e.name.startsWith('.')).map(e => join(dir, e.name));
+    await Promise.all((await dirs(root)).map(async dir => {
+      const files = (await readdir(dir).catch(() => [])).filter(f => f.endsWith('.jsonl')).sort(); // named by when they began
+      if (!files.length) return;
+      try {
+        const file = await open(join(dir, files.at(-1)));
+        const { bytesRead, buffer } = await file.read(Buffer.alloc(8192), 0, 8192, 0).finally(() => file.close());
+        const { cwd } = JSON.parse(buffer.toString('utf8', 0, bytesRead).split('\n')[0]);
+        if (typeof cwd === 'string') found.set(cwd, (await stat(dir)).mtimeMs);
+      } catch {}
+    }));
+    if (projects) for (const dir of await dirs(projects)) if (!found.has(dir)) found.set(dir, 0);
+    const there = await Promise.all([...found.keys()].map(async cwd => (await stat(cwd).catch(() => null))?.isDirectory() && !lockedBy(cwd) ? cwd : null));
+    return there.filter(Boolean).sort((a, b) => found.get(b) - found.get(a) || a.localeCompare(b));
+  }
+  const folderLabel = cwd => cwd === homedir() || cwd.startsWith(homedir() + sep) ? '~' + cwd.slice(homedir().length) : cwd;
+  // The models a chat here can use, asked of a Pi started for it.
+  function taskModels() {
+    return new Promise((resolve, reject) => {
+      let current = null;
+      const done = (fn, value) => { clearTimeout(timer); chat.stop(); fn(value); };
+      const chat = openUnattended(homedir(), record => {
+        if (record.type === 'extension_ui_request') chat.send({ type: 'extension_ui_response', id: record.id, cancelled: true }).catch(() => {});
+        if (record.type !== 'response') return null;
+        if (!record.success) { done(reject, Error(record.error)); return null; }
+        const pick = ({ provider, id, name }) => ({ provider, id, name: name ?? id });
+        if (record.command === 'get_state') { if (record.data.model?.id && record.data.model.provider !== 'unknown') current = pick(record.data.model); chat.send({ type: 'get_available_models', id: randomUUID() }).catch(() => {}); }
+        if (record.command === 'get_available_models') done(resolve, { current, models: record.data.models.map(pick) });
+        return null;
+      }, ({ message }) => { clearTimeout(timer); reject(Error(message ?? 'Pi stopped.')); }, ['--no-session']);
+      const timer = setTimeout(() => done(reject, Error('Pi did not answer.')), 30_000);
+    });
+  }
+  // The smoke test's tasks are its own, and a run writes a chat without asking a model.
+  const scheduleFile = join(dataDir, smoke ? 'smoke-schedule.json' : 'schedule.json');
+  if (smoke) require('node:fs').rmSync(scheduleFile, { force: true });
+  async function smokeRun(task) {
+    const dir = await sessionRoot(task.cwd), path = join(dir, 'scheduled-' + randomUUID() + '.jsonl'), timestamp = new Date().toISOString();
+    await mkdir(dir, { recursive: true });
+    const message = (id, parentId, role, content) => ({ type: 'message', id, parentId, timestamp, message: { role, content: [{ type: 'text', text: content }], timestamp: Date.now(), ...(role === 'assistant' ? { api: 'x', provider: 'x', model: 'x', stopReason: 'stop', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { total: null } } } : {}) } });
+    await writeFile(path, [{ type: 'session', version: 3, id: randomUUID(), timestamp, cwd: task.cwd }, message('t1', null, 'user', task.prompt), message('t2', 't1', 'assistant', 'Scheduled reply.'),
+      { type: 'session_info', id: 't3', parentId: 't2', timestamp, name: task.name }].map(line => JSON.stringify(line)).join('\n') + '\n');
+    return { status: 'ok', session: path };
+  }
+  const schedule = createScheduler({
+    file: scheduleFile,
+    run: async (task, options) => {
+      if (smoke) return smokeRun(task);
+      if (!(await stat(task.cwd).catch(() => null))?.isDirectory()) throw Error('This folder no longer exists: ' + task.cwd);
+      return runInChat(openUnattended, task, options);
+    },
+    checkFolder: async cwd => {
+      if (![...clients].some(c => c.workspace === cwd) && !(await taskFolders()).includes(cwd)) throw Error('Open that folder in Texture first.');
+      checkLock(cwd);
+    },
+    onChange: () => broadcast({ type: 'texture_schedule' }),
+  });
 
   // Chat history: Pi saves each folder's sessions as JSONL files in its session directory (see Pi's sessions.md).
   async function sessionRoot(cwd) {
@@ -560,7 +642,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     const client = { emit, workspace: undefined, attached: new Set(), listedSessions: new Set(), listedElsewhere: new Set(), usageOpened: new Set() };
     clients.add(client);
     function setWorkspace(cwd) {
-      if (!keepChats) stopAll();
+      if (!keepChats) { stopAll({ unattended: false }); client.attached.clear(); }
       else for (const chatId of client.attached) { client.attached.delete(chatId); const entry = chats.get(chatId); if (entry) checkIdle(entry); }
       client.workspace = cwd;
       const home = homedir(); // the folder's name to show: under your home folder, starting with ~
@@ -588,11 +670,11 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       closeChat: chatId => {
         client.attached.delete(chatId);
         // On the server another client may have the chat open; it stops when nobody does (see checkIdle).
-        if (!keepChats || ![...clients].some(c => c.attached.has(chatId))) stopChat(chatId);
+        if (!chats.get(chatId)?.unattended && (!keepChats || ![...clients].some(c => c.attached.has(chatId)))) stopChat(chatId);
       },
       // Chats that are running in this client's folder, for a client that (re)connects to pick up.
       running: () => [...chats.values()].filter(e => e.cwd === client.workspace)
-        .map(({ chatId, busy, sessionFile, since }) => ({ chatId, busy, sessionFile, ran: busy && since ? Date.now() - since : 0 })), // ran: for how long, in ms
+        .map(({ chatId, busy, sessionFile, since, unattended }) => ({ chatId, busy, sessionFile, unattended: !!unattended, ran: busy && since ? Date.now() - since : 0 })), // ran: for how long, in ms
       attachChat: chatId => {
         const entry = chats.get(chatId);
         if (!entry || entry.cwd !== client.workspace) return false;
@@ -674,6 +756,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           .sort((a, b) => b.modified - a.modified).slice(0, count)
           .map(({ ids, users, ...rest }) => ({ ...rest, here, folder: folderName(here ? client.workspace : rest.cwd) }));
         const sessions = [...shown(mine, 60, true), ...shown(theirs, 80, false)];
+        // Scheduled tasks' runs: those going on, and those you haven't opened ('done' or 'failed').
+        const going = new Set([...chats.values()].filter(e => e.unattended).map(e => e.sessionFile)), unread = schedule.unread();
+        for (const s of sessions) { if (going.has(s.path)) s.working = true; if (unread.has(s.path)) s.unread = unread.get(s.path); }
         client.listedSessions = new Set(sessions.map(s => s.path));
         client.listedFolders = new Map(sessions.filter(s => !s.here).map(s => [s.path, s.cwd]));
         return sessions;
@@ -914,6 +999,15 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         }
         return { root, sessions: out, models, replies };
       },
+      // Scheduled tasks on this device (schedule.cjs). alwaysOn: whether they run without Texture open.
+      tasks: () => ({ alwaysOn, tasks: schedule.list().map(task => ({ ...task, folder: folderLabel(task.cwd) })) }),
+      saveTask: fields => schedule.save(fields ?? undefined),
+      switchTask: (id, on) => schedule.switch(id, on),
+      runTask: id => schedule.runNow(id),
+      deleteTask: id => schedule.remove(id),
+      tasksSeen: path => schedule.seen(path),
+      taskFolders: async () => [...new Set([...(client.workspace && !lockedBy(client.workspace) ? [client.workspace] : []), ...await taskFolders()])].slice(0, 200).map(cwd => ({ cwd, folder: folderLabel(cwd) })),
+      taskModels: () => taskModels(),
       openSessionFile: async path => {
         if (typeof path !== 'string' || !usageFiles.has(path)) throw Error('Unknown session');
         const { cwd } = usageFiles.get(path).parsed;
@@ -939,7 +1033,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
   }
 
   return {
-    connect, stopAll, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
+    connect, stopAll, schedule, artifactPath, sessionRoot, imageTypes, imageLimit, get seq() { return seq; },
     setLock: fn => { lockedBy = fn; },
     busyIn: cwd => [...chats.values()].some(e => e.cwd === cwd && e.busy),
   };

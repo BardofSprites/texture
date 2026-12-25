@@ -68,6 +68,16 @@ Everything a handoff overwrites or deletes is backed up first:
 
 Backups are deleted after two weeks.
 
+## Scheduled tasks
+
+**Scheduled** in the sidebar lists the tasks of every connected device. A task runs on the device it was made for: a server runs its tasks with no client connected, while a desktop or phone runs them only while Texture is open there. They are kept in `schedule.json` in the data folder (`TEXTURE_DATA` on a server).
+
+- **Times** follow the time zone of the device you made the task on, also on a server set to UTC. When the clocks change, a time that is skipped runs an hour later, and one that comes twice runs once.
+- **Missed runs.** If Texture was closed or the computer asleep, a task runs once when it is back, however many times it missed. A run that is due while the last one is still going is skipped. At most two tasks run at a time; others wait.
+- **Nobody is there to answer.** A question from an extension is declined at once, and the task says so. Pi's rights are those of any chat in that project: an untrusted project's extensions stay off.
+- **Limits.** A run is stopped after two hours. After three failures in a row the task is paused; switch it on again to retry. A run cut short by closing Texture is not started again.
+- **Models.** If the chosen model is not available, the run fails instead of using another.
+
 ## Settings
 
 | Variable | Default | |
@@ -75,7 +85,7 @@ Backups are deleted after two weeks.
 | `PORT` | `8787` | Port to listen on |
 | `TEXTURE_ACCESS_KEY` | generated | Key that clients must present |
 | `TEXTURE_PROJECTS` | `~/projects` | Where folders live; handoffs only write here |
-| `TEXTURE_DATA` | `~/.texture-server` | Key, uploads and backups |
+| `TEXTURE_DATA` | `~/.texture-server` | Key, uploads, backups and scheduled tasks |
 | `PI_VERSION` (build argument) | `latest` | Version of Pi installed in the image |
 
 ## Run without Docker
@@ -84,4 +94,4 @@ Backups are deleted after two weeks.
 npm ci --omit=dev && npm install -g @earendil-works/pi-coding-agent && npm run serve
 ```
 
-Tests: `npm run test:server` and `npm run test:handoff`.
+Tests: `npm run test:server`, `npm run test:handoff` and `npm run test:schedule`.
