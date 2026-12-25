@@ -16,9 +16,10 @@ const notWhileWorking = new Set(['compact', 'clone']);
 
 // A server with an older Texture can't queue: it says so here, before anything is sent, so your text stays.
 async function canQueue(chat) {
-  if (chat.device === 'local') return;
+  const here = chat.device === 'local';
+  if (here && !pi.remote) return; // the desktop app itself; the Android app can be newer than the server it is on
   try { await api(chat.device).queue(chat.id, 'take', ''); } catch (err) {
-    throw /Unknown request/.test(err.message) ? Error('Update Texture on ' + deviceOf(chat.device).name + ' to queue messages while Pi works.') : err;
+    throw /Unknown request/.test(err.message) ? Error('Update Texture on ' + (here ? 'your server' : deviceOf(chat.device).name) + ' to queue messages while Pi works.') : err;
   }
 }
 
