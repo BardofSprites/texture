@@ -356,12 +356,63 @@
   await until(async () => (await rpc('get_state')).sessionName === 'Renamed chat', 'Pi did not get the new session name');
   await renameTo('Fixture chat', 'Enter');
   await until(() => document.querySelector('#chat-title').textContent === 'Fixture chat', 'Renaming back did not work');
-  // While Pi works the send button becomes the stop button, and Enter does not stop it.
-  const send = document.querySelector('#send');
-  onEvent({ type: 'agent_start', chatId: active.id });
-  if (!send.classList.contains('stop') || send.type !== 'button' || send.disabled || send.getAttribute('aria-label') !== 'Stop') throw Error('Send button did not turn into Stop');
-  onEvent({ type: 'agent_settled', chatId: active.id });
-  if (send.classList.contains('stop') || send.type !== 'submit' || send.getAttribute('aria-label') !== 'Send') throw Error('Stop button did not turn back into Send');
+  // While Pi works there is a stop button next to Send, and what you send is queued above the message box.
+  const send = document.querySelector('#send'), stop = document.querySelector('#stop'), queueList = document.querySelector('#queue');
+  if (!stop.hidden || !queueList.hidden) throw Error('Stop or the queue shows while Pi is idle');
+  {
+    // A stand-in for the chat calls, which notes them and answers as queue.cjs does.
+    const chat = active, calls = [], realApi = api, whole = { message: 'Second\nmessage', images: [{ type: 'image', mimeType: 'image/png', name: 'dot.png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' }] };
+    const stub = { ...pi, prompt: async (...args) => { calls.push(['prompt', args[1]]); }, abort: async () => { calls.push(['abort']); },
+      queue: async (id, action, item) => { calls.push([action, item]); return action === 'take' ? whole : true; } };
+    api = () => stub;
+    const called = expected => until(() => JSON.stringify(calls.at(-1)) === JSON.stringify(expected), () => 'Queue call: expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(calls));
+    const queue = (held, ...items) => onEvent({ type: 'texture_queue', chatId: chat.id, queue: { held, items: items.map(([id, text, more]) => ({ id, text, images: 0, going: false, ...more })) } });
+    const rows = () => [...queueList.children], button = (row, name) => rows()[row].querySelector('.queue-' + name);
+    const box = document.querySelector('#prompt');
+    onEvent({ type: 'agent_start', chatId: chat.id });
+    if (stop.hidden || stop.disabled || send.disabled || send.type !== 'submit' || send.getAttribute('aria-label') !== 'Queue') throw Error('No Stop next to Send while Pi works');
+    box.value = 'First message';
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await called(['prompt', 'First message']);
+    if (box.value || !chat.busy) throw Error('Queueing a message did not clear the box, or stopped the chat');
+    // A command that changes the session waits, and stays in the box.
+    box.value = '/compact';
+    document.querySelector('#composer').requestSubmit();
+    if (box.value !== '/compact' || !chat.el.textContent.includes('/compact has to wait')) throw Error('/compact ran while Pi was working');
+    box.value = '';
+    queue(false, ['a', 'First message'], ['b', '> quoted\n\nSecond\nmessage', { images: 1 }], ['c', 'Third message', { going: true }]);
+    if (queueList.hidden || rows().map(r => r.querySelector('.queue-text').textContent).join('|') !== 'First message|Second message|Third message') throw Error('Queue rows are wrong: ' + queueList.textContent);
+    if (rows()[1].querySelector('.queue-images').textContent !== '1' || button(2, 'send') || !rows()[2].textContent.includes('Sending')) throw Error('Queue does not show images or what is being sent');
+    if (queueList.getBoundingClientRect().bottom > document.querySelector('#composer').getBoundingClientRect().top) throw Error('The queue is not above the message box');
+    if (button(0, 'send').textContent !== 'Steer') throw Error('No Steer button while Pi works');
+    button(0, 'send').click();
+    await called(['steer', 'a']);
+    button(0, 'remove').click();
+    await called(['take', 'a']);
+    // Editing puts it back in the box, with its images, before what is there.
+    box.value = 'typed';
+    button(1, 'edit').click();
+    await until(() => box.value === 'Second\nmessage\n\ntyped' && attachments.length === 1, () => 'Editing did not fill the box: ' + JSON.stringify(box.value));
+    box.value = ''; attachments = []; renderAttachments();
+    // A queued message going next is not the end: the chat stays busy.
+    onEvent({ type: 'agent_settled', chatId: chat.id, queued: true });
+    if (!chat.busy || stop.hidden) throw Error('The chat stopped between queued messages');
+    // Stop: the queue stays and waits, with Send in place of Steer.
+    stop.click();
+    await called(['abort']);
+    if (!stop.disabled) throw Error('Stop can be pressed twice');
+    queue(true, ['a', 'First message']);
+    onEvent({ type: 'agent_settled', chatId: chat.id });
+    if (!stop.hidden || send.getAttribute('aria-label') !== 'Send' || rows().length !== 1 || button(0, 'send').textContent !== 'Send') throw Error('The queue did not stay after Stop');
+    button(0, 'send').click();
+    await called(['steer', 'a']);
+    queue(false);
+    if (!queueList.hidden) throw Error('An empty queue still shows');
+    api = realApi;
+    if (await pi.queue(chat.id, 'take', 'none') !== null) throw Error('The app does not reach the queue');
+    chat.el.querySelectorAll('.notice').forEach(n => n.remove());
+    controls();
+  }
   // Copy takes a whole message: your text, or Pi's reply as written.
   document.querySelector('#transcript .message.user .copy-button').click();
   await until(async () => await $$smokeCopied() === 'List the files', 'Copying your message failed');

@@ -106,6 +106,8 @@ const check = (ok, what) => { if (!ok) throw Error('FAILED: ' + what); console.l
   check(Array.isArray(sessions.lists) && sessions.owner === added.id, 'deviceSessions answers for the folder');
   const running = await p.call('deviceCall', added.id, 'running', []);
   check(Array.isArray(running), 'deviceCall reaches the home server');
+  const queue = await p.call('deviceCall', added.id, 'queue', [crypto.randomUUID(), 'take', '']).catch(err => err.message);
+  check(/not connected/.test(queue), 'the message queue of a chat there can be reached');
 
   // Both sides change the file: moving back is a conflict, which the page settles.
   writeFileSync(join(remote, 'notes.txt'), 'edited on the home server\n');

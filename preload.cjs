@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('pi', {
   adoptChat: (fromId, toId) => ipcRenderer.invoke('pi:adoptChat', fromId, toId),
   closeChat: chatId => ipcRenderer.invoke('pi:closeChat', chatId),
   prompt: (chatId, message, images) => ipcRenderer.invoke('pi:prompt', chatId, message, images),
+  queue: (chatId, action, id) => ipcRenderer.invoke('pi:queue', chatId, action, id),
   pickFiles: () => ipcRenderer.invoke('pi:pickFiles'),
   abort: chatId => ipcRenderer.invoke('pi:abort', chatId),
   files: () => ipcRenderer.invoke('pi:files'),

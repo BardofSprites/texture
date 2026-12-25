@@ -21,7 +21,7 @@ RUN npm install -g @earendil-works/pi-coding-agent@${PI_VERSION} && npm cache cl
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY backend.cjs registry.cjs server.cjs sync.cjs pisetup.cjs devices.cjs handoff.cjs hub.cjs web-files.cjs web.js welcome.js packages.mjs login.mjs mcp.mjs renderer.js connector-picks.js connectors.js provider-icons.js index.html style.css icon.png icon.svg ./
+COPY backend.cjs queue.cjs registry.cjs server.cjs sync.cjs pisetup.cjs devices.cjs handoff.cjs hub.cjs web-files.cjs web.js welcome.js packages.mjs login.mjs mcp.mjs message-queue.js renderer.js connector-picks.js connectors.js provider-icons.js index.html style.css icon.png icon.svg ./
 COPY pi/visualize.mjs ./pi/
 
 # Everything that should survive a redeploy lives in the home folder: projects, Pi's settings, keys and chats,

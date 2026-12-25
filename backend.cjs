@@ -7,6 +7,7 @@ const { homedir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { mkdir, readdir, readFile, realpath, stat, writeFile } = require('node:fs/promises');
 const registry = require('./registry.cjs');
+const { createQueues } = require('./queue.cjs');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
 const imageTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
@@ -73,6 +74,13 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return recent.filter(r => r.seq > since);
   }
 
+  // Messages waiting for Pi to finish (see queue.cjs).
+  const queues = createQueues({
+    dir: smoke ? null : join(dataDir, 'queues'),
+    send: (entry, record) => send(entry.chatId, record),
+    changed: entry => { if (chats.get(entry.chatId) === entry) broadcast({ type: 'texture_queue', chatId: entry.chatId, queue: queues.view(entry) }); },
+  });
+
   function stopChat(chatId) {
     const entry = chats.get(chatId);
     chats.delete(chatId);
@@ -114,6 +122,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     // Only fixed arguments reach the Windows shell, to support the pi.cmd shim.
     const proc = spawn(process.env.TEXTURE_PI || 'pi', args, { cwd: client.workspace, windowsHide: true, shell: process.platform === 'win32' });
     const entry = { chatId, proc, cwd: client.workspace, busy: false, sessionFile: null };
+    queues.start(entry);
     chats.set(chatId, entry);
     client.attached.add(chatId);
     const live = () => chats.get(entry.chatId) === entry;
@@ -126,8 +135,9 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
       for (const line of lines) {
         let record;
         try { record = JSON.parse(line); } catch { continue; }
-        track(entry, record);
-        broadcast({ ...record, chatId: entry.chatId });
+        const queued = track(entry, record);
+        broadcast({ ...record, chatId: entry.chatId, ...(queued ? { queued } : {}),
+          ...(record.type === 'response' && ['prompt', 'abort'].includes(record.command) ? { busy: entry.pi.running || queues.pending(entry) } : {}) });
       }
     });
     proc.stdin.on('error', () => {}); // Writes report errors through send(); startup failures through the process.
@@ -143,10 +153,17 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return send(chatId, { type: 'get_state', id: randomUUID() }).catch(() => {});
   }
   // What a reconnecting client needs to know about a running chat: whether it is working, and its session.
+  // True when Pi has finished but goes on with a queued message: the chat stays busy.
   function track(entry, record) {
+    const queued = queues.track(entry, record);
     if (record.type === 'agent_start') { if (!entry.busy) entry.since = Date.now(); entry.busy = true; clearTimeout(entry.idleTimer); }
-    if (record.type === 'agent_settled') { entry.busy = false; checkIdle(entry); }
-    if (record.type === 'response' && record.success && record.data?.sessionFile !== undefined && record.command === 'get_state') entry.sessionFile = record.data.sessionFile ?? null;
+    if (record.type === 'agent_settled') { entry.busy = queued; checkIdle(entry); }
+    else if (record.type === 'response' && entry.busy && !entry.pi.running && !queues.pending(entry)) { entry.busy = false; checkIdle(entry); }
+    if (record.type === 'response' && record.success && record.data?.sessionFile !== undefined && record.command === 'get_state') {
+      entry.sessionFile = record.data.sessionFile ?? null;
+      queues.open(entry, entry.sessionFile);
+    }
+    return queued;
   }
   // Hands a running Pi from one chat to another; false when there is none to hand over.
   function adoptChat(client, fromId, toId) {
@@ -599,9 +616,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         client.attached.add(chatId);
         clearTimeout(entry.idleTimer);
         send(chatId, { type: 'get_state', id: randomUUID() });
-        return { busy: entry.busy };
+        return { busy: entry.busy, queue: queues.view(entry) };
       },
-      prompt: (chatId, message, images) => {
+      // Sends a message, or queues it while Pi works.
+      prompt: async (chatId, message, images) => {
         checkLock(chats.get(chatId)?.cwd ?? client.workspace);
         images ??= [];
         if (typeof message !== 'string' || message.length > 200_000 || !Array.isArray(images) || images.length > 20) throw Error('Invalid prompt');
@@ -609,9 +627,25 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           if (image?.type !== 'image' || !Object.values(imageTypes).includes(image.mimeType) || typeof image.data !== 'string' || image.data.length > imageLimit * 4 / 3 + 4) throw Error('Invalid image');
         }
         if (!message.trim() && !images.length) throw Error('Invalid prompt');
-        return send(chatId, { type: 'prompt', id: randomUUID(), message, ...(images.length ? { images: images.map(({ type, data, mimeType }) => ({ type, data, mimeType })) } : {}) });
+        const entry = chats.get(chatId);
+        if (!entry) throw Error('Pi is not connected');
+        await queues.submit(entry, { id: randomUUID(), message, images: images.map(({ type, data, mimeType, name }) => ({ type, data, mimeType, name: typeof name === 'string' ? name.slice(0, 300) : undefined })) });
       },
-      abort: chatId => send(chatId, { type: 'abort', id: randomUUID() }),
+      // A queued message: 'steer' sends it into the work in progress (or now, if Pi is free), 'take' takes it out and
+      // returns it (see queue.cjs).
+      queue: (chatId, action, id) => {
+        const entry = chats.get(chatId);
+        if (!entry) throw Error('Pi is not connected');
+        if (action === 'take') return queues.take(entry, id);
+        if (action !== 'steer') throw Error('Invalid queue action');
+        checkLock(entry.cwd);
+        return queues.steer(entry, id);
+      },
+      abort: chatId => {
+        const entry = chats.get(chatId);
+        if (!entry) throw Error('Pi is not connected');
+        return queues.stop(entry);
+      },
       rpc: (chatId, id, type, params) => {
         params ??= {}; // null when it came as JSON
         const allowed = rpcCommands[type];
@@ -627,6 +661,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
           const entry = chats.get(chatId);
           if (entry) entry.sessionFile = params.sessionPath;
         }
+        if (type === 'compact' && chats.has(chatId)) queues.compacting(chats.get(chatId), id);
         return send(chatId, { ...params, type, id });
       },
       reply: (chatId, id, value) => {

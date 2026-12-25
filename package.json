@@ -14,6 +14,7 @@
     "start": "electron .",
     "test": "electron . --smoke-test",
     "test:server": "node tools/server-test.cjs",
+    "test:queue": "node tools/queue-test.cjs",
     "test:handoff": "node tools/handoff-test.cjs",
     "test:piinstall": "node tools/piinstall-test.cjs",
     "test:hub": "node tools/hub-test.cjs",
@@ -55,6 +56,7 @@
     "files": [
       "main.cjs",
       "backend.cjs",
+      "queue.cjs",
       "registry.cjs",
       "handoff.cjs",
       "sync.cjs",
@@ -68,6 +70,7 @@
       "pi/visualize.mjs",
       "preload.cjs",
       "welcome.js",
+      "message-queue.js",
       "renderer.js",
       "connector-picks.js",
       "connectors.js",
