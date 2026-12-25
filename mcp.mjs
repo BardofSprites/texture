@@ -29,6 +29,8 @@ function where(config) {
   const [first] = (config.args ?? []).filter(arg => arg !== '-y' && arg !== '--yes');
   return config.command + (first && !first.startsWith('-') ? ' ' + first : '');
 }
+// Pi names a server's tools after it with - as _, so two names that differ only in that would clash.
+const sameName = (a, b) => a.replaceAll('-', '_') === b.replaceAll('-', '_');
 const input = async () => {
   let text = '';
   for await (const chunk of process.stdin) text += chunk;
@@ -41,8 +43,12 @@ try {
     fail('This Pi has no connectors yet. Update Pi to use them.');
   }
   const { loadMcpConfig, addMcpServerConfig, removeMcpServerConfig, updateMcpServerConfig } = await load('extensions/mcp/config.js');
-  const { validateMcpServerConfig, mcpNamespace } = await load('core/mcp-servers.js');
+  const { validateMcpServerConfig } = await load('core/mcp-servers.js');
   const { createDefaultTransport, McpOAuthCredentialStore, McpServerConnection, McpServerLog, signInMcpServer } = await load('extensions/mcp/runtime.js');
+  // These are Pi's own insides, which move between versions: say so at once, rather than fail halfway through.
+  const parts = { loadMcpConfig, addMcpServerConfig, removeMcpServerConfig, updateMcpServerConfig, validateMcpServerConfig, createDefaultTransport, McpOAuthCredentialStore, McpServerConnection, McpServerLog, signInMcpServer };
+  const gone = Object.keys(parts).filter(part => typeof parts[part] !== 'function');
+  if (gone.length) fail('This version of Pi keeps its connectors in a way this Texture does not know (' + gone.join(', ') + '). Update Texture.');
   const { servers, errors } = loadMcpConfig({ agentDir, cwd: homedir(), projectTrusted: false });
   const credentials = new McpOAuthCredentialStore();
   const connect = entry => new McpServerConnection({
@@ -79,7 +85,7 @@ try {
     const { name: added, config } = await input();
     const valid = validateMcpServerConfig(added, config);
     if (typeof valid === 'string') fail(valid.charAt(0).toUpperCase() + valid.slice(1));
-    if (servers.some(entry => mcpNamespace(entry.name) === mcpNamespace(added))) fail('There is already a connector named “' + added + '”.');
+    if (servers.some(entry => sameName(entry.name, added))) fail('There is already a connector named “' + added + '”.');
     addMcpServerConfig(file, added, valid);
     try { chmodSync(file, 0o600); } catch {} // it can hold keys
     send({ done: true });

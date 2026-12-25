@@ -51,6 +51,7 @@ Pi runs with your permissions, so only open projects you trust.
 - [Home server](docs/server.md): deploy, connect from a phone or a browser, move chats
 - [Android](docs/android.md): build and sign the app
 - `npm test`, `npm run test:server`, `npm run test:handoff`: tests
+- `npm run test:connectors [folder of @earendil-works/pi-coding-agent]…`: tests connectors with the Pi you have (or those), as they use its insides
 - `npm run logo`: redraws the pie
 
 ## License
