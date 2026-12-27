@@ -2763,6 +2763,7 @@ const promptPicker = PromptPicker.create({
 const plugins = TexturePlugins.create({
   onError: (err, context) => console.error('[plugins]', context, err),
   mountHost: (def, { placement }) => {
+    if (def.selfMounted) return null;
     const existing = placement === 'main' ? $(def.id) : null;
     if (existing) return { container: existing };
     // Dynamic plugin side pane reusing Texture's resizable sidePane() helper.
@@ -2846,20 +2847,101 @@ window.texturePlugins = plugins;
 // Runs plugins inside isolated sandboxed iframes (via pi.artifact + pageURL) so Texture's strict CSP stays intact.
 const externalPluginIds = new Set();
 let pluginLoadErrors = [], pluginDirPath = '';
-const pluginFrames = new Map(); // iframe -> { pluginId, bufferId }
+const pluginFrames = new Map(); // iframe -> { pluginId, bufferId, ready, initialContext, pendingContext, queue }
+const pendingPluginCalls = new Map(); // callId -> { iframe, resolve, reject, timer }
+let nextPluginCallId = 0;
+const PLUGIN_STORAGE_LIMIT = 256 * 1024;
+const PLUGIN_KEY_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
+
+function pluginStorageKey(pluginId, key) {
+  if (typeof key !== 'string' || !PLUGIN_KEY_PATTERN.test(key)) throw Error('Invalid storage key');
+  return 'texturePlugin:' + pluginId + ':' + key;
+}
+
+function sendPluginHostMessage(iframe, message) {
+  const meta = pluginFrames.get(iframe);
+  if (!meta) return false;
+  if (meta.ready) {
+    iframe.contentWindow?.postMessage({ textureHost: true, ...message }, '*');
+  } else {
+    meta.queue.push(message);
+  }
+  return true;
+}
+
+function rejectPluginCallsFor(iframe, reason) {
+  for (const [id, pending] of pendingPluginCalls) {
+    if (pending.iframe !== iframe) continue;
+    clearTimeout(pending.timer);
+    pendingPluginCalls.delete(id);
+    pending.reject(Error(reason));
+  }
+}
+
+new MutationObserver(() => {
+  const css = typeof fileTheme === 'function' ? fileTheme().css : '';
+  for (const frame of pluginFrames.keys()) {
+    sendPluginHostMessage(frame, { kind: 'theme', payload: { css } });
+  }
+}).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
 addEventListener('message', event => {
   const data = event.data;
   if (!data || typeof data.texturePlugin !== 'string') return;
   const entry = [...pluginFrames.entries()].find(([frame]) => frame.contentWindow === event.source);
   if (!entry) return;
-  const [, meta] = entry;
+  const [iframe, meta] = entry;
   if (data.texturePlugin !== meta.pluginId) return;
   const p = data.payload ?? {};
-  if (data.kind === 'emit' && typeof p.event === 'string') plugins.emit(p.event, p.payload);
-  else if (data.kind === 'open' && p.item) plugins.open(p.item, p.opts);
-  else if (data.kind === 'sendContext' && p.item) plugins.sendContext(p.item, p.targetId);
-  else if (data.kind === 'runAction' && typeof p.id === 'string') plugins.runAction(p.id, p.item);
+  if (data.kind === 'ready') {
+    meta.ready = true;
+    if (meta.pendingContext !== undefined) {
+      const item = meta.pendingContext;
+      meta.pendingContext = undefined;
+      iframe.contentWindow?.postMessage({ textureHost: true, kind: 'context', payload: item }, '*');
+    }
+    while (meta.queue.length) {
+      const msg = meta.queue.shift();
+      iframe.contentWindow?.postMessage({ textureHost: true, ...msg }, '*');
+    }
+  } else if (data.kind === 'emit' && typeof p.event === 'string') {
+    plugins.emit(p.event, p.payload);
+  } else if (data.kind === 'open' && p.item) {
+    plugins.open(p.item, p.opts);
+  } else if (data.kind === 'sendContext' && p.item) {
+    plugins.sendContext(p.item, p.targetId);
+  } else if (data.kind === 'runAction' && typeof p.id === 'string') {
+    plugins.runAction(p.id, p.item);
+  } else if (data.kind === 'result' || data.kind === 'error') {
+    const pending = pendingPluginCalls.get(p.id);
+    if (!pending || pending.iframe !== iframe) return;
+    clearTimeout(pending.timer);
+    pendingPluginCalls.delete(p.id);
+    if (data.kind === 'result') pending.resolve(p.result);
+    else pending.reject(Error(p.error || 'Plugin method failed'));
+  } else if (data.kind === 'request' && typeof p.id === 'number') {
+    const reply = (kind, payload) => iframe.contentWindow?.postMessage({ textureHost: true, kind, payload: { id: p.id, ...payload } }, '*');
+    try {
+      const req = p.payload ?? {};
+      if (p.kind === 'storage.get') {
+        const raw = localStorage.getItem(pluginStorageKey(meta.pluginId, req.key));
+        reply('result', { result: raw === null ? null : JSON.parse(raw) });
+      } else if (p.kind === 'storage.set') {
+        const storageKey = pluginStorageKey(meta.pluginId, req.key);
+        const raw = JSON.stringify(req.value ?? null);
+        if (raw.length > PLUGIN_STORAGE_LIMIT) throw Error('Value exceeds 256 KB storage limit');
+        localStorage.setItem(storageKey, raw);
+        reply('result', { result: true });
+      } else if (p.kind === 'storage.remove') {
+        localStorage.removeItem(pluginStorageKey(meta.pluginId, req.key));
+        reply('result', { result: true });
+      } else {
+        reply('error', { error: 'Unknown plugin request: ' + p.kind });
+      }
+    } catch (err) {
+      reply('error', { error: cleanError(err) });
+    }
+  }
 });
 
 async function loadExternalPlugins() {
@@ -2882,15 +2964,40 @@ async function loadExternalPlugins() {
       for (const spec of specs) {
         const bufferId = spec.id?.includes(':') ? spec.id : plugin.id + ':' + (spec.id || 'main');
         let frame = null;
+        const methods = {};
+        if (spec.methods && typeof spec.methods === 'object' && !Array.isArray(spec.methods)) {
+          for (const [name, meta] of Object.entries(spec.methods)) {
+            if (!name || typeof name !== 'string') continue;
+            methods[name] = {
+              description: typeof meta?.description === 'string' ? meta.description : '',
+              input: meta?.input && typeof meta.input === 'object' ? meta.input : {},
+              call: (args = {}) => new Promise((resolve, reject) => {
+                if (!frame || !pluginFrames.has(frame)) {
+                  reject(Error(`Buffer "${bufferId}" is not open.`));
+                  return;
+                }
+                const id = ++nextPluginCallId;
+                const timer = setTimeout(() => {
+                  pendingPluginCalls.delete(id);
+                  reject(Error(`Method "${name}" on "${bufferId}" timed out.`));
+                }, 10_000);
+                pendingPluginCalls.set(id, { iframe: frame, resolve, reject, timer });
+                sendPluginHostMessage(frame, { kind: 'call', payload: { id, method: name, args } });
+              }),
+            };
+          }
+        }
         scoped.registerBuffer({
           id: bufferId,
           title: spec.title || plugin.name,
           description: spec.description || plugin.description,
           keywords: spec.keywords ?? [],
+          aliases: spec.aliases ?? [],
           placement: spec.placement || 'side',
           accepts: spec.accepts ?? [],
           priority: spec.priority ?? 0,
           match: plugins.matcherFromManifest(spec.match),
+          methods,
           mount: (container, { context }) => {
             if (!container) return;
             const page = crypto.randomUUID() + '.html';
@@ -2901,15 +3008,26 @@ async function loadExternalPlugins() {
             iframe.title = spec.title || plugin.name;
             iframe.style.cssText = 'flex:1;width:100%;height:100%;border:0;';
             frame = iframe;
-            pluginFrames.set(iframe, { pluginId: plugin.id, bufferId });
+            pluginFrames.set(iframe, { pluginId: plugin.id, bufferId, ready: false, initialContext: context, pendingContext: undefined, queue: [] });
             container.replaceChildren(iframe);
             pi.artifact(html, page).then(() => {
               if (iframe.isConnected) iframe.src = pageURL(page);
             }).catch(err => notice('Plugin "' + plugin.name + '" failed to load: ' + cleanError(err)));
-            return () => { pluginFrames.delete(iframe); iframe.remove(); frame = null; };
+            return () => {
+              rejectPluginCallsFor(iframe, `Buffer "${bufferId}" was closed.`);
+              pluginFrames.delete(iframe);
+              iframe.remove();
+              frame = null;
+            };
           },
           onContext: item => {
-            frame?.contentWindow?.postMessage({ textureHost: true, kind: 'context', payload: item }, '*');
+            const meta = frame && pluginFrames.get(frame);
+            if (!meta) return;
+            if (meta.ready) {
+              frame.contentWindow?.postMessage({ textureHost: true, kind: 'context', payload: item }, '*');
+            } else if (item !== meta.initialContext) {
+              meta.pendingContext = item;
+            }
           },
         });
       }
@@ -2919,6 +3037,7 @@ async function loadExternalPlugins() {
           title: act.title || act.id,
           description: act.description ?? '',
           keywords: act.keywords ?? [],
+          aliases: act.aliases ?? [],
           accepts: act.accepts ?? [],
           run: item => plugins.openBuffer(
             act.buffer?.includes(':') ? act.buffer : plugin.id + ':' + (act.buffer || specs[0].id || 'main'),
@@ -5140,7 +5259,7 @@ function onEvent(event) {
   }
   if (event.type === 'texture_resync') return void resync(event.device);
   if (event.type === 'texture_handoff') return setHandoff(event.text);
-  if (event.type === 'texture_browser') return window.browserPane?.draw(event);
+  if (event.type === 'texture_browser') return plugins.emit('browser:state', event);
   if (event.type === 'texture_menu') return menuAction(event.action);
   if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();

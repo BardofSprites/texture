@@ -35,7 +35,13 @@ const { createPluginStore, inside, normalizeManifest } = require('../plugins-sto
       version: '1.0.0',
       main: 'index.js',
       style: 'style.css',
-      buffers: [{ id: 'pad', title: 'Scratchpad', placement: 'side' }],
+      buffers: [{
+        id: 'pad',
+        title: 'Scratchpad',
+        placement: 'side',
+        aliases: ['pad'],
+        methods: { get_notes: { description: 'List notes', input: {} } },
+      }],
     }));
     writeFileSync(join(root, 'scratchpad', 'index.js'), 'document.getElementById("root").textContent = "hi";');
     writeFileSync(join(root, 'scratchpad', 'style.css'), '#root { padding: 8px; }');
@@ -64,6 +70,8 @@ const { createPluginStore, inside, normalizeManifest } = require('../plugins-sto
     const desktop = await store.list({ platform: 'desktop' });
     assert.deepEqual(desktop.plugins.map(p => p.id), ['desktop-only', 'scratchpad']);
     assert.equal(desktop.plugins[1].sandbox, true);
+    assert.deepEqual(desktop.plugins[1].buffers[0].aliases, ['pad']);
+    assert.ok(desktop.plugins[1].buffers[0].methods.get_notes);
     assert.ok(desktop.plugins[1].css.includes('padding: 8px'));
     assert.equal(desktop.errors.length, 2);
     assert.ok(desktop.errors.some(e => e.folder === 'evil' && /Invalid main path/.test(e.message)));

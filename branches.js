@@ -298,7 +298,6 @@ function makeBranchPane() {
     const show = open && fileViewer.el.hidden && !view && hasBranches(active);
     if (show === !el.hidden) return;
     el.hidden = !show;
-    window.browserPane?.fit(); // gives way to this one, or comes back
     side.show(show);
     if (show) el.firstElementChild.append(controls); // the window's own buttons stay in its corner
     else if (el.contains(controls)) document.querySelector('.main .bar').append(controls);

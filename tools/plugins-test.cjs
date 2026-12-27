@@ -13,6 +13,7 @@ const { create, extensionOf } = require('../plugins.js');
   const host = create({
     onError: (err, context) => errors.push({ context, message: err.message }),
     mountHost: (def, info) => {
+      if (def.selfMounted) return null;
       const handle = { container: { id: def.id }, placement: info.placement };
       mounted.push({ id: def.id, placement: info.placement });
       return handle;
@@ -199,13 +200,88 @@ const { create, extensionOf } = require('../plugins.js');
   const csvMatcher = host.matcherFromManifest({ extensions: ['.csv', 'tsv'] });
   assert.equal(csvMatcher({ type: 'file', path: 'a/b.CSV' }), true);
   assert.equal(csvMatcher({ type: 'file', path: 'a/b.pdf' }), false);
-  const html = host.buildSandboxHTML({ id: 'demo', code: 'console.log(1)', css: 'body{color:red}' }, { bufferId: 'demo:view' });
-  assert.ok(html.includes('window.texturePlugin') && html.includes('console.log(1)') && html.includes('body{color:red}'));
+  const html = host.buildSandboxHTML(
+    { id: 'demo', code: 'console.log(1)', css: 'body{color:red}' },
+    { bufferId: 'demo:view', themeCss: ':root{--paper:#111}' }
+  );
+  assert.ok(html.includes('id="texture-theme"') && html.includes(':root{--paper:#111}'));
+  assert.ok(html.includes('<script data-texture-lib="lucide"></script>'));
+  assert.ok(html.includes('window.texturePlugin') && html.includes('storage:') && html.includes('methods: {}'));
+  assert.ok(html.includes("data.kind === 'call'") && html.includes("data.kind === 'theme'"));
+  assert.ok(html.includes('console.log(1)') && html.includes('body{color:red}'));
+
+  // Buffer & action slash aliases: normalized, deduplicated, exposed in picker and runnable via runSlashCommand.
+  let aliasContext = null;
+  const offAliasBuf = host.registerBuffer({
+    id: 'notes:pad',
+    title: 'Notes',
+    placement: 'side',
+    accepts: ['text'],
+    aliases: ['/notes', 'pad', 'bad alias', 'notes'],
+    onContext: item => { aliasContext = item; },
+  });
+  let aliasActionArg = null;
+  const offAliasAct = host.registerAction({
+    id: 'notes:quick',
+    title: 'Quick note',
+    accepts: ['text'],
+    aliases: ['/qn', 'qn'],
+    run: item => { aliasActionArg = item; },
+  });
+  assert.deepEqual(host.getBuffer('notes:pad').aliases, ['notes', 'pad']);
+  const aliasPickerSources = new Map();
+  const detachAliasPicker = host.attachPromptPicker({
+    registerCommandSource: (id, fn) => {
+      aliasPickerSources.set(id, fn);
+      return () => aliasPickerSources.delete(id);
+    },
+  });
+  const bufCmds = aliasPickerSources.get('plugins:buffers')().map(c => c.name);
+  assert.ok(bufCmds.includes('notes-pad') && bufCmds.includes('notes') && bufCmds.includes('pad'));
+  assert.ok(!bufCmds.includes('bad alias'));
+  const actCmds = aliasPickerSources.get('plugins:actions')().map(c => c.name);
+  assert.ok(actCmds.includes('notes-quick') && actCmds.includes('qn'));
+  assert.equal(host.runSlashCommand('notes', 'buy milk'), true);
+  assert.deepEqual(aliasContext, { type: 'text', text: 'buy milk' });
+  assert.equal(host.runSlashCommand('qn', 'call sam'), true);
+  assert.deepEqual(aliasActionArg, { type: 'text', text: 'call sam' });
+  detachAliasPicker();
+  offAliasBuf();
+  offAliasAct();
+
+  // selfMounted buffers bypass mountHost while keeping full lifecycle and event-bus isolation.
+  const mountedBefore = mounted.length;
+  let selfMountedState = null;
+  let selfMountedCleaned = false;
+  host.registerPlugin({ id: 'browser', name: 'Browser', version: '1.0.0', sandbox: false }, scoped => {
+    scoped.on('browser:state', s => { selfMountedState = s; });
+    scoped.registerBuffer({
+      id: 'pane',
+      title: 'Browser',
+      aliases: ['browser', 'web'],
+      source: 'texture',
+      placement: 'side',
+      selfMounted: true,
+      accepts: ['url'],
+      match: item => item.type === 'url' && /^https?:\/\//i.test(item.url),
+      mount: () => () => { selfMountedCleaned = true; },
+    });
+  });
+  host.open({ type: 'url', url: 'http://localhost:3000' });
+  assert.equal(mounted.length, mountedBefore);
+  assert.equal(host.getBuffer('browser:pane').open, true);
+  assert.deepEqual(host.getBuffer('browser:pane').aliases, ['browser', 'web']);
+  host.emit('browser:state', { open: true, url: 'http://localhost:3000' });
+  assert.deepEqual(selfMountedState, { open: true, url: 'http://localhost:3000' });
+  assert.equal(host.unloadPlugin('browser'), true);
+  assert.equal(selfMountedCleaned, true);
+  host.emit('browser:state', { open: false });
+  assert.deepEqual(selfMountedState, { open: true, url: 'http://localhost:3000' });
 
   // Close + unregister cleans up properly.
   assert.equal(host.closeBuffer('csv-viewer'), true);
   assert.equal(csvCleaned, true);
-  assert.deepEqual(unmounted, ['demo:view', 'csv-viewer']);
+  assert.deepEqual(unmounted, ['demo:view', 'notes:pad', 'browser:pane', 'csv-viewer']);
   assert.equal(host.closeBuffer('csv-viewer'), false);
 
   unregisterCsv();

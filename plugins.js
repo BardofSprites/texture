@@ -57,6 +57,17 @@
       }
     };
 
+    function normalizeAliases(value) {
+      if (!Array.isArray(value)) return [];
+      const out = [];
+      for (const raw of value) {
+        if (typeof raw !== 'string') continue;
+        const clean = raw.trim().replace(/^\/+/, '');
+        if (clean && !/\s/.test(clean) && !out.includes(clean)) out.push(clean);
+      }
+      return out;
+    }
+
     function emit(event, payload) {
       const set = listeners.get(event);
       if (!set || !set.size) return;
@@ -90,7 +101,9 @@
         description: def.description ?? `Open ${def.title}`,
         keywords: Array.isArray(def.keywords) ? def.keywords : [],
         source: def.source ?? (def.id.includes(':') ? 'plugin' : 'texture'),
+        aliases: normalizeAliases(def.aliases),
         placement,
+        selfMounted: !!def.selfMounted,
         accepts: Array.isArray(def.accepts) ? [...def.accepts] : [],
         match: typeof def.match === 'function' ? def.match : null,
         priority: Number.isFinite(def.priority) ? def.priority : 0,
@@ -171,6 +184,7 @@
         placement: instance?.placement ?? def.placement,
         open: !!instance,
         accepts: [...def.accepts],
+        aliases: [...def.aliases],
         context: instance ? safe(`buffer.getContext:${id}`, () => def.getContext(), null) : null,
         methods: Object.entries(def.methods).map(([name, m]) => ({
           name,
@@ -255,6 +269,7 @@
         description: def.description ?? '',
         keywords: Array.isArray(def.keywords) ? def.keywords : [],
         source: def.source ?? (def.id.includes(':') ? 'plugin' : 'texture'),
+        aliases: normalizeAliases(def.aliases),
         accepts: Array.isArray(def.accepts) ? [...def.accepts] : [],
         run: def.run,
       };
@@ -323,22 +338,21 @@
     function attachPromptPicker(picker) {
       detachPromptPicker();
       if (!picker?.registerCommandSource) return () => {};
+      const commandEntries = (entry, baseKeywords) => {
+        const canonical = entry.id.replace(/:/g, '-');
+        return [...new Set([canonical, ...entry.aliases])].map(name => ({
+          name,
+          description: entry.description || entry.title || `Open ${entry.id}`,
+          keywords: name === canonical ? [...baseKeywords, ...(entry.keywords ?? [])] : [canonical, ...baseKeywords, ...(entry.keywords ?? [])],
+          source: entry.source,
+        }));
+      };
       pickerUnsubscribers.push(
         picker.registerCommandSource('plugins:buffers', () =>
-          [...buffers.values()].map(b => ({
-            name: b.id.replace(/:/g, '-'),
-            description: b.description || `Open ${b.title}`,
-            keywords: [b.title, 'open', 'buffer', ...b.keywords],
-            source: b.source,
-          }))
+          [...buffers.values()].flatMap(b => commandEntries(b, ['open', 'buffer']).map(c => ({ ...c, description: b.description || `Open ${b.title}` })))
         ),
         picker.registerCommandSource('plugins:actions', () =>
-          [...actions.values()].map(a => ({
-            name: a.id.replace(/:/g, '-'),
-            description: a.description || a.title,
-            keywords: [a.title, ...a.keywords],
-            source: a.source,
-          }))
+          [...actions.values()].flatMap(a => commandEntries(a, []).map(c => ({ ...c, description: a.description || a.title })))
         ),
       );
       return detachPromptPicker;
@@ -362,15 +376,16 @@
     function runSlashCommand(name, args = '') {
       const slug = String(name ?? '').trim();
       if (!slug) return false;
+      const matches = entry => entry.id.replace(/:/g, '-') === slug || entry.aliases.includes(slug);
       for (const b of buffers.values()) {
-        if (b.id.replace(/:/g, '-') === slug) {
+        if (matches(b)) {
           const item = itemFromArgs(b.accepts, args);
           openBuffer(b.id, item ? { context: item } : undefined);
           return true;
         }
       }
       for (const a of actions.values()) {
-        if (a.id.replace(/:/g, '-') === slug) {
+        if (matches(a)) {
           runAction(a.id, itemFromArgs(a.accepts, args));
           return true;
         }
@@ -452,20 +467,34 @@
     // Builds the isolated HTML document run inside <iframe sandbox="allow-scripts"> for sandbox: true plugins.
     function buildSandboxHTML(plugin, { bufferId = '', context = null, themeCss = '' } = {}) {
       const initJson = JSON.stringify({ pluginId: plugin.id, bufferId, context }).replace(/</g, '\\u003c');
+      const safeTheme = String(themeCss ?? '').replace(/<\/style/gi, '<\\/style');
       const safeCss = String(plugin.css ?? '').replace(/<\/style/gi, '<\\/style');
       const safeCode = String(plugin.code ?? '').replace(/<\/script/gi, '<\\/script');
       const bridge = `(() => {
   const init = ${initJson};
   const listeners = new Set();
+  const pending = new Map();
+  let nextRequest = 0;
   const send = (kind, payload) => parent.postMessage({ texturePlugin: init.pluginId, bufferId: init.bufferId, kind, payload }, '*');
+  const request = (kind, payload) => new Promise((resolve, reject) => {
+    const id = ++nextRequest;
+    pending.set(id, { resolve, reject });
+    send('request', { id, kind, payload });
+  });
   window.texturePlugin = {
     pluginId: init.pluginId,
     bufferId: init.bufferId,
     context: init.context,
+    methods: {},
     emit: (event, payload) => send('emit', { event, payload }),
     open: (item, opts) => send('open', { item, opts }),
     sendContext: (item, targetId) => send('sendContext', { item, targetId }),
     runAction: (id, item) => send('runAction', { id, item }),
+    storage: {
+      get: key => request('storage.get', { key }),
+      set: (key, value) => request('storage.set', { key, value }),
+      remove: key => request('storage.remove', { key }),
+    },
     onContext: (fn) => { listeners.add(fn); if (init.context) fn(init.context); return () => listeners.delete(fn); },
   };
   addEventListener('message', (ev) => {
@@ -474,11 +503,33 @@
     if (data.kind === 'context') {
       window.texturePlugin.context = data.payload;
       for (const fn of listeners) { try { fn(data.payload); } catch (e) { console.error(e); } }
+    } else if (data.kind === 'theme') {
+      const style = document.getElementById('texture-theme');
+      if (style && typeof data.payload?.css === 'string') style.textContent = data.payload.css;
+    } else if (data.kind === 'call') {
+      const call = data.payload ?? {};
+      const methods = window.texturePlugin.methods || {};
+      const spec = methods[call.method];
+      const run = typeof spec === 'function' ? spec : spec?.call;
+      if (typeof run !== 'function') {
+        send('error', { id: call.id, error: 'Unknown plugin method: ' + call.method });
+        return;
+      }
+      Promise.resolve()
+        .then(() => typeof spec === 'function' ? spec(call.args ?? {}) : spec.call(call.args ?? {}))
+        .then(result => send('result', { id: call.id, result }))
+        .catch(err => send('error', { id: call.id, error: String(err?.message ?? err) }));
+    } else if (data.kind === 'result' || data.kind === 'error') {
+      const waiting = pending.get(data.payload?.id);
+      if (!waiting) return;
+      pending.delete(data.payload.id);
+      if (data.kind === 'result') waiting.resolve(data.payload.result);
+      else waiting.reject(Error(data.payload.error || 'Plugin request failed'));
     }
   });
   send('ready', {});
 })();`;
-      return `<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}\nbody{margin:0;background:var(--paper,transparent);color:var(--text,inherit);font:13px/1.45 system-ui,sans-serif;}${safeCss}</style></head><body><div id="root"></div><script>${bridge}</script><script>${safeCode}</script></body></html>`;
+      return `<!doctype html><html><head><meta charset="utf-8"><style id="texture-theme">${safeTheme}</style><style>body{margin:0;background:var(--paper,transparent);color:var(--text,inherit);font:13px/1.45 system-ui,sans-serif;}${safeCss}</style></head><body><div id="root"></div><script data-texture-lib="lucide"></script><script>${bridge}</script><script>${safeCode}</script></body></html>`;
     }
 
     const host = {

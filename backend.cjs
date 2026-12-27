@@ -756,7 +756,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
 
   // A page loads Chart.js, D3, topojson and map files from Texture's copies: the renderer leaves a marker where each
   // goes (see bundledLibrary in renderer.js), and this puts the file in. Only these files, read from node_modules.
-  const widgetFiles = { 'chart.js': 'chart.js/dist/chart.umd.min.js', d3: 'd3/dist/d3.min.js', 'topojson-client': 'topojson-client/dist/topojson-client.min.js' };
+  const widgetFiles = { 'chart.js': 'chart.js/dist/chart.umd.min.js', d3: 'd3/dist/d3.min.js', 'topojson-client': 'topojson-client/dist/topojson-client.min.js', lucide: 'lucide/dist/umd/lucide.min.js' };
   const widgetMaps = new Set(['us-atlas/states-10m.json', 'us-atlas/counties-10m.json', 'us-atlas/nation-10m.json', 'us-atlas/states-albers-10m.json',
     'us-atlas/counties-albers-10m.json', 'us-atlas/nation-albers-10m.json', 'world-atlas/countries-110m.json', 'world-atlas/countries-50m.json',
     'world-atlas/land-110m.json', 'world-atlas/land-50m.json']);

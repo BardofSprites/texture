@@ -280,6 +280,7 @@ if (typeof plugins !== 'undefined') {
     keywords: ['preview', 'document', 'pdf', 'viewer', 'file'],
     source: 'texture',
     placement: 'side',
+    selfMounted: true,
     accepts: ['file'],
     getContext: () => fileViewer.getContext(),
     onContext: item => { if (item?.type === 'file') fileViewer.open(item); },
