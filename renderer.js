@@ -2763,12 +2763,47 @@ const promptPicker = PromptPicker.create({
 const plugins = TexturePlugins.create({
   onError: (err, context) => console.error('[plugins]', context, err),
   mountHost: (def, { placement }) => {
-    if (placement !== 'main') return null;
-    const section = $(def.id);
-    if (!section) return null;
-    return { container: section };
+    const existing = placement === 'main' ? $(def.id) : null;
+    if (existing) return { container: existing };
+    // Dynamic plugin side pane reusing Texture's resizable sidePane() helper.
+    if ((placement === 'side' || placement === 'either') && typeof sidePane === 'function') {
+      const el = document.createElement('aside');
+      el.className = 'file-viewer plugin-pane';
+      el.id = 'plugin-pane-' + def.id.replace(/[^a-z0-9_-]/gi, '-');
+      el.hidden = true;
+      el.setAttribute('aria-label', def.title);
+      const bar = document.createElement('div');
+      bar.className = 'file-viewer-bar';
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'file-action file-viewer-close';
+      closeBtn.title = 'Close';
+      closeBtn.setAttribute('aria-label', 'Close');
+      closeBtn.textContent = '×';
+      closeBtn.onclick = () => plugins.closeBuffer(def.id);
+      const title = document.createElement('strong');
+      title.className = 'file-name';
+      title.textContent = def.title;
+      const body = document.createElement('div');
+      body.className = 'plugin-pane-body';
+      body.style.cssText = 'flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;';
+      bar.append(closeBtn, title);
+      el.append(bar, body);
+      document.body.append(el);
+      const side = sidePane(el, { key: 'pluginWidth:' + def.id, label: def.title + ' width' });
+      el.hidden = false;
+      side.show(true);
+      return { container: body, el, side };
+    }
+    return null;
   },
-  unmountHost: (def) => {
+  unmountHost: (def, handle) => {
+    if (handle?.side && handle?.el) {
+      handle.el.hidden = true;
+      handle.side.show(false);
+      handle.el.remove();
+      return;
+    }
     const section = $(def.id);
     if (section) section.hidden = true;
     const nav = $(def.id + '-nav');
@@ -2806,6 +2841,121 @@ plugins.registerAction({
 });
 plugins.attachPromptPicker(promptPicker);
 window.texturePlugins = plugins;
+
+// External plugin loader + live reload (/plugins, /plugins reload).
+// Runs plugins inside isolated sandboxed iframes (via pi.artifact + pageURL) so Texture's strict CSP stays intact.
+const externalPluginIds = new Set();
+let pluginLoadErrors = [], pluginDirPath = '';
+const pluginFrames = new Map(); // iframe -> { pluginId, bufferId }
+
+addEventListener('message', event => {
+  const data = event.data;
+  if (!data || typeof data.texturePlugin !== 'string') return;
+  const entry = [...pluginFrames.entries()].find(([frame]) => frame.contentWindow === event.source);
+  if (!entry) return;
+  const [, meta] = entry;
+  if (data.texturePlugin !== meta.pluginId) return;
+  const p = data.payload ?? {};
+  if (data.kind === 'emit' && typeof p.event === 'string') plugins.emit(p.event, p.payload);
+  else if (data.kind === 'open' && p.item) plugins.open(p.item, p.opts);
+  else if (data.kind === 'sendContext' && p.item) plugins.sendContext(p.item, p.targetId);
+  else if (data.kind === 'runAction' && typeof p.id === 'string') plugins.runAction(p.id, p.item);
+});
+
+async function loadExternalPlugins() {
+  for (const id of [...externalPluginIds]) { plugins.unloadPlugin(id); externalPluginIds.delete(id); }
+  pluginLoadErrors = [];
+  if (!pi.plugins) return { plugins: [], errors: [], dir: '' };
+  const platform = pi.remote ? 'web' : 'desktop';
+  const result = await pi.plugins({ platform }).catch(err => ({ dir: '', plugins: [], errors: [{ folder: 'plugins', message: cleanError(err) }] }));
+  pluginDirPath = result.dir ?? '';
+  pluginLoadErrors = result.errors ?? [];
+  for (const plugin of result.plugins ?? []) {
+    if (!plugin.sandbox) {
+      pluginLoadErrors.push({ folder: plugin.id, message: 'Unsandboxed plugins are disabled under strict CSP (set sandbox: true).' });
+      continue;
+    }
+    plugins.registerPlugin(plugin, scoped => {
+      const specs = plugin.buffers?.length
+        ? plugin.buffers
+        : [{ id: plugin.id, title: plugin.name, description: plugin.description, placement: 'side' }];
+      for (const spec of specs) {
+        const bufferId = spec.id?.includes(':') ? spec.id : plugin.id + ':' + (spec.id || 'main');
+        let frame = null;
+        scoped.registerBuffer({
+          id: bufferId,
+          title: spec.title || plugin.name,
+          description: spec.description || plugin.description,
+          keywords: spec.keywords ?? [],
+          placement: spec.placement || 'side',
+          accepts: spec.accepts ?? [],
+          priority: spec.priority ?? 0,
+          match: plugins.matcherFromManifest(spec.match),
+          mount: (container, { context }) => {
+            if (!container) return;
+            const page = crypto.randomUUID() + '.html';
+            const themeCss = typeof fileTheme === 'function' ? fileTheme().css : '';
+            const html = plugins.buildSandboxHTML(plugin, { bufferId, context: context ?? null, themeCss });
+            const iframe = document.createElement('iframe');
+            iframe.setAttribute('sandbox', 'allow-scripts');
+            iframe.title = spec.title || plugin.name;
+            iframe.style.cssText = 'flex:1;width:100%;height:100%;border:0;';
+            frame = iframe;
+            pluginFrames.set(iframe, { pluginId: plugin.id, bufferId });
+            container.replaceChildren(iframe);
+            pi.artifact(html, page).then(() => {
+              if (iframe.isConnected) iframe.src = pageURL(page);
+            }).catch(err => notice('Plugin "' + plugin.name + '" failed to load: ' + cleanError(err)));
+            return () => { pluginFrames.delete(iframe); iframe.remove(); frame = null; };
+          },
+          onContext: item => {
+            frame?.contentWindow?.postMessage({ textureHost: true, kind: 'context', payload: item }, '*');
+          },
+        });
+      }
+      for (const act of plugin.actions ?? []) {
+        scoped.registerAction({
+          id: act.id?.includes(':') ? act.id : plugin.id + ':' + act.id,
+          title: act.title || act.id,
+          description: act.description ?? '',
+          keywords: act.keywords ?? [],
+          accepts: act.accepts ?? [],
+          run: item => plugins.openBuffer(
+            act.buffer?.includes(':') ? act.buffer : plugin.id + ':' + (act.buffer || specs[0].id || 'main'),
+            { context: item },
+          ),
+        });
+      }
+    });
+    externalPluginIds.add(plugin.id);
+  }
+  return result;
+}
+plugins.registerAction({
+  id: 'plugins',
+  title: 'Plugins',
+  description: 'List installed plugins, or run /plugins reload to reload them live',
+  keywords: ['plugin', 'reload', 'extensions', 'addons'],
+  source: 'texture',
+  accepts: ['text'],
+  run: async item => {
+    const arg = (item?.text ?? '').trim().toLowerCase();
+    if (arg === 'reload') {
+      await loadExternalPlugins();
+      const loaded = plugins.listPlugins();
+      const lines = [`Reloaded ${loaded.length} plugin${loaded.length === 1 ? '' : 's'}${pluginDirPath ? ' from ' + pluginDirPath : ''}.`];
+      for (const err of pluginLoadErrors) lines.push(`Error (${err.folder}): ${err.message}`);
+      return notice(lines.join('\n'));
+    }
+    const loaded = plugins.listPlugins();
+    const lines = loaded.length
+      ? loaded.map(p => `${p.name} (${p.id} v${p.version})`)
+      : [`No external plugins loaded${pluginDirPath ? ' in ' + pluginDirPath : ''}.`];
+    for (const err of pluginLoadErrors) lines.push(`Error (${err.folder}): ${err.message}`);
+    notice(lines.join('\n'));
+  },
+});
+loadExternalPlugins().catch(() => {});
 const hideMenu = () => promptPicker.hide();
 const updateMenu = () => promptPicker.update();
 prompt.addEventListener('input', () => promptPicker.update());

@@ -12,6 +12,7 @@ const { createBranches } = require('./branches.cjs');
 const { createScheduler, runInChat, reminderText } = require('./schedule.cjs');
 const { scheduleQuestion, runScheduleTool } = require('./schedule-tool.cjs');
 const { createFiles } = require('./files.cjs');
+const { createPluginStore } = require('./plugins-store.cjs');
 const { validZone } = require('./schedule-times.js');
 
 const chatIdPattern = /^[0-9a-f-]{36}$/;
@@ -783,6 +784,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
     return join(artifacts, name);
   }
   const files = createFiles({ dataDir, artifactPath }); // the files Pi makes: cards, previews and downloads
+  const pluginStore = createPluginStore({ dataDir }); // external plugins in <dataDir>/plugins/<id>/
 
   // A client: one window of the desktop app, or one connection to the server. It has its own open folder, and the
   // chats it has open (attached) are kept running for it.
@@ -1057,6 +1059,7 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         for (const file of files) for (let i = file.indexOf('/'); i !== -1; i = file.indexOf('/', i + 1)) dirs.add(file.slice(0, i + 1));
         return [...dirs, ...files];
       },
+      plugins: (opts) => pluginStore.list(opts && typeof opts === 'object' ? { platform: opts.platform ?? null } : {}),
       // Lists direct children of any directory (supports ~/, absolute paths, ../, and workspace-relative paths) for Tab completion.
       listDir: async (dir = '') => {
         if (typeof dir !== 'string' || dir.length > 4096 || dir.includes('\0')) return [];

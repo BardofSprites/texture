@@ -36,6 +36,7 @@
     const actions = new Map();       // id -> normalized action definition
     const listeners = new Map();     // event -> Set<fn>
     const openOverrides = new Map(); // resource type or lowercase extension -> bufferId
+    const loadedPlugins = new Map(); // pluginId -> { meta, disposers: [] }
     const pickerUnsubscribers = [];
 
     const safe = (label, fn, fallback = undefined) => {
@@ -377,6 +378,109 @@
       return false;
     }
 
+    // Creates a scoped host that tracks every registration made by a plugin so unloadPlugin() cleans up completely.
+    function scopedHost(pluginId) {
+      const record = loadedPlugins.get(pluginId);
+      const track = dispose => { if (record && typeof dispose === 'function') record.disposers.push(dispose); return dispose; };
+      return {
+        ...host,
+        registerBuffer: def => track(registerBuffer({
+          ...def,
+          id: def.id.includes(':') ? def.id : `${pluginId}:${def.id}`,
+          source: def.source ?? 'plugin',
+        })),
+        registerAction: def => track(registerAction({
+          ...def,
+          id: def.id.includes(':') ? def.id : `${pluginId}:${def.id}`,
+          source: def.source ?? 'plugin',
+        })),
+        on: (event, fn) => track(on(event, fn)),
+      };
+    }
+
+    function unloadPlugin(pluginId) {
+      const record = loadedPlugins.get(pluginId);
+      if (!record) return false;
+      loadedPlugins.delete(pluginId);
+      while (record.disposers.length) {
+        const dispose = record.disposers.pop();
+        safe(`plugin.dispose:${pluginId}`, dispose);
+      }
+      emit('plugin:unload', { id: pluginId });
+      return true;
+    }
+
+    function registerPlugin(meta, setupFn) {
+      if (!meta || typeof meta.id !== 'string' || !meta.id.trim()) {
+        throw Error('Plugin metadata requires a non-empty string "id".');
+      }
+      if (loadedPlugins.has(meta.id)) unloadPlugin(meta.id);
+      const record = { meta: { ...meta }, disposers: [] };
+      loadedPlugins.set(meta.id, record);
+      const scoped = scopedHost(meta.id);
+      if (typeof setupFn === 'function') {
+        const cleanup = safe(`plugin.setup:${meta.id}`, () => setupFn(scoped));
+        if (typeof cleanup === 'function') record.disposers.push(cleanup);
+      }
+      emit('plugin:load', { id: meta.id, name: meta.name ?? meta.id });
+      return () => unloadPlugin(meta.id);
+    }
+
+    function listPlugins() {
+      return [...loadedPlugins.values()].map(r => ({
+        id: r.meta.id,
+        name: r.meta.name ?? r.meta.id,
+        version: r.meta.version ?? '0.0.0',
+        description: r.meta.description ?? '',
+        sandbox: r.meta.sandbox !== false,
+      }));
+    }
+
+    // Compiles a manifest matcher rule (extensions / types) into a match(item) function for sandboxed plugins.
+    function matcherFromManifest(spec) {
+      const exts = Array.isArray(spec?.extensions) ? new Set(spec.extensions.map(e => String(e).replace(/^\./, '').toLowerCase())) : null;
+      const types = Array.isArray(spec?.types) ? new Set(spec.types.map(t => String(t).toLowerCase())) : null;
+      if (!exts?.size && !types?.size) return null;
+      return item => {
+        if (!item) return false;
+        if (types?.size && !types.has(item.type?.toLowerCase())) return false;
+        if (exts?.size) return item.type === 'file' && exts.has(extensionOf(item.path));
+        return true;
+      };
+    }
+
+    // Builds the isolated HTML document run inside <iframe sandbox="allow-scripts"> for sandbox: true plugins.
+    function buildSandboxHTML(plugin, { bufferId = '', context = null, themeCss = '' } = {}) {
+      const initJson = JSON.stringify({ pluginId: plugin.id, bufferId, context }).replace(/</g, '\\u003c');
+      const safeCss = String(plugin.css ?? '').replace(/<\/style/gi, '<\\/style');
+      const safeCode = String(plugin.code ?? '').replace(/<\/script/gi, '<\\/script');
+      const bridge = `(() => {
+  const init = ${initJson};
+  const listeners = new Set();
+  const send = (kind, payload) => parent.postMessage({ texturePlugin: init.pluginId, bufferId: init.bufferId, kind, payload }, '*');
+  window.texturePlugin = {
+    pluginId: init.pluginId,
+    bufferId: init.bufferId,
+    context: init.context,
+    emit: (event, payload) => send('emit', { event, payload }),
+    open: (item, opts) => send('open', { item, opts }),
+    sendContext: (item, targetId) => send('sendContext', { item, targetId }),
+    runAction: (id, item) => send('runAction', { id, item }),
+    onContext: (fn) => { listeners.add(fn); if (init.context) fn(init.context); return () => listeners.delete(fn); },
+  };
+  addEventListener('message', (ev) => {
+    const data = ev.data;
+    if (!data || data.textureHost !== true) return;
+    if (data.kind === 'context') {
+      window.texturePlugin.context = data.payload;
+      for (const fn of listeners) { try { fn(data.payload); } catch (e) { console.error(e); } }
+    }
+  });
+  send('ready', {});
+})();`;
+      return `<!doctype html><html><head><meta charset="utf-8"><style>${themeCss}\nbody{margin:0;background:var(--paper,transparent);color:var(--text,inherit);font:13px/1.45 system-ui,sans-serif;}${safeCss}</style></head><body><div id="root"></div><script>${bridge}</script><script>${safeCode}</script></body></html>`;
+    }
+
     const host = {
       registerBuffer,
       openBuffer,
@@ -397,6 +501,11 @@
       attachPromptPicker,
       detachPromptPicker,
       runSlashCommand,
+      registerPlugin,
+      unloadPlugin,
+      listPlugins,
+      matcherFromManifest,
+      buildSandboxHTML,
     };
 
     return host;

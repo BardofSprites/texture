@@ -179,10 +179,33 @@ const { create, extensionOf } = require('../plugins.js');
   assert.equal(scheduledFolder, '/tmp/proj');
   assert.equal(host.runSlashCommand('does-not-exist'), false);
 
+  // Scoped plugin lifecycle: registerPlugin / unloadPlugin / listPlugins / matcherFromManifest / buildSandboxHTML.
+  let pluginEventFired = 0;
+  host.registerPlugin({ id: 'demo', name: 'Demo Plugin', version: '0.2.0' }, scoped => {
+    scoped.registerBuffer({ id: 'view', title: 'Demo View', placement: 'side' });
+    scoped.registerAction({ id: 'ping', title: 'Ping', run: () => 'pong' });
+    scoped.on('demo:evt', () => { pluginEventFired++; });
+  });
+  assert.ok(host.getBuffer('demo:view'));
+  assert.equal(host.listPlugins().length, 1);
+  host.emit('demo:evt');
+  assert.equal(pluginEventFired, 1);
+  host.openBuffer('demo:view');
+  assert.equal(host.unloadPlugin('demo'), true);
+  assert.equal(host.getBuffer('demo:view'), null);
+  host.emit('demo:evt');
+  assert.equal(pluginEventFired, 1); // listener cleanly removed on unload
+
+  const csvMatcher = host.matcherFromManifest({ extensions: ['.csv', 'tsv'] });
+  assert.equal(csvMatcher({ type: 'file', path: 'a/b.CSV' }), true);
+  assert.equal(csvMatcher({ type: 'file', path: 'a/b.pdf' }), false);
+  const html = host.buildSandboxHTML({ id: 'demo', code: 'console.log(1)', css: 'body{color:red}' }, { bufferId: 'demo:view' });
+  assert.ok(html.includes('window.texturePlugin') && html.includes('console.log(1)') && html.includes('body{color:red}'));
+
   // Close + unregister cleans up properly.
   assert.equal(host.closeBuffer('csv-viewer'), true);
   assert.equal(csvCleaned, true);
-  assert.deepEqual(unmounted, ['csv-viewer']);
+  assert.deepEqual(unmounted, ['demo:view', 'csv-viewer']);
   assert.equal(host.closeBuffer('csv-viewer'), false);
 
   unregisterCsv();
