@@ -2689,6 +2689,10 @@ $('composer').addEventListener('submit', async event => {
       try { await runBuiltin(name, args.trim(), chat); } catch (err) { error(err.message ?? String(err), chat); }
       return;
     }
+    if (plugins.runSlashCommand(name, args.trim())) {
+      prompt.value = ''; saveDraftNow();
+      return;
+    }
     if (terminalOnly.some(c => c.name === name) && !piCommands.some(c => c.name === name)) {
       return error('/' + name + ' needs Pi\'s terminal interface. Run pi in a terminal and use /' + name + ' there.');
     }
@@ -2756,6 +2760,33 @@ const promptPicker = PromptPicker.create({
   getFiles: () => pi.files(),
   listDir: dir => pi.listDir(dir),
 });
+const plugins = TexturePlugins.create({
+  onError: (err, context) => console.error('[plugins]', context, err),
+  mountHost: (def, { placement }) => {
+    if (placement !== 'main') return null;
+    const section = $(def.id);
+    if (!section) return null;
+    return { container: section };
+  },
+  unmountHost: (def) => {
+    const section = $(def.id);
+    if (section) section.hidden = true;
+    const nav = $(def.id + '-nav');
+    if (nav) { nav.classList.remove('active'); nav.removeAttribute('aria-current'); }
+  },
+  sendToChat: (item) => {
+    if (!item) return;
+    if (view) showView(null);
+    const snippet = item.type === 'file' || item.type === 'folder' ? '@' + item.path + ' ' : (item.text ?? '');
+    if (!snippet) return;
+    const sep = prompt.value && !/\s$/.test(prompt.value) ? ' ' : '';
+    prompt.value += sep + snippet;
+    prompt.focus();
+    saveDraftNow();
+  },
+});
+plugins.attachPromptPicker(promptPicker);
+window.texturePlugins = plugins;
 const hideMenu = () => promptPicker.hide();
 const updateMenu = () => promptPicker.update();
 prompt.addEventListener('input', () => promptPicker.update());
@@ -2818,7 +2849,9 @@ let view = null, installed, catalogQuery;
 const viewTitles = { packages: 'Packages', scheduled: 'Scheduled', usage: 'Usage' };
 function showView(name) {
   if (view === name) return;
+  const previous = view;
   view = name;
+  if (previous && plugins.getBuffer(previous)?.open) plugins.closeBuffer(previous);
   if (name) closeFind(false);
   for (const other of Object.keys(viewTitles)) {
     $(other).hidden = other !== name;
@@ -2830,13 +2863,30 @@ function showView(name) {
   if ($('settings-dialog').open) $('settings-dialog').close();
   // With a keyboard the search is ready to type in; on a touch screen focusing it would pop up the keyboard unasked.
   if (name === 'packages') { closePackagePage({ focus: false }); loadInstalled(); if (!touchScreen.matches) $('installed-filter').focus(); }
-  if (name === 'usage') loadUsage();
-  if (name === 'scheduled') loadTasks();
+  else if (name && plugins.getBuffer(name) && !plugins.getBuffer(name).open) plugins.openBuffer(name);
   if (!$('device-menu').hidden) closeDeviceMenu();
   renderHistory();
   renderDevice();
   renderBranches(active && heldElsewhere(active));
 }
+plugins.registerBuffer({
+  id: 'usage',
+  title: 'Usage',
+  description: 'Show token and cost usage statistics',
+  keywords: ['cost', 'tokens', 'spend', 'stats', 'billing'],
+  source: 'texture',
+  placement: 'main',
+  mount: () => { loadUsage(); },
+  methods: {
+    refresh: {
+      description: 'Reload token and cost usage statistics',
+      call: () => loadUsage(),
+    },
+  },
+});
+plugins.on('buffer:open', ({ id, placement }) => {
+  if (placement === 'main' && id in viewTitles && view !== id) showView(id);
+});
 $('packages-nav').onclick = () => showView('packages');
 $('usage-nav').onclick = () => showView('usage');
 // Settings: a floating window over whatever is open, with Themes and Shortcuts as tabs. The gear (or its shortcut)
