@@ -82,5 +82,47 @@ if (pi.browserOpen) (() => {
   };
   new MutationObserver(fit).observe(fileViewer.el, { attributeFilter: ['hidden'] });
   new ResizeObserver(place).observe(page);
-  window.browserPane = { draw, close, el, fit };
+  if (typeof plugins !== 'undefined') {
+    plugins.registerBuffer({
+      id: 'browser',
+      title: 'Browser',
+      description: 'Open a web page beside the chat',
+      keywords: ['web', 'url', 'page', 'preview', 'localhost'],
+      source: 'texture',
+      placement: 'side',
+      accepts: ['url'],
+      match: item => item?.type === 'url' && typeof item.url === 'string' && /^https?:\/\//i.test(item.url),
+      priority: 0,
+      mount: (_container, { context }) => {
+        if (!context?.url && !open) pi.browserOpen().then(() => { address.focus(); }).catch(err => error(cleanError(err)));
+        return () => close();
+      },
+      getContext: () => (now.url ? { type: 'url', url: now.url } : null),
+      onContext: item => {
+        if (item?.type === 'url' && item.url) {
+          pi.browserOpen(item.url).catch(err => say(cleanError(err)));
+        }
+      },
+      methods: {
+        get_url: {
+          description: 'Return the URL currently open in the browser pane',
+          call: () => (now.url ? { url: now.url, loading: !!now.loading } : null),
+        },
+        navigate: {
+          description: 'Navigate the browser pane to a URL',
+          input: { url: 'string' },
+          call: args => pi.browserOpen(args?.url ?? ''),
+        },
+        reload: {
+          description: 'Reload the current page',
+          call: () => go('reload'),
+        },
+        close: {
+          description: 'Close the browser pane',
+          call: () => close(),
+        },
+      },
+    });
+  }
+  window.browserPane = { draw, close, el, fit, getContext: () => (now.url ? { type: 'url', url: now.url } : null) };
 })();

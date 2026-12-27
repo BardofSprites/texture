@@ -144,7 +144,14 @@ function fileCard(file, device) {
     else shown.contentWindow?.postMessage({ fileTheme: fileTheme() }, '*');
   };
   if (shows && file.kind !== 'image') main.setAttribute('aria-expanded', 'false');
-  main.onclick = () => fileViewer.showing(card) ? fileViewer.close() : card.open();
+  card.getContext = () => ({ type: 'file', path: file.path, device, kind: file.kind ?? null, name: file.name });
+  main.onclick = () => {
+    if (fileViewer.showing(card)) return fileViewer.close();
+    if (typeof plugins !== 'undefined' && plugins.matchBuffers(card.getContext()).length) {
+      return plugins.open(card.getContext());
+    }
+    return card.open();
+  };
   return card;
 }
 // A pane beside the chat: its width, the edge you drag, and full screen where there is no room for both.
@@ -205,6 +212,7 @@ const fileViewer = (() => {
   const side = sidePane(el, { key: 'fileWidth', label: 'File width' });
   const part = name => el.querySelector(name), main = document.querySelector('.main'), controls = $('window-controls');
   let card = null;
+  const currentContext = () => card?.getContext?.() ?? null;
   function close() {
     if (el.hidden) return false;
     const from = card, inside = el.contains(document.activeElement);
@@ -216,6 +224,7 @@ const fileViewer = (() => {
     from?.classList.remove('shown');
     from?.querySelector('.file-main').setAttribute('aria-expanded', 'false');
     if (inside && from?.checkVisibility()) from.querySelector('.file-main').focus();
+    if (typeof plugins !== 'undefined') plugins.emit('file:close', { path: from?.dataset?.path ?? null });
     return true;
   }
   const left = new MutationObserver(() => { if (!card?.isConnected || card.closest('[hidden]')) close(); });
@@ -233,6 +242,7 @@ const fileViewer = (() => {
     el.append(shown.iframe);
     card.classList.add('shown');
     card.querySelector('.file-main').setAttribute('aria-expanded', 'true');
+    if (typeof plugins !== 'undefined') plugins.emit('file:open', currentContext());
     if (!el.hidden) return;
     el.hidden = false;
     part('.file-viewer-bar').append(controls); // the window's own buttons stay in its corner
@@ -246,8 +256,45 @@ const fileViewer = (() => {
     event.preventDefault(); event.stopPropagation();
     close();
   }, true);
-  return { el, show, close, showing: of => of === card ? el.querySelector('iframe') : null };
+  const open = async item => {
+    if (!item?.path) return null;
+    const device = item.device ?? active?.device ?? 'local';
+    const existing = [...document.querySelectorAll('.file-card')].find(c => c.dataset.path === item.path);
+    if (existing?.open) { await existing.open(); return existing.getContext?.() ?? item; }
+    const file = (await askFiles(device, [item.path])).files[item.path];
+    if (!file || (file.outside && !elsewhere(device))) return pi.openPath(item.path);
+    const box = active?.el?.querySelector('.file-cards') ?? null;
+    const targetCard = fileCard(file, device);
+    if (box) box.prepend(targetCard);
+    await targetCard.open();
+    return targetCard.getContext?.() ?? item;
+  };
+  return { el, show, close, showing: of => of === card ? el.querySelector('iframe') : null, getContext: currentContext, open };
 })();
+const openFileItem = item => fileViewer.open(item);
+if (typeof plugins !== 'undefined') {
+  plugins.registerBuffer({
+    id: 'file-viewer',
+    title: 'File viewer',
+    description: 'Preview the current document or artifact beside the chat',
+    keywords: ['preview', 'document', 'pdf', 'viewer', 'file'],
+    source: 'texture',
+    placement: 'side',
+    accepts: ['file'],
+    getContext: () => fileViewer.getContext(),
+    onContext: item => { if (item?.type === 'file') fileViewer.open(item); },
+    methods: {
+      current_file: {
+        description: 'Return metadata for the file currently shown in the preview pane',
+        call: () => fileViewer.getContext(),
+      },
+      close: {
+        description: 'Close the file preview pane',
+        call: () => fileViewer.close(),
+      },
+    },
+  });
+}
 const fileError = err => { const text = cleanError(err); return /^Unknown request/.test(text) ? 'That device runs an older Texture server: update it to see its files here.' : text; };
 
 // Open files follow the theme as it changes.
@@ -317,6 +364,8 @@ async function openFileLink(link, target) {
   const box = message.nextElementSibling?.matches('.file-cards') ? message.nextElementSibling : null;
   let card = [...box?.querySelectorAll('.file-card') ?? []].find(c => c.dataset.path === file.path);
   if (!card) { card = fileCard(file, device); fileBox(message).prepend(card); }
-  await card.open();
+  const item = card.getContext?.() ?? { type: 'file', path: file.path, device };
+  if (typeof plugins !== 'undefined' && plugins.matchBuffers(item).length) await plugins.open(item);
+  else await card.open();
   card.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 }

@@ -2784,6 +2784,25 @@ const plugins = TexturePlugins.create({
     prompt.focus();
     saveDraftNow();
   },
+  fallbackOpen: (item) => {
+    if (!item) return null;
+    if (item.type === 'file' && item.path) {
+      return item.open ? item.open() : openFileItem(item);
+    }
+    if (item.type === 'url' && item.url) {
+      return pi.openExternal(item.url);
+    }
+    return null;
+  },
+});
+plugins.registerAction({
+  id: 'chat:attach',
+  title: 'Attach to chat',
+  description: 'Add a file, folder, or text selection to the active prompt',
+  keywords: ['send', 'context', 'include', 'mention', 'attach'],
+  source: 'texture',
+  accepts: ['file', 'folder', 'selection', 'text'],
+  run: item => plugins.sendContext(item),
 });
 plugins.attachPromptPicker(promptPicker);
 window.texturePlugins = plugins;
