@@ -268,26 +268,63 @@
     return results;
   }
 
-  // Path-focused fzf scorer: prioritizes basename matches and clean path segments.
-  function rankPaths(paths, query, limit = 200) {
+  function isExternalPath(token) {
+    return token === '~' || token.startsWith('~/') || token.startsWith('../') || token.startsWith('./') || token.startsWith('/') || token === '..' || token === '.';
+  }
+
+  function directChild(path, dirPrefix) {
+    if (!dirPrefix) {
+      const slash = path.indexOf('/');
+      return slash === -1 || slash === path.length - 1;
+    }
+    if (!path.startsWith(dirPrefix) || path === dirPrefix) return false;
+    const rest = path.slice(dirPrefix.length);
+    const slash = rest.indexOf('/');
+    return slash === -1 || slash === rest.length - 1;
+  }
+
+  // Path-focused Vertico/fzf scorer: strict explicit path matching (no semantic expansion).
+  // When query contains '/', scopes to that directory and favors direct children for step-by-step Tab navigation.
+  function rankPaths(paths, query, limit = 200, { peekDir = false } = {}) {
     const q = String(query ?? '');
-    if (!q) return paths.slice(0, limit).map(p => ({ item: p, score: 0, indices: [], semantic: false }));
+    if (!q) return [];
+    const lastSlash = q.lastIndexOf('/');
+    const hasSlash = lastSlash !== -1;
+    const dirPrefix = hasSlash ? q.slice(0, lastSlash + 1) : '';
+    const leaf = hasSlash ? q.slice(lastSlash + 1) : q;
+
+    if (hasSlash && !leaf) {
+      if (!peekDir) return [];
+      return paths
+        .filter(p => directChild(p, dirPrefix))
+        .sort((a, b) => {
+          const ad = a.endsWith('/') ? 0 : 1, bd = b.endsWith('/') ? 0 : 1;
+          return ad !== bd ? ad - bd : a.localeCompare(b);
+        })
+        .slice(0, limit)
+        .map(p => ({ item: p, score: 0, indices: [], semantic: false }));
+    }
+
     const results = [];
     for (const p of paths) {
-      const fz = fuzzyScore(p, q);
+      if (hasSlash && (!p.startsWith(dirPrefix) || p === dirPrefix)) continue;
+      const isDirect = directChild(p, dirPrefix);
+      const target = hasSlash ? p.slice(dirPrefix.length) : p;
+      const fz = fuzzyScore(target, leaf);
       if (!fz) continue;
       let score = fz.score;
       const trimmed = p.endsWith('/') ? p.slice(0, -1) : p;
       const slash = trimmed.lastIndexOf('/');
       const base = slash === -1 ? trimmed : trimmed.slice(slash + 1);
-      const baseFz = fuzzyScore(base, q);
+      const baseFz = fuzzyScore(base, leaf);
       if (baseFz) score += 90 + baseFz.score * 0.35;
-      // Prefer shallower paths and exact prefix on ties.
+      if (isDirect) score += 140;
       const depth = (trimmed.match(/\//g) || []).length;
       score -= depth * 2;
-      results.push({ item: p, score, indices: fz.indices, semantic: false });
+      const indices = hasSlash ? [...Array.from({ length: dirPrefix.length }, (_, i) => i), ...fz.indices.map(i => i + dirPrefix.length)] : fz.indices;
+      results.push({ item: p, score, indices, semantic: false });
     }
-    results.sort((a, b) => b.score - a.score);
+    results.sort((a, b) => b.score - a.score || (a.item.endsWith('/') ? -1 : 1) - (b.item.endsWith('/') ? -1 : 1) || a.item.localeCompare(b.item));
     return results.slice(0, limit);
   }
 
@@ -327,6 +364,7 @@
       getActive,
       rpc,
       getFiles,
+      listDir = null,
     } = opts;
 
     const argCache = new Map();
@@ -444,15 +482,24 @@
       return allCommands().some(c => c.name === name);
     }
 
-    // Detects the token right before the caret for bare-path Tab completion (#95).
+    // Detects the token right before the caret for Tab path completion (#95), including ~/, ../, ./, and /abs/.
     function barePathAtCaret(text, caret) {
       const before = text.slice(0, caret);
       const m = /(?:^|\s)([^\s@]+)$/.exec(before);
       if (!m) return null;
       const token = m[1];
-      // Don't hijack a leading /command name being typed.
-      if (token.startsWith('/') && m.index === 0 && !before.slice(0, caret - token.length).trim()) return null;
-      return { token, start: caret - token.length, end: caret };
+      const start = caret - token.length;
+      const atLineStart = start === 0 || !before.slice(0, start).trim();
+      // Keep leading /command names for slash commands; allow leading ~/, ./, ../, and any path after whitespace.
+      if (atLineStart && token.startsWith('/') && token.indexOf('/', 1) === -1 && !token.endsWith('/')) return null;
+      return { token, start, end: caret };
+    }
+
+    function dirPartOf(query) {
+      if (query === '~') return '~';
+      if (query === '.' || query === '..') return query;
+      const slash = query.lastIndexOf('/');
+      return slash === -1 ? '' : query.slice(0, slash + 1);
     }
 
     function formatSource(source, semantic) {
@@ -461,9 +508,20 @@
       return s;
     }
 
-    function buildPathItems(text, start, caret, query, prefix = '') {
-      const files = cached('files', getFiles) ?? [];
-      const ranked = rankPaths(files, query, 200);
+    function buildPathItems(text, start, caret, query, prefix = '', { peekDir = false } = {}) {
+      if (!query) return { mode: 'Files', items: [], total: 0 };
+      const external = !!listDir && isExternalPath(query);
+      let pool = [];
+      let effectiveQuery = query;
+      if (external) {
+        const dir = dirPartOf(query);
+        const cacheKey = 'dir:' + dir;
+        pool = cached(cacheKey, () => listDir(dir === '~' ? '~/' : dir)) ?? [];
+        if (query === '~' || query === '.' || query === '..') effectiveQuery = query + '/';
+      } else {
+        pool = cached('files', getFiles) ?? [];
+      }
+      const ranked = rankPaths(pool, effectiveQuery, 200, { peekDir });
       const items = ranked.map(({ item: f, indices }) => {
         const isDir = f.endsWith('/');
         const insert = f + (isDir ? '' : ' ');
@@ -476,19 +534,25 @@
           source: '',
           value: text.slice(0, start) + insert + text.slice(caret),
           caret: start + insert.length,
+          isDir,
         };
       });
-      return { mode: 'Files', items, total: files.length };
+      return { mode: 'Files', items, total: pool.length };
     }
+
+    let peekNext = false;
 
     function compute() {
       const text = prompt.value;
       const caret = prompt.selectionStart;
+      const peekDir = peekNext;
+      peekNext = false;
 
       // 1. Slash command name (or multi-word semantic search when first word is not an existing command).
+      // Don't treat filesystem paths like /etc/hosts or /home/user as slash commands.
       let match = /^\/([\w:.-]*)$/.exec(text);
       if (!match && text.startsWith('/') && !text.includes('\n')) {
-        const multi = /^\/([^\s]+)\s+(.+)$/.exec(text);
+        const multi = /^\/([^\s/]+)\s+(.+)$/.exec(text);
         if (multi && !isKnownCommand(multi[1]) && !argProviders.has(multi[1])) {
           match = [text, text.slice(1)];
         }
@@ -521,19 +585,19 @@
         return { mode: title, items, total: raw.length };
       }
 
-      // 3. Explicit @ file/folder references anywhere in the message.
-      match = /(?:^|\s)@([^\s@]*)$/.exec(text.slice(0, caret));
+      // 3. Explicit @ file/folder references anywhere in the message (quiet until user types a character).
+      match = /(?:^|\s)@([^\s@]+)$/.exec(text.slice(0, caret));
       if (match) {
         pathTabToken = null;
         const start = caret - match[1].length;
-        return buildPathItems(text, start, caret, match[1], '@');
+        return buildPathItems(text, start, caret, match[1], '@', { peekDir });
       }
 
       // 4. Bare-path Tab completion (#95) while active.
       if (pathTabToken) {
         const current = barePathAtCaret(text, caret);
         if (current && current.start === pathTabToken.start) {
-          return buildPathItems(text, current.start, current.end, current.token, '');
+          return buildPathItems(text, current.start, current.end, current.token, '', { peekDir });
         }
         pathTabToken = null;
       }
@@ -591,7 +655,7 @@
       const item = menuItems[i];
       if (!item) return;
       const { value, caret = value.length } = item;
-      const keepPathMode = !!pathTabToken && item.source === 'folder';
+      const keepPathMode = !!pathTabToken && !!item.isDir;
       prompt.value = value;
       prompt.setSelectionRange(caret, caret);
       prompt.focus();
@@ -602,20 +666,37 @@
       } else {
         pathTabToken = null;
       }
+      // Vertico-style: after completing a folder, stay quiet until the next letter or explicit Tab.
+      peekNext = false;
       update({ force: true });
     }
 
-    function triggerBarePathTab() {
+    function triggerPathTab() {
       const text = prompt.value, caret = prompt.selectionStart;
+      // Handle explicit @path Tab peek as well as bare/external path Tab completion (~/, /abs/, ../, ./).
+      const atMatch = /(?:^|\s)@([^\s@]+)$/.exec(text.slice(0, caret));
+      if (atMatch) {
+        const query = atMatch[1], start = caret - query.length;
+        const external = !!listDir && isExternalPath(query);
+        const dir = external ? dirPartOf(query) : null;
+        const list = external ? cached('dir:' + dir, () => listDir(dir === '~' ? '~/' : dir), () => { peekNext = true; update({ force: true }); }) : cached('files', getFiles, () => { peekNext = true; update({ force: true }); });
+        if (!list) return true;
+        const { items } = buildPathItems(text, start, caret, query, '@', { peekDir: true });
+        if (!items.length) return false;
+        if (items.length === 1) { menuItems = items; menuIndex = 0; pick(0); return true; }
+        menuIndex = 0; peekNext = true; update({ force: true });
+        return true;
+      }
       const candidate = barePathAtCaret(text, caret);
       if (!candidate) return false;
-      const files = cached('files', getFiles, () => {
-        // Re-check once files finish loading so Tab feels instantaneous.
-        if (pathTabToken) update({ force: true });
-      });
+      const external = !!listDir && isExternalPath(candidate.token);
+      const dir = external ? dirPartOf(candidate.token) : null;
+      const list = external
+        ? cached('dir:' + dir, () => listDir(dir === '~' ? '~/' : dir), () => { if (pathTabToken) { peekNext = true; update({ force: true }); } })
+        : cached('files', getFiles, () => { if (pathTabToken) { peekNext = true; update({ force: true }); } });
       pathTabToken = { start: candidate.start };
-      if (!files) return true; // Loading in background; picker will open on arrival.
-      const { items } = buildPathItems(text, candidate.start, candidate.end, candidate.token, '');
+      if (!list) return true;
+      const { items } = buildPathItems(text, candidate.start, candidate.end, candidate.token, '', { peekDir: true });
       if (!items.length) { pathTabToken = null; return false; }
       if (items.length === 1) {
         menuItems = items;
@@ -624,6 +705,7 @@
         return true;
       }
       menuIndex = 0;
+      peekNext = true;
       update({ force: true });
       return true;
     }
@@ -649,7 +731,7 @@
           return true;
         }
       } else if (event.key === 'Tab' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        if (triggerBarePathTab()) {
+        if (triggerPathTab()) {
           event.preventDefault();
           return true;
         }
@@ -670,7 +752,7 @@
     };
   }
 
-  const api = { create, fuzzyScore, semanticScore, rankItems, rankPaths, CONCEPTS };
+  const api = { create, fuzzyScore, semanticScore, rankItems, rankPaths, isExternalPath, CONCEPTS };
   if (typeof window !== 'undefined') window.PromptPicker = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

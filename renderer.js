@@ -2754,6 +2754,7 @@ const promptPicker = PromptPicker.create({
   getActive: () => active,
   rpc: (type, args, chat) => rpc(type, args, chat),
   getFiles: () => pi.files(),
+  listDir: dir => pi.listDir(dir),
 });
 const hideMenu = () => promptPicker.hide();
 const updateMenu = () => promptPicker.update();

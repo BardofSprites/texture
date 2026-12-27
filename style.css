@@ -665,11 +665,11 @@ footer { position: relative; padding: 8px 0 10px; }
 .command-picker-bar { position: absolute; inset: 0; pointer-events: none; z-index: 11; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1; }
 .command-picker-bar[hidden] { display: none; }
 .command-bar-count { position: absolute; bottom: -5px; right: 12px; padding: 0 6px; background: var(--bg); color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#command-menu { max-height: min(360px, 48vh); overflow: auto; margin: 0; padding: 8px 0 10px; list-style: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid color-mix(in srgb, var(--muted) 42%, var(--line)); border-radius: 0; pointer-events: auto; }
+#command-menu { max-height: min(320px, 44vh); overflow: auto; margin: 0; padding: 6px 0; list-style: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid color-mix(in srgb, var(--muted) 42%, var(--line)); border-radius: 0; pointer-events: auto; }
 #command-menu[hidden] { display: none; }
-#command-menu li { position: relative; display: flex; align-items: center; gap: 14px; padding: 4px 14px 4px 28px; cursor: pointer; line-height: 1.45; }
+#command-menu li { position: relative; display: flex; align-items: center; gap: 12px; padding: 3px 12px 3px 26px; cursor: pointer; line-height: 1.45; }
 #command-menu li[aria-selected="true"] { background: color-mix(in srgb, var(--text) 9%, transparent); }
-.command-caret { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 13px; height: 13px; color: var(--accent); opacity: 0; pointer-events: none; }
+.command-caret { position: absolute; left: 8px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 13px; height: 13px; color: var(--accent); opacity: 0; pointer-events: none; }
 .command-caret svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 #command-menu li[aria-selected="true"] .command-caret { opacity: 1; }
 @media (hover: hover) { #command-menu li:hover:not([aria-selected="true"]) { background: color-mix(in srgb, var(--text) 4.5%, transparent); } }

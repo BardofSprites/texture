@@ -1,6 +1,6 @@
 // Tests for prompt-picker.js: fuzzy scoring, semantic/intent matching, path ranking, and UI/Tab completion behavior.
 const assert = require('node:assert/strict');
-const { fuzzyScore, semanticScore, rankItems, rankPaths } = require('../prompt-picker.js');
+const { fuzzyScore, semanticScore, rankItems, rankPaths, isExternalPath } = require('../prompt-picker.js');
 
 const builtins = [
   { name: 'new', description: 'Start a new chat', source: 'texture' },
@@ -66,10 +66,33 @@ const withPlugin = [...builtins, { name: 'canvas', description: 'Open drawing bo
 assert.equal(rankItems(withPlugin, 'excalidraw', c => c.name, { semantic: true, desc: c => c.description })[0]?.item.name, 'canvas');
 
 // Path ranking prioritizes basename and shallow matches.
-const paths = ['docs/', 'docs/android.md', 'docs/server.md', 'tools/', 'tools/files-test.cjs', 'file-view.js', 'deep/nested/file-view.js', 'main.cjs'];
+const paths = ['docs/', 'docs/android.md', 'docs/server.md', 'docs/sub/', 'docs/sub/deep.md', 'tools/', 'tools/files-test.cjs', 'tools/file-fixtures.cjs', 'file-view.js', 'deep/nested/file-view.js', 'main.cjs'];
+assert.equal(rankPaths(paths, '').length, 0); // Nothing shown by default.
+assert.equal(rankPaths(paths, 'docs/').length, 0); // Quiet after completing a dir until typing or explicit Tab peek.
+assert.deepEqual(rankPaths(paths, 'docs/', 50, { peekDir: true }).map(r => r.item), ['docs/sub/', 'docs/android.md', 'docs/server.md']);
+assert.deepEqual(rankPaths(paths, 'docs/s').map(r => r.item), ['docs/sub/', 'docs/server.md', 'docs/sub/deep.md']);
+assert.equal(rankPaths(paths, 'docs/se')[0].item, 'docs/server.md');
+assert.equal(rankPaths(paths, 'to')[0].item, 'tools/');
 assert.equal(rankPaths(paths, 'mai')[0].item, 'main.cjs');
 assert.equal(rankPaths(paths, 'fv')[0].item, 'file-view.js');
 assert.equal(rankPaths(paths, 'srv')[0].item, 'docs/server.md');
 assert.equal(rankPaths(paths, 'ft')[0].item, 'tools/files-test.cjs');
+
+// External path detection for ~/ , /abs/ , ../ , ./ Tab completion.
+assert.equal(isExternalPath('~/'), true);
+assert.equal(isExternalPath('~/Downloads/'), true);
+assert.equal(isExternalPath('~'), true);
+assert.equal(isExternalPath('/etc/'), true);
+assert.equal(isExternalPath('/home/user/.config'), true);
+assert.equal(isExternalPath('../'), true);
+assert.equal(isExternalPath('./src'), true);
+assert.equal(isExternalPath('docs/server.md'), false);
+assert.equal(isExternalPath('main.cjs'), false);
+
+// External directory ranking works with ~/ and /abs/ prefixes.
+const homeEntries = ['~/Desktop/', '~/Documents/', '~/Downloads/', '~/.bashrc', '~/notes.md'];
+assert.deepEqual(rankPaths(homeEntries, '~/', 50, { peekDir: true }).map(r => r.item), ['~/Desktop/', '~/Documents/', '~/Downloads/', '~/.bashrc', '~/notes.md']);
+assert.equal(rankPaths(homeEntries, '~/Do')[0].item, '~/Documents/');
+assert.equal(rankPaths(homeEntries, '~/Dow')[0].item, '~/Downloads/');
 
 console.log('prompt-picker-test: all assertions passed');
