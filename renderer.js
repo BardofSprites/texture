@@ -2099,6 +2099,73 @@ async function newChatIn(cwd) {
     error(cleanError(err));
   } finally { openingElsewhere = null; }
 }
+// Generic sidebar hooks so plugins (bookmarks, scoped workspaces, archive/delete) can render pinned sections,
+// add per-chat row actions, and apply a beframe-style scope filter without touching history internals.
+const sidebarRowActions = [];
+let sidebarScopeFilter = null;
+const sidebarRowKey = row => row?.path ? ((row.device ?? 'local') + '\n' + row.path) : null;
+const normalizeSidebarRow = row => {
+  const current = !!(row.chat && row.chat === active && !view);
+  const busy = !!(row.chat?.busy || (!row.chat && row.working));
+  const watching = !!row.chat?.monitors?.length;
+  const unreadKind = unread.has(row.path) ? 'done' : (row.unread || null);
+  return {
+    key: sidebarRowKey(row),
+    path: row.path ?? null,
+    device: row.device ?? 'local',
+    label: row.label,
+    title: row.title ?? row.label,
+    cwd: row.here === false ? row.cwd : $('cwd').title,
+    folder: row.here === false ? row.folder : $('cwd').textContent,
+    modified: row.modified ?? 0,
+    parent: row.parent ?? null,
+    branch: row.branch ?? null,
+    active: current,
+    busy,
+    watching,
+    unread: unreadKind,
+    _raw: row,
+  };
+};
+window.textureSidebar = {
+  get slot() { return $('sidebar-plugins'); },
+  get smokeTest() { return smokeTest; },
+  ago: ts => ts ? ago(ts) : '',
+  keyOf: (device, path) => path ? ((device ?? 'local') + '\n' + path) : null,
+  registerRowAction(fn) {
+    if (typeof fn !== 'function') return () => {};
+    sidebarRowActions.push(fn);
+    renderHistory();
+    return () => {
+      const i = sidebarRowActions.indexOf(fn);
+      if (i !== -1) sidebarRowActions.splice(i, 1);
+      renderHistory();
+    };
+  },
+  setFilter(fn) {
+    sidebarScopeFilter = typeof fn === 'function' ? fn : null;
+    renderHistory();
+  },
+  openChat(info) {
+    if (!info) return;
+    if (info._raw?.chat) return activate(info._raw.chat);
+    const open = info.path && [...chats.values()].find(c => c.sessionFile === info.path);
+    if (open) return activate(open);
+    if (info.path) return openSaved(info.path);
+  },
+  getActiveChat() {
+    if (!active?.sessionFile) return null;
+    const s = sessions.find(x => x.path === active.sessionFile);
+    return normalizeSidebarRow({
+      ...(s ?? {}),
+      path: active.sessionFile,
+      label: s?.name || s?.title || active.title || 'Untitled chat',
+      chat: active,
+    });
+  },
+  refresh: () => renderHistory(),
+  notice: msg => notice(msg),
+};
 function renderHistory() {
   const open = [...chats.values()];
   const rows = sessions.map(s => ({ ...s, label: s.name || s.title || 'Untitled chat', chat: open.find(c => c.sessionFile === s.path) }));
@@ -2140,12 +2207,34 @@ function renderHistory() {
     button.onclick = () => row.chat ? activate(row.chat) : openSaved(row.path);
     button.disabled = current;
     li.append(button);
+    if (sidebarRowActions.length) {
+      const info = normalizeSidebarRow(row);
+      const wrap = document.createElement('div');
+      wrap.className = 'history-row-actions';
+      for (const fn of sidebarRowActions) {
+        try {
+          const el = fn(info);
+          if (el) wrap.append(el);
+        } catch (err) { console.error('[sidebar action]', err); }
+      }
+      if (wrap.childNodes.length) { li.classList.add('history-row'); li.append(wrap); }
+    }
     return li;
   };
+  if (typeof plugins !== 'undefined') {
+    plugins.emit('history:render', {
+      rows: rows.map(normalizeSidebarRow),
+      searching: !!search.query,
+      filtered: !!sidebarScopeFilter,
+    });
+  }
   if (search.query) return renderSearch(rows, historyItem);
+  const visibleRows = sidebarScopeFilter ? rows.filter(row => {
+    try { return !!sidebarScopeFilter(normalizeSidebarRow(row)); } catch { return true; }
+  }) : rows;
   const here = $('cwd').title;
-  const groups = new Map([[here, { cwd: here, folder: $('cwd').textContent, rows: [] }]]);
-  for (const row of rows) {
+  const groups = new Map(sidebarScopeFilter ? [] : [[here, { cwd: here, folder: $('cwd').textContent, rows: [] }]]);
+  for (const row of visibleRows) {
     const cwd = row.here === false ? row.cwd : here;
     if (!groups.has(cwd)) groups.set(cwd, { cwd, folder: row.folder, rows: [] });
     groups.get(cwd).rows.push(row);

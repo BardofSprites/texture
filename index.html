@@ -30,6 +30,7 @@
   <script defer src="scheduled.js"></script>
   <script defer src="file-cards.js"></script>
   <script defer src="browser-pane.js"></script>
+  <script defer src="bookmarks.js"></script>
 </head>
 <body>
   <aside class="sidebar" id="sidebar">
@@ -42,6 +43,7 @@
         <button id="scheduled-nav" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>Scheduled<span id="scheduled-mark" class="nav-mark" role="img" hidden></span></button>
         <button id="usage-nav" class="nav-item"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M16 8h-6a2 2 0 1 0 0 4h4a2 2 0 1 1 0 4H8"/><path d="M12 18V6"/></svg></span>Usage</button>
       </nav>
+      <div id="sidebar-plugins" class="sidebar-plugins"></div>
       <div class="folder-head" hidden><button type="button" class="folder-toggle" id="cwd-toggle" aria-expanded="true"><i class="folder-chevron" data-lucide="chevron-down" aria-hidden="true"></i><span id="cwd"></span></button><button type="button" class="folder-new" id="cwd-new" title="New chat in this folder" aria-label="New chat in this folder"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button></div>
       <ul id="history" class="history" aria-label="Chat history"></ul>
     </div>
