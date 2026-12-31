@@ -122,7 +122,7 @@ const { create, extensionOf } = require('../plugins.js');
     title: 'Attach to chat',
     description: 'Send item to active prompt',
     keywords: ['send', 'include'],
-    accepts: ['file', 'selection'],
+    accepts: ['file', 'selection', 'text'],
     run: item => { attached = item; host.sendContext(item); },
   });
   const forCsv = host.actionsFor(csvItem);
@@ -137,6 +137,8 @@ const { create, extensionOf } = require('../plugins.js');
   host.registerAction({ id: 'bad:action', title: 'Bad', run: () => { throw Error('action failed'); } });
   assert.equal(await host.runAction('bad:action'), null);
   assert.ok(errors.some(e => e.context === 'action.run:bad:action'));
+  // runAction enforces accepts when an item is passed.
+  await assert.rejects(() => host.runAction('chat:attach', { type: 'url', url: 'https://example.com' }), /does not accept item type "url"/);
 
   // promptPicker integration registers buffer and action sources.
   const registeredSources = new Map();
@@ -207,11 +209,20 @@ const { create, extensionOf } = require('../plugins.js');
   assert.ok(html.includes('id="texture-theme"') && html.includes(':root{--paper:#111}'));
   assert.ok(html.includes('<script data-texture-lib="lucide"></script>'));
   assert.ok(html.includes('window.texturePlugin') && html.includes('storage:') && html.includes('methods: {}'));
+  assert.ok(html.includes('apiVersion: 1'));
   assert.ok(html.includes('onEvent:') && html.includes('"browser-view"'));
   assert.ok(html.includes("data.kind === 'call'") && html.includes("data.kind === 'theme'") && html.includes("data.kind === 'event'"));
   assert.ok(html.includes('console.log(1)') && html.includes('body{color:red}'));
+  // Truthful ready handshake: __ready() runs in a trailing <script> AFTER the plugin code executes.
+  assert.ok(html.indexOf('console.log(1)') < html.indexOf('<script>window.texturePlugin.__ready();</script>'));
 
-  // Capability gating: browser-view requests and events are gated explicitly.
+  // Capability registry, request/event gating, event namespacing, and action scoping.
+  assert.equal(host.API_VERSION, 1);
+  assert.equal(host.isKnownCapability('browser-view'), true);
+  assert.equal(host.isKnownCapability('chat-context'), true);
+  assert.equal(host.isKnownCapability('host-open'), true);
+  assert.equal(host.isKnownCapability('host-actions'), true);
+  assert.equal(host.isKnownCapability('nonexistent'), false);
   assert.equal(host.requiredCapabilityForRequest('browser.open'), 'browser-view');
   assert.equal(host.requiredCapabilityForRequest('browser.go'), 'browser-view');
   assert.equal(host.requiredCapabilityForRequest('browser.place'), 'browser-view');
@@ -223,6 +234,40 @@ const { create, extensionOf } = require('../plugins.js');
   assert.doesNotThrow(() => host.assertCapability({ id: 'ok', capabilities: ['browser-view'] }, 'browser-view'));
   assert.throws(() => host.assertCapability({ id: 'nope', capabilities: [] }, 'browser-view'), /browser-view/);
   assert.throws(() => host.assertCapability({ id: 'nope' }, 'browser-view'), /browser-view/);
+  assert.equal(host.canEmitEvent({ pluginId: 'demo' }, 'demo:updated'), true);
+  assert.equal(host.canEmitEvent({ pluginId: 'demo' }, 'demo2:updated'), false);
+  assert.equal(host.canEmitEvent({ pluginId: 'demo' }, 'buffer:open'), false);
+  assert.equal(host.canEmitEvent({ pluginId: 'demo' }, 'browser:state'), false);
+  assert.equal(host.canRunAction({ pluginId: 'demo', capabilities: [] }, 'demo:ping'), true);
+  assert.equal(host.canRunAction({ pluginId: 'demo', capabilities: [] }, 'chat:attach'), false);
+  assert.equal(host.canRunAction({ pluginId: 'demo', capabilities: ['host-actions'] }, 'chat:attach'), true);
+
+  // Setup failure: partial registrations are rolled back, plugin is marked disabled with error, plugin:error emitted.
+  const pluginErrors = [];
+  const offPluginErr = host.on('plugin:error', e => pluginErrors.push(e));
+  let partialDisposed = false;
+  host.registerPlugin({ id: 'broken', name: 'Broken Plugin', version: '0.1.0' }, scoped => {
+    scoped.registerBuffer({ id: 'half', title: 'Half Buffer', placement: 'side' });
+    scoped.on('broken:evt', () => {});
+    scoped.on('test:partial', () => {});
+    throw Error('boom during setup');
+  });
+  const brokenInfo = host.listPlugins().find(p => p.id === 'broken');
+  assert.equal(brokenInfo.enabled, false);
+  assert.equal(brokenInfo.error, 'boom during setup');
+  assert.equal(host.getBuffer('broken:half'), null);
+  assert.equal(pluginErrors.length, 1);
+  assert.equal(pluginErrors[0].id, 'broken');
+  // Re-registering/unloading clears the error entry.
+  assert.equal(host.setPluginEnabled('broken', false), false);
+  assert.equal(host.listPlugins().find(p => p.id === 'broken').error, null);
+  offPluginErr();
+  // Clean up via unregister returned by registerPlugin
+  host.registerPlugin({ id: 'broken-dispose', name: 'Broken Dispose', version: '0.1.0' }, () => {
+    return () => { partialDisposed = true; };
+  });
+  assert.equal(host.unloadPlugin('broken-dispose'), true);
+  assert.equal(partialDisposed, true);
 
   // Buffer & action slash aliases: normalized, deduplicated, exposed in picker and runnable via runSlashCommand.
   let aliasContext = null;

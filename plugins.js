@@ -4,17 +4,28 @@
 (() => {
   'use strict';
 
+  const API_VERSION = 1;
   const DEFAULT_PLACEMENTS = new Set(['main', 'side', 'window', 'either']);
-  const REQUEST_CAPABILITIES = {
+  const CAPABILITIES = Object.freeze({
+    'browser-view': 'Open, navigate, and embed Texture’s browser view and external links.',
+    'chat-context': 'Add files, folders, or text snippets to the active prompt composer.',
+    'host-open': 'Ask Texture to open files, URLs, or matching buffers.',
+    'host-actions': 'Run actions registered by Texture or other plugins.',
+  });
+  const REQUEST_CAPABILITIES = Object.freeze({
     'browser.open': 'browser-view',
     'browser.go': 'browser-view',
     'browser.place': 'browser-view',
     'browser.close': 'browser-view',
     'browser.openExternal': 'browser-view',
-  };
-  const EVENT_CAPABILITIES = {
+  });
+  const EVENT_CAPABILITIES = Object.freeze({
     'browser:state': 'browser-view',
-  };
+  });
+
+  function isKnownCapability(cap) {
+    return typeof cap === 'string' && Object.hasOwn(CAPABILITIES, cap);
+  }
 
   function requiredCapabilityForRequest(kind) {
     return Object.hasOwn(REQUEST_CAPABILITIES, kind) ? REQUEST_CAPABILITIES[kind] : null;
@@ -30,6 +41,18 @@
     if (!granted.includes(capability)) {
       throw Error(`Plugin "${meta?.id ?? meta?.pluginId ?? 'unknown'}" does not have the "${capability}" capability.`);
     }
+  }
+
+  function canEmitEvent(meta, event) {
+    const id = meta?.pluginId ?? meta?.id;
+    return typeof id === 'string' && !!id && typeof event === 'string' && event.startsWith(id + ':');
+  }
+
+  function canRunAction(meta, actionId) {
+    const id = meta?.pluginId ?? meta?.id;
+    if (typeof id === 'string' && id && typeof actionId === 'string' && actionId.startsWith(id + ':')) return true;
+    const granted = Array.isArray(meta?.capabilities) ? meta.capabilities : [];
+    return granted.includes('host-actions');
   }
 
   function normalizeItem(item) {
@@ -65,6 +88,7 @@
     const openOverrides = new Map(); // resource type or lowercase extension -> bufferId
     const loadedPlugins = new Map(); // pluginId -> { meta, disposers: [] }
     const pluginRegistry = new Map(); // pluginId -> { meta, setupFn }
+    const pluginErrors = new Map(); // pluginId -> error message
     const disabledPlugins = new Set(); // pluginId
     const pickerUnsubscribers = [];
 
@@ -315,7 +339,12 @@
     async function runAction(id, item) {
       const entry = actions.get(id);
       if (!entry) throw Error(`Unknown action "${id}".`);
-      if (item !== undefined) normalizeItem(item);
+      if (item !== undefined) {
+        normalizeItem(item);
+        if (entry.accepts.length && !entry.accepts.includes('*') && !entry.accepts.includes(item.type)) {
+          throw Error(`Action "${id}" does not accept item type "${item.type}".`);
+        }
+      }
       return await safeAsync(`action.run:${id}`, () => entry.run(item, host), null);
     }
 
@@ -415,7 +444,7 @@
       }
       for (const a of actions.values()) {
         if (matches(a)) {
-          runAction(a.id, itemFromArgs(a.accepts, args));
+          runAction(a.id, itemFromArgs(a.accepts, args)).catch(err => onError(err, `runSlashCommand:${a.id}`));
           return true;
         }
       }
@@ -461,12 +490,26 @@
     function activatePlugin(pluginId) {
       const entry = pluginRegistry.get(pluginId);
       if (!entry || loadedPlugins.has(pluginId)) return false;
+      pluginErrors.delete(pluginId);
       const record = { meta: { ...entry.meta }, disposers: [] };
       loadedPlugins.set(pluginId, record);
       const scoped = scopedHost(pluginId);
       if (typeof entry.setupFn === 'function') {
-        const cleanup = safe(`plugin.setup:${pluginId}`, () => entry.setupFn(scoped));
-        if (typeof cleanup === 'function') record.disposers.push(cleanup);
+        try {
+          const cleanup = entry.setupFn(scoped);
+          if (typeof cleanup === 'function') record.disposers.push(cleanup);
+        } catch (err) {
+          const message = err?.message ?? String(err);
+          onError(err, `plugin.setup:${pluginId}`);
+          loadedPlugins.delete(pluginId);
+          while (record.disposers.length) {
+            const dispose = record.disposers.pop();
+            safe(`plugin.dispose:${pluginId}`, dispose);
+          }
+          pluginErrors.set(pluginId, message);
+          emit('plugin:error', { id: pluginId, name: entry.meta.name ?? pluginId, error: message });
+          return false;
+        }
       }
       emit('plugin:load', { id: pluginId, name: entry.meta.name ?? pluginId });
       return true;
@@ -478,6 +521,7 @@
         return activatePlugin(pluginId);
       }
       disabledPlugins.add(pluginId);
+      pluginErrors.delete(pluginId);
       return unloadPlugin(pluginId);
     }
 
@@ -486,10 +530,12 @@
         throw Error('Plugin metadata requires a non-empty string "id".');
       }
       if (loadedPlugins.has(meta.id)) unloadPlugin(meta.id);
+      pluginErrors.delete(meta.id);
       pluginRegistry.set(meta.id, { meta: { ...meta }, setupFn });
       if (!isDisabled(meta.id)) activatePlugin(meta.id);
       return () => {
         pluginRegistry.delete(meta.id);
+        pluginErrors.delete(meta.id);
         return unloadPlugin(meta.id);
       };
     }
@@ -499,10 +545,15 @@
         id: r.meta.id,
         name: r.meta.name ?? r.meta.id,
         version: r.meta.version ?? '0.0.0',
+        apiVersion: r.meta.apiVersion ?? API_VERSION,
         description: r.meta.description ?? '',
         capabilities: Array.isArray(r.meta.capabilities) ? [...r.meta.capabilities] : [],
+        grantedCapabilities: Array.isArray(r.meta.grantedCapabilities)
+          ? [...r.meta.grantedCapabilities]
+          : (Array.isArray(r.meta.capabilities) ? [...r.meta.capabilities] : []),
         sandbox: r.meta.sandbox !== false,
         enabled: loadedPlugins.has(r.meta.id),
+        error: pluginErrors.get(r.meta.id) ?? null,
       }));
     }
 
@@ -534,6 +585,7 @@
   const eventListeners = new Map();
   const pending = new Map();
   let nextRequest = 0;
+  let readySent = false;
   const send = (kind, payload) => parent.postMessage({ texturePlugin: init.pluginId, bufferId: init.bufferId, kind, payload }, '*');
   const request = (kind, payload) => new Promise((resolve, reject) => {
     const id = ++nextRequest;
@@ -541,6 +593,7 @@
     send('request', { id, kind, payload });
   });
   window.texturePlugin = {
+    apiVersion: ${API_VERSION},
     pluginId: init.pluginId,
     bufferId: init.bufferId,
     context: init.context,
@@ -569,6 +622,7 @@
       };
     },
     onContext: (fn) => { listeners.add(fn); if (init.context) fn(init.context); return () => listeners.delete(fn); },
+    __ready: () => { if (!readySent) { readySent = true; send('ready', {}); } },
   };
   addEventListener('message', (ev) => {
     const data = ev.data;
@@ -606,9 +660,8 @@
       else waiting.reject(Error(data.payload.error || 'Plugin request failed'));
     }
   });
-  send('ready', {});
 })();`;
-      return `<!doctype html><html><head><meta charset="utf-8"><style id="texture-theme">${safeTheme}</style><style>body{margin:0;background:var(--paper,transparent);color:var(--text,inherit);font:13px/1.45 system-ui,sans-serif;}${safeCss}</style></head><body><div id="root"></div><script data-texture-lib="lucide"></script><script>${bridge}</script><script>${safeCode}</script></body></html>`;
+      return `<!doctype html><html><head><meta charset="utf-8"><style id="texture-theme">${safeTheme}</style><style>body{margin:0;background:var(--paper,transparent);color:var(--text,inherit);font:13px/1.45 system-ui,sans-serif;}${safeCss}</style></head><body><div id="root"></div><script data-texture-lib="lucide"></script><script>${bridge}</script><script>${safeCode}</script><script>window.texturePlugin.__ready();</script></body></html>`;
     }
 
     const host = {
@@ -637,15 +690,31 @@
       listPlugins,
       matcherFromManifest,
       buildSandboxHTML,
+      API_VERSION,
+      CAPABILITIES,
+      isKnownCapability,
       requiredCapabilityForRequest,
       requiredCapabilityForEvent,
       assertCapability,
+      canEmitEvent,
+      canRunAction,
     };
 
     return host;
   }
 
-  const api = { create, extensionOf, requiredCapabilityForRequest, requiredCapabilityForEvent, assertCapability };
+  const api = {
+    create,
+    extensionOf,
+    API_VERSION,
+    CAPABILITIES,
+    isKnownCapability,
+    requiredCapabilityForRequest,
+    requiredCapabilityForEvent,
+    assertCapability,
+    canEmitEvent,
+    canRunAction,
+  };
   if (typeof window !== 'undefined') window.TexturePlugins = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

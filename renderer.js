@@ -2855,9 +2855,32 @@ const disabledPlugins = (() => {
 function saveDisabledPlugins() {
   try { localStorage.setItem('disabledPlugins', JSON.stringify([...disabledPlugins])); } catch {}
 }
+const pluginGrants = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem('pluginCapabilityGrants') || '{}');
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  } catch { return {}; }
+})();
+function savePluginGrants() {
+  try { localStorage.setItem('pluginCapabilityGrants', JSON.stringify(pluginGrants)); } catch {}
+}
+const pluginPendingApprovals = new Map(); // pluginId -> string[] (capabilities declared but not yet granted)
+function getGrantedCapabilities(plugin) {
+  const declared = Array.isArray(plugin?.capabilities) ? plugin.capabilities : [];
+  if (!declared.length) return [];
+  const stored = Array.isArray(pluginGrants[plugin.id]) ? new Set(pluginGrants[plugin.id]) : null;
+  if (!stored) return [];
+  return declared.filter(c => stored.has(c));
+}
+function unapprovedCapabilities(plugin) {
+  const declared = Array.isArray(plugin?.capabilities) ? plugin.capabilities : [];
+  if (!declared.length) return [];
+  const stored = Array.isArray(pluginGrants[plugin.id]) ? new Set(pluginGrants[plugin.id]) : new Set();
+  return declared.filter(c => !stored.has(c));
+}
 const plugins = TexturePlugins.create({
   onError: (err, context) => console.error('[plugins]', context, err),
-  isPluginDisabled: id => disabledPlugins.has(id),
+  isPluginDisabled: id => disabledPlugins.has(id) || pluginPendingApprovals.has(id),
   mountHost: (def, { placement }) => {
     if (def.selfMounted) return null;
     const existing = placement === 'main' ? $(def.id) : null;
@@ -3042,13 +3065,33 @@ addEventListener('message', event => {
       iframe.contentWindow?.postMessage({ textureHost: true, ...msg }, '*');
     }
   } else if (data.kind === 'emit' && typeof p.event === 'string') {
+    if (!plugins.canEmitEvent(meta, p.event)) {
+      console.warn(`Plugin "${meta.pluginId}" cannot emit non-namespaced event "${p.event}".`);
+      return;
+    }
     plugins.emit(p.event, p.payload);
   } else if (data.kind === 'open' && p.item) {
-    plugins.open(p.item, p.opts);
+    try {
+      plugins.assertCapability(meta, 'host-open');
+      plugins.open(p.item, p.opts);
+    } catch (err) {
+      console.warn(cleanError(err));
+      return;
+    }
   } else if (data.kind === 'sendContext' && p.item) {
-    plugins.sendContext(p.item, p.targetId);
+    try {
+      plugins.assertCapability(meta, 'chat-context');
+      plugins.sendContext(p.item, p.targetId);
+    } catch (err) {
+      console.warn(cleanError(err));
+      return;
+    }
   } else if (data.kind === 'runAction' && typeof p.id === 'string') {
-    plugins.runAction(p.id, p.item);
+    if (!plugins.canRunAction(meta, p.id)) {
+      console.warn(`Plugin "${meta.pluginId}" does not have the "host-actions" capability to run "${p.id}".`);
+      return;
+    }
+    plugins.runAction(p.id, p.item).catch(err => console.warn(cleanError(err)));
   } else if (data.kind === 'subscribe' && typeof p.event === 'string') {
     const required = plugins.requiredCapabilityForEvent(p.event);
     if (!required) return; // only explicitly allowed capability events may cross into sandboxed iframes
@@ -3140,6 +3183,7 @@ addEventListener('message', event => {
 
 async function loadExternalPlugins() {
   for (const id of [...externalPluginIds]) { plugins.unloadPlugin(id); externalPluginIds.delete(id); }
+  pluginPendingApprovals.clear();
   browserViewBuffers.clear();
   pluginLoadErrors = [];
   if (!pi.plugins) return { plugins: [], errors: [], dir: '' };
@@ -3152,7 +3196,10 @@ async function loadExternalPlugins() {
       pluginLoadErrors.push({ folder: plugin.id, message: 'Unsandboxed plugins are disabled under strict CSP (set sandbox: true).' });
       continue;
     }
-    plugins.registerPlugin(plugin, scoped => {
+    const grantedCapabilities = getGrantedCapabilities(plugin);
+    const pendingCapabilities = unapprovedCapabilities(plugin);
+    if (pendingCapabilities.length) pluginPendingApprovals.set(plugin.id, pendingCapabilities);
+    plugins.registerPlugin({ ...plugin, grantedCapabilities }, scoped => {
       const specs = plugin.buffers?.length
         ? plugin.buffers
         : [{ id: plugin.id, title: plugin.name, description: plugin.description, placement: 'side' }];
@@ -3182,7 +3229,7 @@ async function loadExternalPlugins() {
             };
           }
         }
-        const capabilities = Array.isArray(plugin.capabilities) ? [...plugin.capabilities] : [];
+        const capabilities = [...grantedCapabilities];
         if (capabilities.includes('browser-view')) browserViewBuffers.add(bufferId);
         scoped.registerBuffer({
           id: bufferId,
@@ -3258,17 +3305,26 @@ plugins.registerAction({
   source: 'texture',
   accepts: ['text'],
   run: async item => {
+    const formatPluginLine = p => {
+      const status = p.error
+        ? ` [error: ${p.error}]`
+        : pluginPendingApprovals.has(p.id)
+          ? ` [needs approval: ${pluginPendingApprovals.get(p.id).join(', ')}]`
+          : p.enabled ? '' : ' [disabled]';
+      return `${p.name} (${p.id} v${p.version})${status}`;
+    };
     const arg = (item?.text ?? '').trim().toLowerCase();
     if (arg === 'reload') {
       await loadExternalPlugins();
       const loaded = plugins.listPlugins();
       const lines = [`Reloaded ${loaded.length} plugin${loaded.length === 1 ? '' : 's'}${pluginDirPath ? ' from ' + pluginDirPath : ''}.`];
+      for (const p of loaded) lines.push(formatPluginLine(p));
       for (const err of pluginLoadErrors) lines.push(`Error (${err.folder}): ${err.message}`);
       return notice(lines.join('\n'));
     }
     const loaded = plugins.listPlugins();
     const lines = loaded.length
-      ? loaded.map(p => `${p.name} (${p.id} v${p.version})`)
+      ? loaded.map(formatPluginLine)
       : [`No external plugins loaded${pluginDirPath ? ' in ' + pluginDirPath : ''}.`];
     for (const err of pluginLoadErrors) lines.push(`Error (${err.folder}): ${err.message}`);
     notice(lines.join('\n'));
@@ -3424,15 +3480,16 @@ function renderPluginsSettings() {
   if (!list) return;
   if (intro) {
     intro.textContent = pluginDirPath
-      ? 'Install external plugins from a local folder into ' + pluginDirPath + '.'
-      : 'Install external plugins from a local folder.';
+      ? 'Install external plugins from a GitHub link or local folder into ' + pluginDirPath + '.'
+      : 'Install external plugins from a GitHub link or local folder.';
   }
   const loaded = plugins.listPlugins();
   const rows = [];
   for (const p of loaded) {
     const isExternal = externalPluginIds.has(p.id);
+    const pending = pluginPendingApprovals.get(p.id) ?? [];
     const row = document.createElement('div');
-    row.className = 'plugin-row';
+    row.className = 'plugin-row' + (p.error ? ' plugin-row-error' : pending.length ? ' plugin-row-pending' : '');
     const main = document.createElement('div');
     main.className = 'plugin-row-main';
     const head = document.createElement('div');
@@ -3447,24 +3504,67 @@ function renderPluginsSettings() {
     meta.className = 'plugin-row-meta';
     meta.textContent = p.description || (isExternal ? 'External sandboxed plugin' : 'Built-in plugin');
     main.append(head, meta);
+    if (p.capabilities?.length) {
+      const caps = document.createElement('div');
+      caps.className = 'plugin-row-caps';
+      for (const cap of p.capabilities) {
+        const chip = document.createElement('span');
+        const approved = p.grantedCapabilities?.includes(cap);
+        chip.className = 'plugin-cap' + (approved ? ' granted' : ' pending');
+        chip.textContent = approved ? cap : 'needs approval: ' + cap;
+        chip.title = plugins.CAPABILITIES[cap] ?? cap;
+        caps.append(chip);
+      }
+      main.append(caps);
+    }
+    if (pending.length) {
+      const reqNote = document.createElement('div');
+      reqNote.className = 'plugin-row-meta';
+      reqNote.textContent = 'Requests: ' + pending.map(c => plugins.CAPABILITIES[c] ?? c).join(' ');
+      main.append(reqNote);
+    }
+    if (p.error) {
+      const errLine = document.createElement('div');
+      errLine.className = 'plugin-row-meta plugin-row-errtext';
+      errLine.textContent = 'Setup failed: ' + p.error;
+      main.append(errLine);
+    }
     row.append(main);
     const controlsWrap = document.createElement('div');
     controlsWrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex:none;';
-    const toggleBtn = document.createElement('button');
-    toggleBtn.type = 'button';
-    toggleBtn.className = 'pkg-button' + (p.enabled ? '' : ' primary');
-    toggleBtn.setAttribute('aria-pressed', String(p.enabled));
-    toggleBtn.textContent = p.enabled ? 'Disable' : 'Enable';
-    toggleBtn.onclick = () => {
-      const next = !p.enabled;
-      if (next) disabledPlugins.delete(p.id);
-      else disabledPlugins.add(p.id);
-      saveDisabledPlugins();
-      plugins.setPluginEnabled(p.id, next);
-      pluginNote((next ? 'Enabled ' : 'Disabled ') + p.name + '.');
-      renderPluginsSettings();
-    };
-    controlsWrap.append(toggleBtn);
+    if (pending.length && isExternal) {
+      const approveBtn = document.createElement('button');
+      approveBtn.type = 'button';
+      approveBtn.className = 'pkg-button primary';
+      approveBtn.textContent = 'Approve & enable';
+      approveBtn.onclick = async () => {
+        approveBtn.disabled = true;
+        pluginGrants[p.id] = [...p.capabilities];
+        savePluginGrants();
+        disabledPlugins.delete(p.id);
+        saveDisabledPlugins();
+        await loadExternalPlugins();
+        pluginNote('Approved capabilities and enabled ' + p.name + '.');
+        renderPluginsSettings();
+      };
+      controlsWrap.append(approveBtn);
+    } else {
+      const toggleBtn = document.createElement('button');
+      toggleBtn.type = 'button';
+      toggleBtn.className = 'pkg-button' + (p.enabled ? '' : ' primary');
+      toggleBtn.setAttribute('aria-pressed', String(p.enabled));
+      toggleBtn.textContent = p.enabled ? 'Disable' : 'Enable';
+      toggleBtn.onclick = () => {
+        const next = !p.enabled;
+        if (next) disabledPlugins.delete(p.id);
+        else disabledPlugins.add(p.id);
+        saveDisabledPlugins();
+        plugins.setPluginEnabled(p.id, next);
+        pluginNote((next ? 'Enabled ' : 'Disabled ') + p.name + '.');
+        renderPluginsSettings();
+      };
+      controlsWrap.append(toggleBtn);
+    }
     if (isExternal && pi.removePlugin) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
@@ -3476,6 +3576,8 @@ function renderPluginsSettings() {
           await pi.removePlugin(p.id);
           disabledPlugins.delete(p.id);
           saveDisabledPlugins();
+          delete pluginGrants[p.id];
+          savePluginGrants();
           await loadExternalPlugins();
           pluginNote('Removed ' + p.name + '.');
           renderPluginsSettings();
@@ -3540,7 +3642,10 @@ if (pluginsInstallForm) {
       const installed = await pi.installPlugin(sourcePath);
       input.value = '';
       await loadExternalPlugins();
-      pluginNote('Installed ' + installed.name + ' (' + installed.id + ' v' + installed.version + ').');
+      const pending = pluginPendingApprovals.get(installed.id) ?? [];
+      pluginNote(pending.length
+        ? 'Installed ' + installed.name + '. Review requested capabilities below and click Approve & enable.'
+        : 'Installed ' + installed.name + ' (' + installed.id + ' v' + installed.version + ').');
       renderPluginsSettings();
     } catch (err) {
       pluginNote(cleanError(err));
