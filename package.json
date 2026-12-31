@@ -66,6 +66,7 @@
       "pi/browser.mjs",
       "pi/limit.mjs",
       "pi/monitor.mjs",
+      "pi/buffers.mjs",
       "pi/branches.mjs"
     ],
     "files": [
@@ -96,6 +97,7 @@
       "pi/browser.mjs",
       "pi/limit.mjs",
       "pi/monitor.mjs",
+      "pi/buffers.mjs",
       "pi/branches.mjs",
       "preload.cjs",
       "welcome.js",

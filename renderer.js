@@ -2939,15 +2939,56 @@ plugins.registerAction({
 plugins.attachPromptPicker(promptPicker);
 window.texturePlugins = plugins;
 
+async function answerCallBuffer(chat, { id, placeholder }) {
+  let answer;
+  try {
+    const req = JSON.parse(placeholder || '{}');
+    if (req.action === 'list') {
+      answer = { result: plugins.listBuffers({ openOnly: req.openOnly !== false }) };
+    } else if (req.action === 'call') {
+      if (typeof req.buffer !== 'string' || !req.buffer.trim()) throw Error('Give a buffer id.');
+      if (typeof req.method !== 'string' || !req.method.trim()) throw Error('Give a method name.');
+      const buf = plugins.getBuffer(req.buffer);
+      if (!buf) throw Error(`Unknown buffer "${req.buffer}".`);
+      if (!buf.open) throw Error(`Buffer "${req.buffer}" is not open.`);
+      const result = await plugins.callBuffer(req.buffer, req.method, req.args ?? {});
+      answer = { result: result ?? null };
+    } else {
+      throw Error('Unknown action: use "list" or "call".');
+    }
+  } catch (err) {
+    answer = { error: cleanError(err) };
+  }
+  api(chat.device).reply(chat.id, id, JSON.stringify(answer)).catch(() => {});
+}
+
 // External plugin loader + live reload (/plugins, /plugins reload).
 // Runs plugins inside isolated sandboxed iframes (via pi.artifact + pageURL) so Texture's strict CSP stays intact.
 const externalPluginIds = new Set();
-let pluginLoadErrors = [], pluginDirPath = '';
-const pluginFrames = new Map(); // iframe -> { pluginId, bufferId, ready, initialContext, pendingContext, queue }
+let pluginLoadErrors = [], pluginDirPath = '', lastBrowserState = null;
+const pluginFrames = new Map(); // iframe -> { pluginId, bufferId, capabilities, subscriptions, ready, initialContext, pendingContext, queue }
 const pendingPluginCalls = new Map(); // callId -> { iframe, resolve, reject, timer }
+const browserViewBuffers = new Set(); // bufferIds whose plugin declares "browser-view"
 let nextPluginCallId = 0;
 const PLUGIN_STORAGE_LIMIT = 256 * 1024;
 const PLUGIN_KEY_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
+const BROWSER_GO_ACTIONS = new Set(['back', 'forward', 'reload', 'stop']);
+
+function frameCovered(r, iframe) {
+  for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8; j++) {
+    const top = document.elementFromPoint(r.x + 8 + (r.width - 16) * i / 8, r.y + 2 + (r.height - 4) * j / 8);
+    if (top !== iframe) return true;
+  }
+  return false;
+}
+
+function unsubscribePluginFrame(meta) {
+  if (!meta?.subscriptions) return;
+  for (const off of meta.subscriptions.values()) {
+    try { off(); } catch {}
+  }
+  meta.subscriptions.clear();
+}
 
 function pluginStorageKey(pluginId, key) {
   if (typeof key !== 'string' || !PLUGIN_KEY_PATTERN.test(key)) throw Error('Invalid storage key');
@@ -3008,6 +3049,30 @@ addEventListener('message', event => {
     plugins.sendContext(p.item, p.targetId);
   } else if (data.kind === 'runAction' && typeof p.id === 'string') {
     plugins.runAction(p.id, p.item);
+  } else if (data.kind === 'subscribe' && typeof p.event === 'string') {
+    const required = plugins.requiredCapabilityForEvent(p.event);
+    if (!required) return; // only explicitly allowed capability events may cross into sandboxed iframes
+    try {
+      plugins.assertCapability(meta, required);
+    } catch (err) {
+      console.warn(cleanError(err));
+      return;
+    }
+    if (!meta.subscriptions.has(p.event)) {
+      const off = plugins.on(p.event, payload => {
+        sendPluginHostMessage(iframe, { kind: 'event', payload: { event: p.event, payload } });
+      });
+      meta.subscriptions.set(p.event, off);
+    }
+    if (p.event === 'browser:state' && lastBrowserState) {
+      sendPluginHostMessage(iframe, { kind: 'event', payload: { event: 'browser:state', payload: lastBrowserState } });
+    }
+  } else if (data.kind === 'unsubscribe' && typeof p.event === 'string') {
+    const off = meta.subscriptions.get(p.event);
+    if (off) {
+      meta.subscriptions.delete(p.event);
+      try { off(); } catch {}
+    }
   } else if (data.kind === 'result' || data.kind === 'error') {
     const pending = pendingPluginCalls.get(p.id);
     if (!pending || pending.iframe !== iframe) return;
@@ -3017,8 +3082,13 @@ addEventListener('message', event => {
     else pending.reject(Error(p.error || 'Plugin method failed'));
   } else if (data.kind === 'request' && typeof p.id === 'number') {
     const reply = (kind, payload) => iframe.contentWindow?.postMessage({ textureHost: true, kind, payload: { id: p.id, ...payload } }, '*');
+    const settlePromise = promise => Promise.resolve(promise)
+      .then(result => reply('result', { result: result ?? true }))
+      .catch(err => reply('error', { error: cleanError(err) }));
     try {
       const req = p.payload ?? {};
+      const requiredCap = plugins.requiredCapabilityForRequest(p.kind);
+      if (requiredCap) plugins.assertCapability(meta, requiredCap);
       if (p.kind === 'storage.get') {
         const raw = localStorage.getItem(pluginStorageKey(meta.pluginId, req.key));
         reply('result', { result: raw === null ? null : JSON.parse(raw) });
@@ -3031,6 +3101,34 @@ addEventListener('message', event => {
       } else if (p.kind === 'storage.remove') {
         localStorage.removeItem(pluginStorageKey(meta.pluginId, req.key));
         reply('result', { result: true });
+      } else if (p.kind === 'browser.open') {
+        if (!pi.browserOpen) throw Error('Browser view is not available on this platform.');
+        const url = req.url === undefined || req.url === null || req.url === '' ? undefined : String(req.url);
+        settlePromise(pi.browserOpen(url));
+      } else if (p.kind === 'browser.go') {
+        if (!pi.browserGo) throw Error('Browser view is not available on this platform.');
+        if (!BROWSER_GO_ACTIONS.has(req.where)) throw Error('Invalid browser action: ' + String(req.where));
+        settlePromise(pi.browserGo(req.where));
+      } else if (p.kind === 'browser.place') {
+        if (!pi.browserPlace) throw Error('Browser view is not available on this platform.');
+        if (!req.rect) {
+          settlePromise(pi.browserPlace(null));
+        } else {
+          const fr = iframe.getBoundingClientRect();
+          const x = Number(req.rect.x), y = Number(req.rect.y), width = Number(req.rect.width), height = Number(req.rect.height);
+          const rect = Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(width) && Number.isFinite(height) && width > 8 && height > 8
+            ? { x: fr.x + x, y: fr.y + y, width, height }
+            : null;
+          const visible = rect && !frameCovered(rect, iframe) ? rect : null;
+          settlePromise(pi.browserPlace(visible));
+        }
+      } else if (p.kind === 'browser.close') {
+        if (!pi.browserClose) throw Error('Browser view is not available on this platform.');
+        settlePromise(pi.browserClose());
+      } else if (p.kind === 'browser.openExternal') {
+        if (!pi.openExternal) throw Error('External links are not available on this platform.');
+        if (typeof req.url !== 'string' || !/^https?:\/\//i.test(req.url)) throw Error('Only http and https URLs can be opened externally.');
+        settlePromise(pi.openExternal(req.url));
       } else {
         reply('error', { error: 'Unknown plugin request: ' + p.kind });
       }
@@ -3042,6 +3140,7 @@ addEventListener('message', event => {
 
 async function loadExternalPlugins() {
   for (const id of [...externalPluginIds]) { plugins.unloadPlugin(id); externalPluginIds.delete(id); }
+  browserViewBuffers.clear();
   pluginLoadErrors = [];
   if (!pi.plugins) return { plugins: [], errors: [], dir: '' };
   const platform = pi.remote ? 'web' : 'desktop';
@@ -3083,6 +3182,8 @@ async function loadExternalPlugins() {
             };
           }
         }
+        const capabilities = Array.isArray(plugin.capabilities) ? [...plugin.capabilities] : [];
+        if (capabilities.includes('browser-view')) browserViewBuffers.add(bufferId);
         scoped.registerBuffer({
           id: bufferId,
           title: spec.title || plugin.name,
@@ -3098,19 +3199,22 @@ async function loadExternalPlugins() {
             if (!container) return;
             const page = crypto.randomUUID() + '.html';
             const themeCss = typeof fileTheme === 'function' ? fileTheme().css : '';
-            const html = plugins.buildSandboxHTML(plugin, { bufferId, context: context ?? null, themeCss });
+            const html = plugins.buildSandboxHTML(plugin, { bufferId, context: context ?? null, themeCss, capabilities });
             const iframe = document.createElement('iframe');
             iframe.setAttribute('sandbox', 'allow-scripts');
             iframe.title = spec.title || plugin.name;
             iframe.style.cssText = 'flex:1;width:100%;height:100%;border:0;';
             frame = iframe;
-            pluginFrames.set(iframe, { pluginId: plugin.id, bufferId, ready: false, initialContext: context, pendingContext: undefined, queue: [] });
+            const frameMeta = { pluginId: plugin.id, bufferId, capabilities, subscriptions: new Map(), ready: false, initialContext: context, pendingContext: undefined, queue: [] };
+            pluginFrames.set(iframe, frameMeta);
             container.replaceChildren(iframe);
             pi.artifact(html, page).then(() => {
               if (iframe.isConnected) iframe.src = pageURL(page);
             }).catch(err => notice('Plugin "' + plugin.name + '" failed to load: ' + cleanError(err)));
             return () => {
               rejectPluginCallsFor(iframe, `Buffer "${bufferId}" was closed.`);
+              unsubscribePluginFrame(frameMeta);
+              if (capabilities.includes('browser-view')) pi.browserPlace?.(null).catch(() => {});
               pluginFrames.delete(iframe);
               iframe.remove();
               frame = null;
@@ -5504,7 +5608,16 @@ function onEvent(event) {
   }
   if (event.type === 'texture_resync') return void resync(event.device);
   if (event.type === 'texture_handoff') return setHandoff(event.text);
-  if (event.type === 'texture_browser') return plugins.emit('browser:state', event);
+  if (event.type === 'texture_browser') {
+    lastBrowserState = event;
+    if (event.open) {
+      for (const id of browserViewBuffers) {
+        const buf = plugins.getBuffer(id);
+        if (buf && !buf.open) { plugins.openBuffer(id); break; }
+      }
+    }
+    return plugins.emit('browser:state', event);
+  }
   if (event.type === 'texture_menu') return menuAction(event.action);
   if (event.type === 'texture_window') return window.showMaximized?.(event.maximized);
   if (event.type === 'texture_devices') return void loadDevices();
@@ -5684,6 +5797,10 @@ function onEvent(event) {
       break;
     case 'extension_error': error(event.error, chat); break;
     case 'extension_ui_request':
+      if (event.method === 'input' && event.title === 'texture:call_buffer') {
+        answerCallBuffer(chat, event);
+        break;
+      }
       if (['select', 'confirm', 'input', 'editor'].includes(event.method)) {
         dialogs.push({ ...event, deadline: event.timeout ? Date.now() + event.timeout : undefined });
         showDialog();

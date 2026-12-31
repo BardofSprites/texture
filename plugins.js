@@ -5,6 +5,32 @@
   'use strict';
 
   const DEFAULT_PLACEMENTS = new Set(['main', 'side', 'window', 'either']);
+  const REQUEST_CAPABILITIES = {
+    'browser.open': 'browser-view',
+    'browser.go': 'browser-view',
+    'browser.place': 'browser-view',
+    'browser.close': 'browser-view',
+    'browser.openExternal': 'browser-view',
+  };
+  const EVENT_CAPABILITIES = {
+    'browser:state': 'browser-view',
+  };
+
+  function requiredCapabilityForRequest(kind) {
+    return Object.hasOwn(REQUEST_CAPABILITIES, kind) ? REQUEST_CAPABILITIES[kind] : null;
+  }
+
+  function requiredCapabilityForEvent(event) {
+    return Object.hasOwn(EVENT_CAPABILITIES, event) ? EVENT_CAPABILITIES[event] : null;
+  }
+
+  function assertCapability(meta, capability) {
+    if (!capability) return;
+    const granted = Array.isArray(meta?.capabilities) ? meta.capabilities : [];
+    if (!granted.includes(capability)) {
+      throw Error(`Plugin "${meta?.id ?? meta?.pluginId ?? 'unknown'}" does not have the "${capability}" capability.`);
+    }
+  }
 
   function normalizeItem(item) {
     if (!item || typeof item !== 'object' || typeof item.type !== 'string' || !item.type) {
@@ -474,6 +500,7 @@
         name: r.meta.name ?? r.meta.id,
         version: r.meta.version ?? '0.0.0',
         description: r.meta.description ?? '',
+        capabilities: Array.isArray(r.meta.capabilities) ? [...r.meta.capabilities] : [],
         sandbox: r.meta.sandbox !== false,
         enabled: loadedPlugins.has(r.meta.id),
       }));
@@ -493,14 +520,18 @@
     }
 
     // Builds the isolated HTML document run inside <iframe sandbox="allow-scripts"> for sandbox: true plugins.
-    function buildSandboxHTML(plugin, { bufferId = '', context = null, themeCss = '' } = {}) {
-      const initJson = JSON.stringify({ pluginId: plugin.id, bufferId, context }).replace(/</g, '\\u003c');
+    function buildSandboxHTML(plugin, { bufferId = '', context = null, themeCss = '', capabilities = null } = {}) {
+      const caps = Array.isArray(capabilities)
+        ? capabilities
+        : (Array.isArray(plugin.capabilities) ? plugin.capabilities : []);
+      const initJson = JSON.stringify({ pluginId: plugin.id, bufferId, context, capabilities: caps }).replace(/</g, '\\u003c');
       const safeTheme = String(themeCss ?? '').replace(/<\/style/gi, '<\\/style');
       const safeCss = String(plugin.css ?? '').replace(/<\/style/gi, '<\\/style');
       const safeCode = String(plugin.code ?? '').replace(/<\/script/gi, '<\\/script');
       const bridge = `(() => {
   const init = ${initJson};
   const listeners = new Set();
+  const eventListeners = new Map();
   const pending = new Map();
   let nextRequest = 0;
   const send = (kind, payload) => parent.postMessage({ texturePlugin: init.pluginId, bufferId: init.bufferId, kind, payload }, '*');
@@ -513,7 +544,9 @@
     pluginId: init.pluginId,
     bufferId: init.bufferId,
     context: init.context,
+    capabilities: Array.isArray(init.capabilities) ? [...init.capabilities] : [],
     methods: {},
+    request,
     emit: (event, payload) => send('emit', { event, payload }),
     open: (item, opts) => send('open', { item, opts }),
     sendContext: (item, targetId) => send('sendContext', { item, targetId }),
@@ -523,6 +556,18 @@
       set: (key, value) => request('storage.set', { key, value }),
       remove: key => request('storage.remove', { key }),
     },
+    onEvent: (event, fn) => {
+      if (typeof event !== 'string' || typeof fn !== 'function') throw Error('onEvent(event, fn) requires a string event and function.');
+      let set = eventListeners.get(event);
+      if (!set) { set = new Set(); eventListeners.set(event, set); send('subscribe', { event }); }
+      set.add(fn);
+      return () => {
+        const current = eventListeners.get(event);
+        if (!current) return;
+        current.delete(fn);
+        if (!current.size) { eventListeners.delete(event); send('unsubscribe', { event }); }
+      };
+    },
     onContext: (fn) => { listeners.add(fn); if (init.context) fn(init.context); return () => listeners.delete(fn); },
   };
   addEventListener('message', (ev) => {
@@ -531,6 +576,12 @@
     if (data.kind === 'context') {
       window.texturePlugin.context = data.payload;
       for (const fn of listeners) { try { fn(data.payload); } catch (e) { console.error(e); } }
+    } else if (data.kind === 'event') {
+      const evt = data.payload ?? {};
+      const set = eventListeners.get(evt.event);
+      if (set) {
+        for (const fn of [...set]) { try { fn(evt.payload); } catch (e) { console.error(e); } }
+      }
     } else if (data.kind === 'theme') {
       const style = document.getElementById('texture-theme');
       if (style && typeof data.payload?.css === 'string') style.textContent = data.payload.css;
@@ -586,12 +637,15 @@
       listPlugins,
       matcherFromManifest,
       buildSandboxHTML,
+      requiredCapabilityForRequest,
+      requiredCapabilityForEvent,
+      assertCapability,
     };
 
     return host;
   }
 
-  const api = { create, extensionOf };
+  const api = { create, extensionOf, requiredCapabilityForRequest, requiredCapabilityForEvent, assertCapability };
   if (typeof window !== 'undefined') window.TexturePlugins = api;
   if (typeof module === 'object' && module.exports) module.exports = api;
 })();

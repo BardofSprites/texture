@@ -201,14 +201,28 @@ const { create, extensionOf } = require('../plugins.js');
   assert.equal(csvMatcher({ type: 'file', path: 'a/b.CSV' }), true);
   assert.equal(csvMatcher({ type: 'file', path: 'a/b.pdf' }), false);
   const html = host.buildSandboxHTML(
-    { id: 'demo', code: 'console.log(1)', css: 'body{color:red}' },
+    { id: 'demo', code: 'console.log(1)', css: 'body{color:red}', capabilities: ['browser-view'] },
     { bufferId: 'demo:view', themeCss: ':root{--paper:#111}' }
   );
   assert.ok(html.includes('id="texture-theme"') && html.includes(':root{--paper:#111}'));
   assert.ok(html.includes('<script data-texture-lib="lucide"></script>'));
   assert.ok(html.includes('window.texturePlugin') && html.includes('storage:') && html.includes('methods: {}'));
-  assert.ok(html.includes("data.kind === 'call'") && html.includes("data.kind === 'theme'"));
+  assert.ok(html.includes('onEvent:') && html.includes('"browser-view"'));
+  assert.ok(html.includes("data.kind === 'call'") && html.includes("data.kind === 'theme'") && html.includes("data.kind === 'event'"));
   assert.ok(html.includes('console.log(1)') && html.includes('body{color:red}'));
+
+  // Capability gating: browser-view requests and events are gated explicitly.
+  assert.equal(host.requiredCapabilityForRequest('browser.open'), 'browser-view');
+  assert.equal(host.requiredCapabilityForRequest('browser.go'), 'browser-view');
+  assert.equal(host.requiredCapabilityForRequest('browser.place'), 'browser-view');
+  assert.equal(host.requiredCapabilityForRequest('browser.close'), 'browser-view');
+  assert.equal(host.requiredCapabilityForRequest('browser.openExternal'), 'browser-view');
+  assert.equal(host.requiredCapabilityForRequest('storage.get'), null);
+  assert.equal(host.requiredCapabilityForEvent('browser:state'), 'browser-view');
+  assert.equal(host.requiredCapabilityForEvent('other:event'), null);
+  assert.doesNotThrow(() => host.assertCapability({ id: 'ok', capabilities: ['browser-view'] }, 'browser-view'));
+  assert.throws(() => host.assertCapability({ id: 'nope', capabilities: [] }, 'browser-view'), /browser-view/);
+  assert.throws(() => host.assertCapability({ id: 'nope' }, 'browser-view'), /browser-view/);
 
   // Buffer & action slash aliases: normalized, deduplicated, exposed in picker and runnable via runSlashCommand.
   let aliasContext = null;

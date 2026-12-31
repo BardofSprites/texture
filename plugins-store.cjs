@@ -30,6 +30,7 @@ function parseGitHubSource(raw) {
 }
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const CAPABILITY_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/i;
 const MAIN_LIMIT = 2 * 1024 * 1024;
 const STYLE_LIMIT = 512 * 1024;
 const VALID_PLATFORMS = new Set(['desktop', 'web']);
@@ -57,6 +58,9 @@ function normalizeManifest(raw, folderName) {
   const platforms = Array.isArray(raw.platforms)
     ? raw.platforms.filter(p => typeof p === 'string' && VALID_PLATFORMS.has(p))
     : ['desktop', 'web'];
+  const capabilities = Array.isArray(raw.capabilities)
+    ? [...new Set(raw.capabilities.filter(c => typeof c === 'string' && CAPABILITY_PATTERN.test(c.trim())).map(c => c.trim()))]
+    : [];
   return {
     id,
     name: raw.name.trim().slice(0, 80),
@@ -65,6 +69,7 @@ function normalizeManifest(raw, folderName) {
     main: raw.main.trim(),
     style: typeof raw.style === 'string' && raw.style.trim() ? raw.style.trim() : null,
     platforms: platforms.length ? platforms : ['desktop', 'web'],
+    capabilities,
     // Sandboxed iframe + postMessage bridge is the default for safety and strict CSP compatibility.
     sandbox: raw.sandbox !== false,
     buffers: Array.isArray(raw.buffers) ? raw.buffers : [],

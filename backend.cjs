@@ -35,7 +35,7 @@ const imageNote = /\n*\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply
 const sessionText = content => (typeof content === 'string' ? content
   : (content ?? []).filter(block => block.type === 'text').map(block => block.text).join(' ')).replace(imageNote, '');
 // Texture's own Pi extensions, each switchable in Packages. key: its setting (on unless false).
-const ownExtensions = [['widgets', 'visualize.mjs', 'Widgets · show_widget'], ['scheduling', 'schedule.mjs', 'Scheduling · schedule_task'], ['browser', 'browser.mjs', 'Browser · browser'], ['monitor', 'monitor.mjs', 'Monitor · monitor']]
+const ownExtensions = [['widgets', 'visualize.mjs', 'Widgets · show_widget'], ['scheduling', 'schedule.mjs', 'Scheduling · schedule_task'], ['browser', 'browser.mjs', 'Browser · browser'], ['monitor', 'monitor.mjs', 'Monitor · monitor'], ['buffers', 'buffers.mjs', 'Buffers · call_buffer']]
   .map(([key, file, name]) => ({ key, name, path: join(__dirname, 'pi', file).replace('app.asar' + sep, 'app.asar.unpacked' + sep) }));
 const agentDir = () => process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
 
@@ -186,6 +186,10 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === scheduleQuestion) { answerSchedule(entry, record); continue; }
         if (browser && record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:browser') { answerBrowser(entry, record); continue; }
         if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:monitor') { answerMonitor(entry, record); continue; }
+        if (record.type === 'extension_ui_request' && record.method === 'input' && record.title === 'texture:call_buffer' && entry.unattended) {
+          send(entry.chatId, { type: 'extension_ui_response', id: record.id, value: JSON.stringify({ error: 'A scheduled run cannot call UI buffers.' }) }).catch(() => {});
+          continue;
+        }
         if (answeredHere(entry, record) || branches.took(entry, record)) continue;
         if (record.type === 'response' && ['switch_session', 'new_session', 'fork', 'clone'].includes(record.command)) entry.tree = null;
         const queued = track(entry, record);

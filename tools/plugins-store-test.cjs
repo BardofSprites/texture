@@ -83,10 +83,19 @@ const { createPluginStore, inside, normalizeManifest, parseGitHubSource } = requ
     rmSync(dataDir, { recursive: true, force: true });
   }
 
-  // normalizeManifest defaults sandbox to true.
+  // normalizeManifest defaults sandbox to true and capabilities to [].
   const m = normalizeManifest({ name: 'Demo', main: 'index.js' }, 'demo-folder');
   assert.equal(m.id, 'demo-folder');
   assert.equal(m.sandbox, true);
+  assert.deepEqual(m.capabilities, []);
+
+  // normalizeManifest validates, trims, and deduplicates capabilities.
+  const capManifest = normalizeManifest({
+    name: 'Browser Demo',
+    main: 'index.js',
+    capabilities: [' browser-view ', 'browser-view', '', 42, 'bad cap!'],
+  }, 'browser-demo');
+  assert.deepEqual(capManifest.capabilities, ['browser-view']);
 
   // parseGitHubSource supports repo URLs, branch/subdir URLs, and SSH URLs.
   assert.deepEqual(parseGitHubSource('https://github.com/BardofSprites/texture-plugins'), {
