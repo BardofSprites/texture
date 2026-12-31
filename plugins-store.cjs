@@ -87,8 +87,13 @@ function createPluginStore({ dataDir }) {
     const seen = new Set();
 
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.')) continue;
       const folder = join(dir, entry.name);
+      if (!entry.isDirectory()) {
+        if (!entry.isSymbolicLink()) continue;
+        const targetInfo = await stat(folder).catch(() => null);
+        if (!targetInfo?.isDirectory()) continue;
+      }
       try {
         const manifestText = await readCapped(join(folder, 'manifest.json'), 128 * 1024);
         const manifest = normalizeManifest(JSON.parse(manifestText), entry.name);
