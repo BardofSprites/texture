@@ -2099,6 +2099,73 @@ async function newChatIn(cwd) {
     error(cleanError(err));
   } finally { openingElsewhere = null; }
 }
+// Output artifacts only (excludes edited HTML source files like index.html).
+const GENERATED_FILE_EXT = /\.(?:pdf|docx?|dotx|pptx?|ppsx|potx|xlsx?|csv|tsv|odt|ods|odp|rtf|epub|pages|numbers|mp4|webm|mov|mp3|wav|m4a|ogg|png|jpe?g|gif|webp|svg|bmp|avif)$/i;
+function getActiveChatArtifacts() {
+  if (!active?.el) return [];
+  const items = [];
+  for (const card of active.el.querySelectorAll('.file-card')) {
+    const path = card.dataset.path ?? '';
+    if (!path || !GENERATED_FILE_EXT.test(path)) continue;
+    const title = card.querySelector('.file-name')?.textContent?.trim() || path.split(/[\\/]/).pop() || 'File';
+    items.push({ kind: 'file', title, path, el: card });
+  }
+  for (const card of active.el.querySelectorAll('.artifact')) {
+    const title = card.querySelector('.artifact-name')?.textContent?.trim() || 'Webpage';
+    items.push({ kind: 'webpage', title, path: null, el: card });
+  }
+  for (const card of active.el.querySelectorAll('.widget')) {
+    const title = card.querySelector('.widget-name')?.textContent?.trim() || 'Widget';
+    items.push({ kind: 'widget', title, path: null, el: card });
+  }
+  return items;
+}
+let lastChatActiveSig = '';
+function currentChatPayload() {
+  if (!active?.sessionFile) return { chat: null, artifacts: [] };
+  const s = sessions.find(x => x.path === active.sessionFile);
+  const info = normalizeSidebarRow({
+    ...(s ?? {}),
+    path: active.sessionFile,
+    label: s?.name || s?.title || active.title || 'Untitled chat',
+    chat: active,
+  });
+  return {
+    chat: {
+      key: info.key,
+      path: info.path,
+      device: info.device,
+      label: info.label,
+      folder: info.folder,
+      modified: info.modified,
+      active: true,
+    },
+    artifacts: getActiveChatArtifacts().map(({ kind, title, path }, index) => ({ index, kind, title, path })),
+  };
+}
+function savedChatSummaries() {
+  const open = [...chats.values()];
+  return sessions.map(s => {
+    const row = normalizeSidebarRow({ ...s, label: s.name || s.title || 'Untitled chat', chat: open.find(c => c.sessionFile === s.path) });
+    return {
+      key: row.key,
+      path: row.path,
+      device: row.device,
+      label: row.label,
+      folder: row.folder,
+      modified: row.modified,
+      active: row.active,
+    };
+  }).filter(r => !!r.key);
+}
+function emitChatActiveIfChanged() {
+  if (typeof plugins === 'undefined') return;
+  const payload = currentChatPayload();
+  const sig = JSON.stringify(payload);
+  if (sig === lastChatActiveSig) return;
+  lastChatActiveSig = sig;
+  plugins.emit('chat:active', payload);
+}
 // Generic sidebar hooks so plugins (bookmarks, scoped workspaces, archive/delete) can render pinned sections,
 // add per-chat row actions, and apply a beframe-style scope filter without touching history internals.
 const sidebarRowActions = [];
@@ -2227,6 +2294,7 @@ function renderHistory() {
       searching: !!search.query,
       filtered: !!sidebarScopeFilter,
     });
+    emitChatActiveIfChanged();
   }
   if (search.query) return renderSearch(rows, historyItem);
   const visibleRows = sidebarScopeFilter ? rows.filter(row => {
@@ -3109,6 +3177,8 @@ addEventListener('message', event => {
     }
     if (p.event === 'browser:state' && lastBrowserState) {
       sendPluginHostMessage(iframe, { kind: 'event', payload: { event: 'browser:state', payload: lastBrowserState } });
+    } else if (p.event === 'chat:active') {
+      sendPluginHostMessage(iframe, { kind: 'event', payload: { event: 'chat:active', payload: currentChatPayload() } });
     }
   } else if (data.kind === 'unsubscribe' && typeof p.event === 'string') {
     const off = meta.subscriptions.get(p.event);
@@ -3172,6 +3242,29 @@ addEventListener('message', event => {
         if (!pi.openExternal) throw Error('External links are not available on this platform.');
         if (typeof req.url !== 'string' || !/^https?:\/\//i.test(req.url)) throw Error('Only http and https URLs can be opened externally.');
         settlePromise(pi.openExternal(req.url));
+      } else if (p.kind === 'chats.list') {
+        reply('result', { result: savedChatSummaries() });
+      } else if (p.kind === 'chats.active') {
+        reply('result', { result: currentChatPayload() });
+      } else if (p.kind === 'chats.open') {
+        const key = typeof req.key === 'string' ? req.key : '';
+        const sepIdx = key.indexOf('\n');
+        const targetPath = typeof req.path === 'string' ? req.path : (sepIdx !== -1 ? key.slice(sepIdx + 1) : '');
+        if (!targetPath) throw Error('Missing chat path or key.');
+        const openChat = [...chats.values()].find(c => c.sessionFile === targetPath);
+        if (openChat) activate(openChat);
+        else openSaved(targetPath);
+        reply('result', { result: true });
+      } else if (p.kind === 'chats.openArtifact') {
+        const list = getActiveChatArtifacts();
+        const match = Number.isInteger(req.index)
+          ? list[req.index]
+          : list.find(a => a.kind === req.kind && (req.path ? a.path === req.path : a.title === req.title));
+        if (!match) throw Error('Artifact not found in active chat.');
+        if (view) showView(null);
+        match.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        if (match.kind === 'file') match.el.open?.();
+        reply('result', { result: true });
       } else {
         reply('error', { error: 'Unknown plugin request: ' + p.kind });
       }

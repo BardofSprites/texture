@@ -9,6 +9,7 @@
   const CAPABILITIES = Object.freeze({
     'browser-view': 'Open, navigate, and embed Texture’s browser view and external links.',
     'chat-context': 'Add files, folders, or text snippets to the active prompt composer.',
+    'chats-read': 'List saved chats, see the active chat and its generated artifacts, and open them.',
     'host-open': 'Ask Texture to open files, URLs, or matching buffers.',
     'host-actions': 'Run actions registered by Texture or other plugins.',
   });
@@ -18,9 +19,14 @@
     'browser.place': 'browser-view',
     'browser.close': 'browser-view',
     'browser.openExternal': 'browser-view',
+    'chats.list': 'chats-read',
+    'chats.active': 'chats-read',
+    'chats.open': 'chats-read',
+    'chats.openArtifact': 'chats-read',
   });
   const EVENT_CAPABILITIES = Object.freeze({
     'browser:state': 'browser-view',
+    'chat:active': 'chats-read',
   });
 
   function isKnownCapability(cap) {
