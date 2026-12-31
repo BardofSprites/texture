@@ -9,15 +9,11 @@ const taskCall = (device, method, ...args) => pkgCallOn(device, method, ...args)
 });
 const taskDevices = () => ['local', ...pkgServers().filter(d => d.status === 'online').map(d => d.id)];
 const taskPlace = device => device === 'local' ? (pi.remote ? pi.hub ? 'This phone' : 'This server' : 'This computer') : deviceOf(device).name;
-const taskIcons = {
-  run: '<path d="M6 4.5v15l12.5-7.5z"/>',
-  edit: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
-  remove: pkgIcons.remove,
-};
+const taskIcons = { run: 'play', edit: 'pencil', remove: 'trash-2' };
 function taskIcon(icon, label, onclick) {
   const b = loginButton('', onclick, 'pkg-icon ' + icon);
   b.title = label; b.setAttribute('aria-label', label);
-  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + taskIcons[icon] + '</svg>';
+  b.innerHTML = textureIconHTML(taskIcons[icon] ?? icon);
   return b;
 }
 function taskNote(text = '', isError = false) { $('scheduled-status').textContent = text; $('scheduled-status').classList.toggle('error', isError); }
@@ -156,7 +152,7 @@ function scheduleCard(chat, { action, task: made, before } = {}, live) {
     card.refresh(); loadTasks();
   });
   const card = loginEl('article', { className: 'message schedule-card' }, open, undo);
-  open.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="10"/></svg>');
+  open.insertAdjacentHTML('afterbegin', textureIconHTML('clock'));
   card.refresh = () => {
     const known = tasksLoaded > since, listed = now(), gone = undone ? action === 'create' : action === 'delete' || (known && !listed);
     const task = listed ?? made;

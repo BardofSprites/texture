@@ -6,19 +6,17 @@ const fileKinds = {
   web: 'html htm', image: 'png jpg jpeg gif webp svg bmp avif', media: 'mp4 webm mov mp3 wav m4a ogg',
 };
 const fileLook = Object.fromEntries(Object.entries(fileKinds).flatMap(([look, list]) => list.split(' ').map(ext => [ext, look])));
-const filePage = '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>';
-const svgIcon = inner => '<svg viewBox="0 0 24 24" aria-hidden="true">' + inner + '</svg>';
 const fileIcons = {
-  word: svgIcon(filePage + '<path d="M8 12h8"/><path d="M8 16h5"/>'),
-  sheet: svgIcon('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/>'),
-  slides: svgIcon('<path d="M2 3h20"/><path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"/><path d="m7 21 5-5 5 5"/>'),
-  pdf: svgIcon(filePage + '<path d="M9 18v-6h2a1.8 1.8 0 0 1 0 3.6H9"/>'),
-  web: svgIcon('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>'),
-  image: svgIcon('<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>'),
-  media: svgIcon('<circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4Z"/>'),
+  word: textureIconHTML('file-text'),
+  sheet: textureIconHTML('table'),
+  slides: textureIconHTML('presentation'),
+  pdf: textureIconHTML('file-type'),
+  web: textureIconHTML('globe'),
+  image: textureIconHTML('image'),
+  media: textureIconHTML('circle-play'),
   open: widgetIcons.open,
   folder: stepIcons.list,
-  save: svgIcon('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>'),
+  save: textureIconHTML('download'),
 };
 const showableExt = '(?:' + Object.keys(fileLook).join('|') + ')';
 // Whether a link's target is a file with a card (a web address isn't).
@@ -205,7 +203,7 @@ function sidePane(el, { key, label, usual }) {
 const fileViewer = (() => {
   const el = document.createElement('aside');
   el.className = 'file-viewer'; el.id = 'file-viewer'; el.hidden = true;
-  el.innerHTML = '<div class="file-viewer-bar"><button type="button" class="file-action file-viewer-close" title="Close" aria-label="Close">' + svgIcon('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>') + '</button>' +
+  el.innerHTML = '<div class="file-viewer-bar"><button type="button" class="file-action file-viewer-close" title="Close" aria-label="Close">' + textureIconHTML('x') + '</button>' +
     '<strong class="file-name"></strong><button type="button" class="file-action file-window" title="Open in a window" aria-label="Open in a window">' + fileIcons.open + '</button>' +
     '<button type="button" class="file-action file-viewer-save"></button></div>';
   document.body.append(el);

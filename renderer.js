@@ -369,10 +369,7 @@ function widgetPage(code) {
 }
 // q4_revenue_by_product_line -> "Q4 revenue by product line"
 const widgetName = title => { const words = String(title || 'widget').replace(/[_-]+/g, ' ').trim(); return words.charAt(0).toUpperCase() + words.slice(1); };
-const widgetIcons = {
-  code: '<svg viewBox="0 0 24 24"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>',
-  open: '<svg viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
-};
+const widgetIcons = { code: textureIconHTML('code-xml'), open: textureIconHTML('external-link') };
 // The card a widget sits in: while Pi writes it, a line saying so; then the widget, with its name and actions below.
 function widgetShell(chat, id) {
   chat.widgets ??= new Map();
@@ -511,8 +508,8 @@ marked.use({
 
 // Every code block gets a Copy button in its top right corner (shown on hover, always on a touch screen). The block
 // goes in a box of its own so the button stays put while the code scrolls sideways.
-const copyIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>';
-const copiedIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const copyIcon = textureIconHTML('copy');
+const copiedIcon = textureIconHTML('check');
 function copyableCode(pre) {
   if (pre.parentElement?.classList.contains('code-block')) return pre.parentElement;
   const box = document.createElement('div');
@@ -901,11 +898,8 @@ let pkgDevice = 'local';
 // pi.hub: a phone running its own server, which keeps your devices as the desktop does (hub.cjs).
 const pkgServers = () => pi.devices && (!pi.remote || pi.hub) ? deviceList.filter(d => d.kind === 'server') : [];
 const deviceIcons = {
-  local: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>',
-  server: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>',
-  gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>',
-  plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
-  all: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
+  local: textureIconHTML('monitor'), server: textureIconHTML('server'), gear: textureIconHTML('settings'),
+  plus: textureIconHTML('plus'), all: textureIconHTML('copy'),
 };
 const cleanError = err => (err?.message ?? String(err)).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
 const deviceOf = id => deviceList.find(d => d.id === id) ?? { id, kind: 'server', name: 'a removed device', status: 'offline' };
@@ -1211,13 +1205,9 @@ loadDevices();
 // one block per stretch of work. While Pi works its top line is live (the step running, the count, the time) with the
 // running command's last lines under it; after, it reads "Worked · 14 steps · 2m 10s" and opens into one line a step.
 const stepIcons = {
-  read: '<svg viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
-  bash: '<svg viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg>',
-  edit: '<svg viewBox="0 0 24 24"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/></svg>',
-  search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
-  list: '<svg viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
-  tool: '<svg viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
-  note: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  read: textureIconHTML('file-text'), bash: textureIconHTML('terminal'), edit: textureIconHTML('pencil'),
+  search: textureIconHTML('search'), list: textureIconHTML('folder'), tool: textureIconHTML('wrench'),
+  note: textureIconHTML('message-square'),
 };
 const minutes = ms => { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + String(s % 60).padStart(2, '0') + 's'; };
 const clock = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -1465,7 +1455,7 @@ function piNotice(message, type, chat = active) {
     if (chat === active) follow();
     group = document.createElement('details');
     group.className = 'message notice notice-group';
-    group.innerHTML = '<summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>'
+    group.innerHTML = '<summary>' + textureIconHTML('info')
       + '<span class="notice-title"></span><span class="notice-meta"></span></summary><ol class="notice-list"></ol>';
     group.sources = [];
     chat.el.append(group);
@@ -1664,7 +1654,7 @@ function pickFrom(anchor, items, { filter = false, star, onPreview } = {}) {
           button.title = item.starred ? 'Unstar' : 'Star: keep it at the top';
           button.setAttribute('aria-label', button.title);
           button.setAttribute('aria-pressed', String(!!item.starred));
-          button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><span class="picker-check" aria-hidden="true">✓</span>';
+          button.innerHTML = textureIconHTML('star') + '<span class="picker-check" aria-hidden="true">✓</span>';
           // Toggles in place: the row stays highlighted where the list moves it, and the picker stays open.
           button.onmousedown = event => {
             event.preventDefault(); event.stopPropagation();
@@ -2450,7 +2440,7 @@ function renderForks() {
     const back = document.createElement('button');
     back.type = 'button'; back.disabled = !original;
     back.title = original ? 'Open “' + sessionName(original) + '”, the chat this was forked from' : 'The chat this was forked from is not in this folder’s history';
-    back.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg><span class="fork-label">Forked from</span><span class="fork-parent"></span>';
+    back.innerHTML = textureIconHTML('git-fork') + '<span class="fork-label">Forked from</span><span class="fork-parent"></span>';
     back.querySelector('.fork-parent').textContent = sessionName(original);
     back.setAttribute('aria-label', 'Forked from ' + sessionName(original));
     back.onclick = () => goToChat(parentPath, chat.sessionFile);
@@ -2596,11 +2586,7 @@ async function forkAt(source, target, after = false, end = null) {
   } catch (err) { if (chats.has(chat.id)) error(err.message ?? String(err), chat); }
   finally { if (chat.opening) { chat.opening = false; controls(); } }
 }
-const icons = {
-  copy: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>',
-  copied: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
-  fork: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/></svg>',
-};
+const icons = { copy: textureIconHTML('copy'), copied: textureIconHTML('check'), fork: textureIconHTML('git-fork') };
 // Each message has Copy (its whole text, as written: markdown for Pi's replies) and Fork, shown on hover; yours also Edit
 // and its versions (see branches.js).
 const messageText = new WeakMap();
@@ -3265,6 +3251,22 @@ addEventListener('message', event => {
         match.el.scrollIntoView({ block: 'center', behavior: 'smooth' });
         if (match.kind === 'file') match.el.open?.();
         reply('result', { result: true });
+      } else if (p.kind === 'chats.rename') {
+        const name = typeof req.name === 'string' ? req.name.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+        if (!name) throw Error('Chat name cannot be empty.');
+        const key = typeof req.key === 'string' ? req.key : '';
+        const sepIdx = key.indexOf('\n');
+        const targetPath = typeof req.path === 'string' ? req.path : (sepIdx !== -1 ? key.slice(sepIdx + 1) : '');
+        const chat = targetPath
+          ? [...chats.values()].find(c => c.sessionFile === targetPath)
+          : active;
+        if (!chat) throw Error('Open the chat before renaming it.');
+        settlePromise((async () => {
+          await rpc('set_session_name', { name }, chat);
+          chat.title = name;
+          await refreshHistory();
+          return true;
+        })());
       } else {
         reply('error', { error: 'Unknown plugin request: ' + p.kind });
       }
@@ -3778,7 +3780,7 @@ document.querySelector('.settings-tablist').addEventListener('keydown', event =>
 // (they'd take over typing) are refused; F1–F12 work alone.
 const reservedKeys = new Set(['Mod+C', 'Mod+V', 'Mod+X', 'Mod+A', 'Mod+Z', 'Mod+Shift+Z', 'Mod+Y', 'Mod+Q', 'Mod+W', 'Mod+=', 'Mod+-', 'Mod+0', 'Mod+Shift+I']);
 const shortcutNote = (text, error = false) => { $('shortcut-note').textContent = text; $('shortcut-note').classList.toggle('error', error); };
-const resetIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+const resetIcon = textureIconHTML('rotate-ccw');
 function keysContent(keys) {
   if (!keys) { const none = document.createElement('span'); none.className = 'shortcut-none'; none.textContent = 'None'; return [none]; }
   return keyParts(keys).map(part => { const kbd = document.createElement('kbd'); kbd.textContent = part; return kbd; });
@@ -4014,15 +4016,13 @@ function button(text, className, onclick) {
 }
 // A card's actions are icons, named by their tooltip and label.
 const pkgIcons = {
-  page: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
-  remove: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
-  update: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
+  page: textureIconHTML('file-text'), folder: textureIconHTML('folder'),
+  remove: textureIconHTML('trash-2'), update: textureIconHTML('download'),
 };
 function iconButton(icon, label, onclick) {
   const b = button('', 'pkg-icon ' + icon, onclick);
   b.title = label; b.setAttribute('aria-label', label); b.dataset.icon = icon;
-  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkgIcons[icon] + '</svg>';
+  b.innerHTML = pkgIcons[icon];
   return b;
 }
 function renderChips(all) {
@@ -4127,7 +4127,7 @@ function renderInstalled() {
   $('installed-list').replaceChildren(...(connected ? [connected] : []), ...cards);
   const updates = Object.keys(pkgUpdates).filter(source => installed.packages.some(p => p.source === source)).length;
   $('update-all').hidden = !installed.packages.length;
-  $('update-all').innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + pkgIcons.update + '</svg><span class="update-label">Update all</span>'
+  $('update-all').innerHTML = pkgIcons.update + '<span class="update-label">Update all</span>'
     + (updates ? '<span class="update-count">' + updates + '</span>' : '');
   $('update-all').setAttribute('aria-label', 'Update all' + (updates ? ', ' + plural(updates, 'newer version') : ''));
   $('update-all').title = (updates ? plural(updates, 'package') + ' with a newer version on npm. ' : '') + 'Updates every installed package, from npm, git or a URL.';
@@ -4367,13 +4367,11 @@ function updatedAgo(date) {
 }
 const compactNumber = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
 const catalogIcons = {
-  author: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
-  downloads: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
-  updated: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  author: textureIconHTML('user'), downloads: textureIconHTML('download'), updated: textureIconHTML('clock'),
 };
 function catalogLine(icon, text) {
   const p = document.createElement('p'); p.className = 'catalog-line';
-  p.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + catalogIcons[icon] + '</svg>';
+  p.innerHTML = catalogIcons[icon];
   p.append(text);
   return p;
 }
@@ -4855,7 +4853,7 @@ function renderUsage() {
     where.textContent = [several && device.name, folderNames.get(tilde(s.cwd)), day(t.last), runs && 'with ' + runs + ' subagent run' + (runs === 1 ? '' : 's')].filter(Boolean).join(' · ');
     name.append(label, where);
     const open = document.createElement('button'); open.type = 'button'; open.className = 'usage-open';
-    open.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'; // drawn, so it sits in the middle
+    open.innerHTML = textureIconHTML('arrow-right'); // drawn, so it sits in the middle
     open.setAttribute('aria-label', 'Open ' + (s.label ?? 'this chat'));
     open.disabled = !s.path || i < 0 || !device.here;
     open.title = open.disabled && device.name && !device.here ? 'This chat is on ' + device.name : 'Open this chat';
@@ -5266,7 +5264,7 @@ if (pi.appMenu && !/Mac/.test(navigator.platform)) {
   const maximize = $('window-maximize');
   const showMaximized = on => {
     maximize.title = on ? 'Restore' : 'Maximize'; maximize.setAttribute('aria-label', maximize.title);
-    maximize.querySelector('svg').innerHTML = on ? '<rect x="5.5" y="8.5" width="10" height="10" rx="2"/><path d="M8.5 5.5h8a2 2 0 0 1 2 2v8"/>' : '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>';
+    maximize.replaceChildren(textureIcon(on ? 'copy' : 'square'));
   };
   window.showMaximized = showMaximized;
   $('window-minimize').onclick = () => pi.windowControl('minimize');
@@ -5442,10 +5440,7 @@ $('login-filter').addEventListener('keydown', event => {
 // Picking a provider shows how to sign in to it: a card for the subscription (in the browser) and one for an API key.
 // Nothing starts until one is picked; then a switch above goes to the other. With only an API key, it's asked for at
 // once, as nothing leaves Texture before Save. type (Settings' Sign in again or Replace key) goes straight there.
-const choiceIcons = {
-  oauth: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
-  api_key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M14 9l2 2"/>',
-};
+const choiceIcons = { oauth: 'app-window', api_key: 'key-round' };
 function pickProvider(p, type) {
   if (type && p[type === 'oauth' ? 'oauth' : 'apiKey']) return startLogin(p, type);
   if (!p.oauth) return startLogin(p, 'api_key');
@@ -5453,7 +5448,7 @@ function pickProvider(p, type) {
   showLoginFlow(p, null);
   login.type = null;
   const card = (t, title, line) => loginEl('button', { type: 'button', className: 'login-choice', title: t === 'oauth' ? p.oauth : p.apiKey, onclick: () => startLogin(p, t) },
-    loginEl('span', { className: 'login-choice-icon', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true">' + choiceIcons[t] + '</svg>' }),
+    loginEl('span', { className: 'login-choice-icon', innerHTML: textureIconHTML(choiceIcons[t]) }),
     loginEl('span', { className: 'login-choice-text' }, loginEl('strong', { textContent: title }), loginEl('span', { textContent: line })));
   const cards = loginEl('div', { className: 'login-choices' }, card('oauth', 'Sign in', 'With your account, in the browser'), p.apiKey ? card('api_key', 'API key', 'Paste a key') : null);
   loginBody().append(cards);
@@ -5569,7 +5564,7 @@ function loginEvent(record) {
     else if (active) {
       const line = item('Texture', 'notice');
       line.classList.add('login-notice');
-      line.append(loginEl('span', { className: 'login-ok', innerHTML: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' }),
+      line.append(loginEl('span', { className: 'login-ok', innerHTML: textureIconHTML('check') }),
         'Signed in to ' + name, ' ',
         linkButton('New chat', () => $('new').click()));
     }
