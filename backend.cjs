@@ -1060,6 +1060,8 @@ function createBackend({ smoke = false, dataDir, piEnv = () => process.env, keep
         return [...dirs, ...files];
       },
       plugins: (opts) => pluginStore.list(opts && typeof opts === 'object' ? { platform: opts.platform ?? null } : {}),
+      installPlugin: (sourcePath) => pluginStore.install(sourcePath),
+      removePlugin: (id) => pluginStore.remove(id),
       // Lists direct children of any directory (supports ~/, absolute paths, ../, and workspace-relative paths) for Tab completion.
       listDir: async (dir = '') => {
         if (typeof dir !== 'string' || dir.length > 4096 || dir.includes('\0')) return [];

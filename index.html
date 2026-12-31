@@ -29,7 +29,6 @@
   <script defer src="schedule-times.js"></script>
   <script defer src="scheduled.js"></script>
   <script defer src="file-cards.js"></script>
-  <script defer src="browser-pane.js"></script>
   <script defer src="bookmarks.js"></script>
 </head>
 <body>
@@ -68,7 +67,6 @@
         <div id="device-menu" class="device-menu" role="menu" aria-label="Where this chat runs" hidden></div>
       </div>
       <button id="branches-toggle" class="panel-toggle branches-toggle" type="button" title="Branches (/tree)" aria-label="Branches" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></svg></button>
-      <button id="browser-toggle" class="panel-toggle browser-toggle" type="button" title="Browser" aria-label="Browser" aria-controls="browser-pane" aria-pressed="false" hidden><i data-lucide="globe" aria-hidden="true"></i></button>
       <button id="find-toggle" class="panel-toggle find-toggle" type="button" title="Search this chat (Ctrl+F)" aria-label="Search this chat" aria-controls="find-bar"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></button>
       <div id="find-bar" class="find-bar" role="search" hidden>
         <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -150,6 +148,7 @@
           <button id="settings-tab-chats" class="settings-tab" type="button" role="tab" aria-controls="settings-chats" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Chats</button>
           <button id="settings-tab-shortcuts" class="settings-tab" type="button" role="tab" aria-controls="settings-shortcuts" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/></svg>Shortcuts</button>
           <button id="settings-tab-signins" class="settings-tab" type="button" role="tab" aria-controls="settings-signins" aria-selected="false" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4M18 5l2 2M15 8l2 2"/></svg>Sign-ins</button>
+          <button id="settings-tab-plugins" class="settings-tab" type="button" role="tab" aria-controls="settings-plugins" aria-selected="false" tabindex="-1"><i data-lucide="puzzle" aria-hidden="true"></i>Plugins</button>
         </div>
       </nav>
       <div class="settings-main">
@@ -177,6 +176,19 @@
           <div class="shortcut-foot">
             <p id="shortcut-note" class="shortcut-note" role="status"></p>
             <button id="shortcuts-reset" class="pkg-button" type="button">Reset all</button>
+          </div>
+        </section>
+        <section id="settings-plugins" class="settings-panel" role="tabpanel" aria-labelledby="settings-tab-plugins" hidden>
+          <p id="plugins-intro" class="muted">Install external plugins from a GitHub link or local folder.</p>
+          <form id="plugins-install-form" class="plugins-install">
+            <button id="plugins-browse-btn" class="pkg-button" type="button" hidden>Choose folder…</button>
+            <input id="plugins-install-path" type="text" placeholder="https://github.com/user/repo or /tree/main/plugins/name" aria-label="GitHub URL or plugin folder path" autocomplete="off" spellcheck="false">
+            <button id="plugins-install-btn" class="pkg-button primary" type="submit">Install</button>
+          </form>
+          <div id="plugins-list" class="plugins-list"></div>
+          <div class="shortcut-foot">
+            <p id="plugins-note" class="shortcut-note" role="status"></p>
+            <button id="plugins-reload" class="pkg-button" type="button">Reload</button>
           </div>
         </section>
       </div>

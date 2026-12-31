@@ -29,6 +29,7 @@
       unmountHost = null,    // optional: (bufferDef, instance) => void
       fallbackOpen = null,   // optional: (item, opts) => result
       sendToChat = null,     // optional: (item) => result
+      isPluginDisabled = null, // optional: (pluginId) => boolean
     } = options;
 
     const buffers = new Map();       // id -> normalized buffer definition
@@ -37,6 +38,8 @@
     const listeners = new Map();     // event -> Set<fn>
     const openOverrides = new Map(); // resource type or lowercase extension -> bufferId
     const loadedPlugins = new Map(); // pluginId -> { meta, disposers: [] }
+    const pluginRegistry = new Map(); // pluginId -> { meta, setupFn }
+    const disabledPlugins = new Set(); // pluginId
     const pickerUnsubscribers = [];
 
     const safe = (label, fn, fallback = undefined) => {
@@ -425,29 +428,54 @@
       return true;
     }
 
+    function isDisabled(pluginId) {
+      return disabledPlugins.has(pluginId) || (typeof isPluginDisabled === 'function' && !!isPluginDisabled(pluginId));
+    }
+
+    function activatePlugin(pluginId) {
+      const entry = pluginRegistry.get(pluginId);
+      if (!entry || loadedPlugins.has(pluginId)) return false;
+      const record = { meta: { ...entry.meta }, disposers: [] };
+      loadedPlugins.set(pluginId, record);
+      const scoped = scopedHost(pluginId);
+      if (typeof entry.setupFn === 'function') {
+        const cleanup = safe(`plugin.setup:${pluginId}`, () => entry.setupFn(scoped));
+        if (typeof cleanup === 'function') record.disposers.push(cleanup);
+      }
+      emit('plugin:load', { id: pluginId, name: entry.meta.name ?? pluginId });
+      return true;
+    }
+
+    function setPluginEnabled(pluginId, enabled) {
+      if (enabled) {
+        disabledPlugins.delete(pluginId);
+        return activatePlugin(pluginId);
+      }
+      disabledPlugins.add(pluginId);
+      return unloadPlugin(pluginId);
+    }
+
     function registerPlugin(meta, setupFn) {
       if (!meta || typeof meta.id !== 'string' || !meta.id.trim()) {
         throw Error('Plugin metadata requires a non-empty string "id".');
       }
       if (loadedPlugins.has(meta.id)) unloadPlugin(meta.id);
-      const record = { meta: { ...meta }, disposers: [] };
-      loadedPlugins.set(meta.id, record);
-      const scoped = scopedHost(meta.id);
-      if (typeof setupFn === 'function') {
-        const cleanup = safe(`plugin.setup:${meta.id}`, () => setupFn(scoped));
-        if (typeof cleanup === 'function') record.disposers.push(cleanup);
-      }
-      emit('plugin:load', { id: meta.id, name: meta.name ?? meta.id });
-      return () => unloadPlugin(meta.id);
+      pluginRegistry.set(meta.id, { meta: { ...meta }, setupFn });
+      if (!isDisabled(meta.id)) activatePlugin(meta.id);
+      return () => {
+        pluginRegistry.delete(meta.id);
+        return unloadPlugin(meta.id);
+      };
     }
 
     function listPlugins() {
-      return [...loadedPlugins.values()].map(r => ({
+      return [...pluginRegistry.values()].map(r => ({
         id: r.meta.id,
         name: r.meta.name ?? r.meta.id,
         version: r.meta.version ?? '0.0.0',
         description: r.meta.description ?? '',
         sandbox: r.meta.sandbox !== false,
+        enabled: loadedPlugins.has(r.meta.id),
       }));
     }
 
@@ -554,6 +582,7 @@
       runSlashCommand,
       registerPlugin,
       unloadPlugin,
+      setPluginEnabled,
       listPlugins,
       matcherFromManifest,
       buildSandboxHTML,

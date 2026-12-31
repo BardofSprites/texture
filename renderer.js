@@ -2849,8 +2849,15 @@ const promptPicker = PromptPicker.create({
   getFiles: () => pi.files(),
   listDir: dir => pi.listDir(dir),
 });
+const disabledPlugins = (() => {
+  try { return new Set(JSON.parse(localStorage.getItem('disabledPlugins') || '[]')); } catch { return new Set(); }
+})();
+function saveDisabledPlugins() {
+  try { localStorage.setItem('disabledPlugins', JSON.stringify([...disabledPlugins])); } catch {}
+}
 const plugins = TexturePlugins.create({
   onError: (err, context) => console.error('[plugins]', context, err),
+  isPluginDisabled: id => disabledPlugins.has(id),
   mountHost: (def, { placement }) => {
     if (def.selfMounted) return null;
     const existing = placement === 'main' ? $(def.id) : null;
@@ -3269,7 +3276,7 @@ $('usage-nav').onclick = () => showView('usage');
 // Settings: a floating window over whatever is open, with Themes and Shortcuts as tabs. The gear (or its shortcut)
 // opens it and closes it again; so do Esc, the close button and a click outside it.
 const settingsDialog = $('settings-dialog');
-const settingsTabs = { themes: 'Themes', chats: 'Chats', shortcuts: 'Keyboard shortcuts', signins: 'Sign-ins' };
+const settingsTabs = { themes: 'Themes', chats: 'Chats', shortcuts: 'Keyboard shortcuts', signins: 'Sign-ins', plugins: 'Plugins' };
 let settingsTab = 'themes';
 function showSettingsTab(tab) {
   settingsTab = tab;
@@ -3282,7 +3289,7 @@ function showSettingsTab(tab) {
   $('settings-section-title').textContent = settingsTabs[tab];
   stopRecording();
   shortcutNote('');
-  if (tab === 'themes') renderThemes(); else if (tab === 'signins') renderSignins(); else if (tab === 'chats') renderChatSettings(); else renderShortcuts();
+  if (tab === 'themes') renderThemes(); else if (tab === 'signins') renderSignins(); else if (tab === 'chats') renderChatSettings(); else if (tab === 'plugins') renderPluginsSettings(); else renderShortcuts();
 }
 function openSettings(tab = settingsTab) {
   if (touchScreen.matches && tab === 'shortcuts') tab = 'themes'; // no Shortcuts tab on a touch screen (see style.css)
@@ -3304,6 +3311,155 @@ settingsDialog.addEventListener('click', event => { if (event.target === setting
 $('settings-close').onclick = () => settingsDialog.close();
 $('settings-nav').onclick = () => settingsDialog.open ? settingsDialog.close() : openSettings();
 for (const name of Object.keys(settingsTabs)) $('settings-tab-' + name).onclick = () => showSettingsTab(name);
+function pluginNote(text) {
+  const note = $('plugins-note');
+  if (note) note.textContent = text ?? '';
+}
+function renderPluginsSettings() {
+  const intro = $('plugins-intro'), list = $('plugins-list');
+  if (!list) return;
+  if (intro) {
+    intro.textContent = pluginDirPath
+      ? 'Install external plugins from a local folder into ' + pluginDirPath + '.'
+      : 'Install external plugins from a local folder.';
+  }
+  const loaded = plugins.listPlugins();
+  const rows = [];
+  for (const p of loaded) {
+    const isExternal = externalPluginIds.has(p.id);
+    const row = document.createElement('div');
+    row.className = 'plugin-row';
+    const main = document.createElement('div');
+    main.className = 'plugin-row-main';
+    const head = document.createElement('div');
+    head.className = 'plugin-row-head';
+    const name = document.createElement('strong');
+    name.textContent = p.name;
+    const ver = document.createElement('span');
+    ver.className = 'muted';
+    ver.textContent = p.id + ' v' + p.version;
+    head.append(name, ver);
+    const meta = document.createElement('div');
+    meta.className = 'plugin-row-meta';
+    meta.textContent = p.description || (isExternal ? 'External sandboxed plugin' : 'Built-in plugin');
+    main.append(head, meta);
+    row.append(main);
+    const controlsWrap = document.createElement('div');
+    controlsWrap.style.cssText = 'display:flex;align-items:center;gap:6px;flex:none;';
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'pkg-button' + (p.enabled ? '' : ' primary');
+    toggleBtn.setAttribute('aria-pressed', String(p.enabled));
+    toggleBtn.textContent = p.enabled ? 'Disable' : 'Enable';
+    toggleBtn.onclick = () => {
+      const next = !p.enabled;
+      if (next) disabledPlugins.delete(p.id);
+      else disabledPlugins.add(p.id);
+      saveDisabledPlugins();
+      plugins.setPluginEnabled(p.id, next);
+      pluginNote((next ? 'Enabled ' : 'Disabled ') + p.name + '.');
+      renderPluginsSettings();
+    };
+    controlsWrap.append(toggleBtn);
+    if (isExternal && pi.removePlugin) {
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'pkg-button';
+      removeBtn.textContent = 'Remove';
+      removeBtn.onclick = async () => {
+        removeBtn.disabled = true;
+        try {
+          await pi.removePlugin(p.id);
+          disabledPlugins.delete(p.id);
+          saveDisabledPlugins();
+          await loadExternalPlugins();
+          pluginNote('Removed ' + p.name + '.');
+          renderPluginsSettings();
+        } catch (err) {
+          removeBtn.disabled = false;
+          pluginNote(cleanError(err));
+        }
+      };
+      controlsWrap.append(removeBtn);
+    }
+    row.append(controlsWrap);
+    rows.push(row);
+  }
+  for (const err of pluginLoadErrors) {
+    const row = document.createElement('div');
+    row.className = 'plugin-row plugin-row-error';
+    const main = document.createElement('div');
+    main.className = 'plugin-row-main';
+    const head = document.createElement('div');
+    head.className = 'plugin-row-head';
+    const name = document.createElement('strong');
+    name.textContent = err.folder;
+    head.append(name);
+    const meta = document.createElement('div');
+    meta.className = 'plugin-row-meta';
+    meta.textContent = err.message;
+    main.append(head, meta);
+    row.append(main);
+    rows.push(row);
+  }
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted';
+    empty.textContent = 'No plugins loaded yet.';
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(...rows);
+}
+const pluginsInstallForm = $('plugins-install-form');
+const pluginsBrowseBtn = $('plugins-browse-btn');
+if (pluginsBrowseBtn && pi.pickPluginFolder) {
+  pluginsBrowseBtn.hidden = false;
+  pluginsBrowseBtn.onclick = async () => {
+    const folder = await pi.pickPluginFolder().catch(() => null);
+    if (!folder) return;
+    const input = $('plugins-install-path');
+    input.value = folder;
+    pluginsInstallForm?.requestSubmit();
+  };
+}
+if (pluginsInstallForm) {
+  pluginsInstallForm.onsubmit = async event => {
+    event.preventDefault();
+    const input = $('plugins-install-path'), btn = $('plugins-install-btn');
+    const sourcePath = input.value.trim();
+    if (!sourcePath) return;
+    if (!pi.installPlugin) return pluginNote('Plugin install is not available here.');
+    btn.disabled = true;
+    pluginNote('Installing…');
+    try {
+      const installed = await pi.installPlugin(sourcePath);
+      input.value = '';
+      await loadExternalPlugins();
+      pluginNote('Installed ' + installed.name + ' (' + installed.id + ' v' + installed.version + ').');
+      renderPluginsSettings();
+    } catch (err) {
+      pluginNote(cleanError(err));
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+const pluginsReloadBtn = $('plugins-reload');
+if (pluginsReloadBtn) {
+  pluginsReloadBtn.onclick = async () => {
+    pluginsReloadBtn.disabled = true;
+    try {
+      await loadExternalPlugins();
+      pluginNote('Reloaded ' + plugins.listPlugins().length + ' plugin' + (plugins.listPlugins().length === 1 ? '' : 's') + '.');
+      renderPluginsSettings();
+    } catch (err) {
+      pluginNote(cleanError(err));
+    } finally {
+      pluginsReloadBtn.disabled = false;
+    }
+  };
+}
 // Arrow keys move between the tabs, as in any tab list.
 document.querySelector('.settings-tablist').addEventListener('keydown', event => {
   if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;

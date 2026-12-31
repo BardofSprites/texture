@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
-const { createPluginStore, inside, normalizeManifest } = require('../plugins-store.cjs');
+const { createPluginStore, inside, normalizeManifest, parseGitHubSource } = require('../plugins-store.cjs');
 
 (async () => {
   // Path containment check prevents traversal.
@@ -87,6 +87,18 @@ const { createPluginStore, inside, normalizeManifest } = require('../plugins-sto
   const m = normalizeManifest({ name: 'Demo', main: 'index.js' }, 'demo-folder');
   assert.equal(m.id, 'demo-folder');
   assert.equal(m.sandbox, true);
+
+  // parseGitHubSource supports repo URLs, branch/subdir URLs, and SSH URLs.
+  assert.deepEqual(parseGitHubSource('https://github.com/BardofSprites/texture-plugins'), {
+    repoUrl: 'https://github.com/BardofSprites/texture-plugins.git', ref: null, subdir: '',
+  });
+  assert.deepEqual(parseGitHubSource('https://github.com/BardofSprites/texture-plugins/tree/main/plugins/browser'), {
+    repoUrl: 'https://github.com/BardofSprites/texture-plugins.git', ref: 'main', subdir: 'plugins/browser',
+  });
+  assert.deepEqual(parseGitHubSource('git@github.com:BardofSprites/texture-plugins.git'), {
+    repoUrl: 'git@github.com:BardofSprites/texture-plugins.git', ref: null, subdir: '',
+  });
+  assert.equal(parseGitHubSource('~/Repositories/texture-plugins/plugins/browser'), null);
 
   console.log('plugins-store-test: all assertions passed');
 })();

@@ -1,7 +1,33 @@
 // Reads external plugin folders from <dataDir>/plugins/<id>/ for Texture's plugin loader (Phase 2, Step 4).
 // Validates manifests and keeps every resolved file strictly inside its own plugin folder (no path traversal).
-const { join, resolve, sep } = require('node:path');
-const { readdir, readFile, stat } = require('node:fs/promises');
+const { join, resolve, sep, basename } = require('node:path');
+const { homedir, tmpdir } = require('node:os');
+const { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, lstat, unlink } = require('node:fs/promises');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
+
+const runFile = promisify(execFile);
+
+function parseGitHubSource(raw) {
+  const text = raw.trim().replace(/\/+$/, '');
+  const https = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?(?:\/tree\/([^/]+)(?:\/(.+))?)?$/i.exec(text);
+  if (https) {
+    return {
+      repoUrl: `https://github.com/${https[1]}/${https[2]}.git`,
+      ref: https[3] || null,
+      subdir: https[4] || '',
+    };
+  }
+  const ssh = /^git@github\.com:([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?$/i.exec(text);
+  if (ssh) {
+    return {
+      repoUrl: `git@github.com:${ssh[1]}/${ssh[2]}.git`,
+      ref: null,
+      subdir: '',
+    };
+  }
+  return null;
+}
 
 const ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
 const MAIN_LIMIT = 2 * 1024 * 1024;
@@ -91,7 +117,60 @@ function createPluginStore({ dataDir }) {
     return { dir, plugins, errors };
   }
 
-  return { dir, list };
+  async function installFromDir(target, { copy = false, fallbackName = null } = {}) {
+    const info = await stat(target).catch(() => null);
+    if (!info?.isDirectory()) throw Error(`Folder not found: ${target}`);
+    const manifestText = await readCapped(join(target, 'manifest.json'), 128 * 1024);
+    const manifest = normalizeManifest(JSON.parse(manifestText), fallbackName || basename(target));
+    const mainPath = inside(target, manifest.main);
+    if (!mainPath) throw Error(`Invalid main path "${manifest.main}"`);
+    await stat(mainPath);
+    if (manifest.style) {
+      const stylePath = inside(target, manifest.style);
+      if (!stylePath) throw Error(`Invalid style path "${manifest.style}"`);
+      await stat(stylePath);
+    }
+    await mkdir(dir, { recursive: true });
+    const dest = join(dir, manifest.id);
+    const existing = await lstat(dest).catch(() => null);
+    if (existing) throw Error(`Plugin "${manifest.id}" is already installed.`);
+    if (copy) await cp(target, dest, { recursive: true, filter: p => !p.split(sep).includes('.git') });
+    else await symlink(target, dest, 'dir');
+    return { id: manifest.id, name: manifest.name, version: manifest.version, path: dest, target };
+  }
+
+  async function install(sourcePath) {
+    if (typeof sourcePath !== 'string' || !sourcePath.trim()) throw Error('Enter a GitHub URL or choose a plugin folder.');
+    const gh = parseGitHubSource(sourcePath);
+    if (gh) {
+      const temp = await mkdtemp(join(tmpdir(), 'texture-plugin-'));
+      try {
+        const args = ['clone', '--depth', '1'];
+        if (gh.ref) args.push('--branch', gh.ref);
+        args.push(gh.repoUrl, temp);
+        await runFile('git', args, { timeout: 60_000 });
+        const target = gh.subdir ? inside(temp, gh.subdir) : temp;
+        if (!target) throw Error(`Invalid subdirectory "${gh.subdir}"`);
+        return await installFromDir(target, { copy: true, fallbackName: gh.subdir ? basename(gh.subdir) : basename(gh.repoUrl, '.git') });
+      } finally {
+        await rm(temp, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+    const raw = sourcePath.trim().replace(/^~(?=\/|$)/, homedir());
+    return installFromDir(resolve(raw), { copy: false });
+  }
+
+  async function remove(id) {
+    if (typeof id !== 'string' || !ID_PATTERN.test(id)) throw Error(`Invalid plugin id "${id}"`);
+    const dest = join(dir, id);
+    const existing = await lstat(dest).catch(() => null);
+    if (!existing) throw Error(`Plugin "${id}" is not installed.`);
+    if (existing.isSymbolicLink()) await unlink(dest);
+    else await rm(dest, { recursive: true, force: true });
+    return { id, removed: true };
+  }
+
+  return { dir, list, install, remove };
 }
 
-module.exports = { createPluginStore, normalizeManifest, inside };
+module.exports = { createPluginStore, normalizeManifest, inside, parseGitHubSource };
