@@ -10,6 +10,7 @@
     'browser-view': 'Open, navigate, and embed Texture’s browser view and external links.',
     'chat-context': 'Add files, folders, or text snippets to the active prompt composer.',
     'chats-read': 'List saved chats, see the active chat and its generated artifacts, and open them.',
+    'chats-write': 'Rename open or saved chats.',
     'host-open': 'Ask Texture to open files, URLs, or matching buffers.',
     'host-actions': 'Run actions registered by Texture or other plugins.',
   });
@@ -23,6 +24,7 @@
     'chats.active': 'chats-read',
     'chats.open': 'chats-read',
     'chats.openArtifact': 'chats-read',
+    'chats.rename': 'chats-write',
   });
   const EVENT_CAPABILITIES = Object.freeze({
     'browser:state': 'browser-view',
